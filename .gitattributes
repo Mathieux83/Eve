@@ -1,0 +1,7 @@
+# Scripts shell/python executes sur la VM Linux : fins de ligne LF obligatoires
+# (un checkout Windows en CRLF casserait les shebangs).
+scripts/** text eol=lf
+# Bridge VM (Linux) : meme raison pour ses sources et sa doc.
+eve-bridge/** text eol=lf
+# Guide public et config exemple : LF (lus/sourcés côté VM).
+docs/** text eol=lf

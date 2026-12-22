@@ -1,0 +1,22 @@
+[package]
+name = "eve-console-app"
+version = "0.5.0"
+edition = "2021"
+license = "MIT"
+description = "Eve Console — application bureau native tout-en-un : suivi, chat et exécution pour Eve et ses sous-agents"
+
+[dependencies]
+eframe = "0.32"
+egui = "0.32"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+notify = "8"
+tungstenite = "0.26"
+uuid = { version = "1", features = ["v4"] }
+eve-chat-common = { path = "../eve-chat/common" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

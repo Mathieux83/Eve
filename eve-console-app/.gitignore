@@ -1,0 +1,10 @@
+﻿target/
+*.log
+.env
+.env.*
+token.txt
+*.pem
+*.key
+secrets/
+*.secret
+*.jsonl

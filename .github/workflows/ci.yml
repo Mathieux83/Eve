@@ -1,0 +1,502 @@
+name: CI
+permissions:
+  contents: read
+  pull-requests: read
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      console: ${{ steps.filter.outputs.console }}
+      chat: ${{ steps.filter.outputs.chat }}
+      python: ${{ steps.filter.outputs.python }}
+      bridge: ${{ steps.filter.outputs.bridge }}
+      vm-scripts: ${{ steps.filter.outputs.vm-scripts }}
+      windows-scripts: ${{ steps.filter.outputs.windows-scripts }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            console:
+              - 'eve-console-app/**'
+              - 'eve-chat/common/**'
+              - '.github/workflows/ci.yml'
+            chat:
+              - 'eve-chat/**'
+              - '.github/workflows/ci.yml'
+            python:
+              - '**/*.py'
+              - '.github/workflows/ci.yml'
+            bridge:
+              - 'eve-bridge/**'
+              - 'eve-chat/common/**'
+              - '.github/workflows/ci.yml'
+            vm-scripts:
+              - 'scripts/vm/**'
+              - 'scripts/dev/**'
+              - '.github/workflows/ci.yml'
+            windows-scripts:
+              - 'scripts/windows/**'
+              - '.github/workflows/ci.yml'
+  eve-console:
+    needs: changes
+    if: needs.changes.outputs.console == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fuseau Europe/Paris (tests horodatage)
+        run: Set-TimeZone -Id "Romance Standard Time"
+      - run: cargo test --manifest-path eve-console-app/Cargo.toml
+  eve-chat:
+    needs: changes
+    if: needs.changes.outputs.chat == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fuseau Europe/Paris (tests horodatage)
+        run: Set-TimeZone -Id "Romance Standard Time"
+      - run: cargo test --manifest-path eve-chat/Cargo.toml -- --skip bench_frame_cost # bench perf preexistant (4,1-4,5 ms > budget 4 ms, flaky CI) ; arbitre = PC
+  python:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uvx ruff check .
+  eve-bridge:
+    needs: changes
+    if: needs.changes.outputs.bridge == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tests bridge (Linux)
+        run: cargo test --manifest-path eve-bridge/Cargo.toml
+  vm-scripts:
+    needs: changes
+    if: needs.changes.outputs.vm-scripts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck + suites mockees
+        run: |
+          shellcheck scripts/vm/*.sh scripts/dev/*.sh scripts/vm/tests/*.sh
+          for t in scripts/vm/tests/*.sh; do
+            # tests-eve-ssh ouvre de vraies sessions SSH : sans cible
+            # configuree (cas CI), il est differe, pas simule.
+            if [ "$t" = "scripts/vm/tests/tests-eve-ssh.sh" ] && [ -z "${EVE_SSH_TARGET:-}" ]; then
+              echo "::notice::$t differe : EVE_SSH_TARGET absent (sessions reelles)"
+              continue
+            fi
+            echo "== $t"
+            bash "$t"
+          done
+          if compgen -G 'scripts/vm/tests/test_*.py' > /dev/null; then
+            python3 -m unittest discover -s scripts/vm/tests -p 'test_*.py'
+          fi
+  windows-scripts:
+    needs: changes
+    if: needs.changes.outputs.windows-scripts == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Parsing AST de tous les scripts, puis execution de la
+      # suite de tests dediee (temporaire/WhatIf uniquement,
+      # exit non nul en echec) : aucun script d'installation
+      # n'est execute hors de cette suite.
+      - name: Parsing PowerShell (AST, sans execution)
+        shell: pwsh
+        run: |
+          $failed = $false
+          Get-ChildItem scripts/windows -Filter *.ps1 -Recurse | ForEach-Object {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              $failed = $true
+              $errors | ForEach-Object { Write-Output "$($_.Extent.File):$($_.Extent.StartLineNumber) $($_.Message)" }
+            }
+          }
+          if ($failed) { exit 1 }
+      - name: Suite de tests Windows (temporaire/WhatIf)
+        shell: pwsh
+        run: ./scripts/windows/test-install-scripts.ps1
+  # Assainissement : aucun filtre, tout changement, tout l'arbre
+  # versionne (git ls-files), noms de fichiers suivis compris.
+  # Exception unique demandee par l'utilisateur : eve-console-app/PoC.md,
+  # hors perimetre assainissement (chemin exact, aucun autre fichier).
+  # Motifs de forme uniquement ; fixtures fictives allowlistees
+  # fichier:ligne epinglees au SHA256 exact de la ligne (hash
+  # different ou entree obsolete = echec). Lecture impossible =
+  # echec. Binaires suivis : chaines imprimables ASCII/UTF-16
+  # scannees, jamais sautes en silence. Limites assumees : pas
+  # d'historique git, pas de secret sous forme inconnue, pas de
+  # jugement sur un blob base64/opaque (revue humaine explicite
+  # obligatoire avant merge).
+  assainissement:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan assainissement (tout le depot)
+        run: |
+          python3 - <<'PYEOF'
+          import hashlib, re, subprocess, sys
+          # Exclusion au chemin exact (demande de l'utilisateur) : ce seul
+          # fichier est hors perimetre du scan, nom compris.
+          EXCLUDED = {"eve-console-app/PoC.md"}
+          # Allowlist epinglee au contenu exact : cle "fichier:ligne" ->
+          # SHA256 hex de la ligne exacte (UTF-8, sans terminateur).
+          # Remplacer une fixture fictive par une vraie valeur sur la meme
+          # ligne change le hash et fait echouer le scan ; une entree dont
+          # le motif ne matche plus (obsolete) fait aussi echouer.
+          ALLOW = {
+              "tailnet_ip": {
+                  "docs/config.example.env:4": "367a69f1ca603b8af705fc3ea69ea8367cf9357084b61e1ec6499bacd69b9a87",
+                  "docs/config.example.env:27": "712b2e84d0b2302871c0080e26b7dcdc8a7d0d90dfba52a0e7d9165f2917a8ef",
+                  "docs/config.example.env:68": "5f88017f82a02e2a624233ad2a70fd37f7dfa392d98a3c6079877c27052f32f6",
+                  "docs/config.example.env:125": "527ddaf5416b9f2a2a217142fe566fe1329beff087c95ee34b4923ac47387132",
+                  "docs/config.example.env:130": "f63749a43167351fcc26e6f7464f2b1cec60ddea33392ad8b0c34db30793bc7f",
+                  "docs/config.example.env:157": "5e85e45d3e860c3a05f6a0b179abbc230db66bc2e3c61ddc93ecab1ef18b726f",
+                  "docs/config.example.env:161": "0ceb25d557861d540e4c0c6910c655fe3e9f37503ac22f6792abeac9f567fade",
+                  "docs/config.example.env:162": "411c7b2ffb60621579cad723bf2f7adc4a2d80a54d3c47b19caf78d7a1fcc817",
+                  "docs/installation.md:26": "969bf9a6c5c7eec189cf0f542060592301d2ee5f2bbed7f84bad131c3b8d8e6e",
+                  "docs/installation.md:578": "bc67a2464e7470b3e674dfb887ada466bb8cd9c7097dd740e8cc1141481f09ed",
+                  "docs/installation.md:582": "4d04d82ae067d355c0ddab281be4cdb9cdd512269bc81fa1e275191dc30a5760",
+                  "docs/installation.md:790": "34eb97737ba575443a3ff5ea043ffbe28aef47b2f425480d2f065f12e15777cc",
+                  "docs/installation.md:794": "2e6a48967ab5d72e7cdfb973b14fa5f2f1c5849e29767c38a80984d3add95ae3",
+                  "docs/installation.md:1072": "aee8e6de348a165a2dc1c3e561acc4714f50f48f0b455063f23a9e590026ae08",
+                  "docs/installation.md:1097": "8c6a4134ddf09135e06dbfcd369f20245b3800680e5f55f71d7f00bfcea6d104",
+                  "scripts/vm/tests/tests-eve-ssh-mock.sh:184": "abacca50c82ff939cbbdd12d5c0635450d0f32a5ba1a99385b91a590f34cf413",
+                  "scripts/vm/tests/tests-eve-ssh-mock.sh:187": "6238d0d9792a05cd4a94db556f6d35a604cd2f89be18dafa38bf95fce8444581",
+                  "scripts/vm/tests/tests-eve-ssh.sh:196": "abacca50c82ff939cbbdd12d5c0635450d0f32a5ba1a99385b91a590f34cf413",
+                  "scripts/vm/tests/tests-eve-ssh.sh:199": "6238d0d9792a05cd4a94db556f6d35a604cd2f89be18dafa38bf95fce8444581",
+                  "scripts/windows/README.md:10": "6090b93a7fea52667309ff2c1fcf2b7290ca9771c27d506a4479c20459f4b4e8",
+                  "scripts/windows/README.md:176": "668ed3668fa31f74edd9f8309bdcb7febbe50a92c7adb32eccca5f7296e80952",
+                  "scripts/windows/README.md:177": "8b52d204e3a91a69ffd78cd20f1042ca0fde106fb260a441b769376b645224a6",
+                  "scripts/windows/install-app.ps1:39": "93caba7936999081349e7447d985af5dcdddda6bd40e008ddad5dba1dd119d01",
+                  "scripts/windows/install-services.ps1:43": "1e79fe4d76a3b2590c61f7cf91bb5564cb5d3f0cc969656fa61a7d64364e7368",
+                  "scripts/windows/test-install-scripts.ps1:148": "6878e86745f80c5218e4a62fe4bec37351f814e33301c3667e529216be920e41",
+                  "scripts/windows/test-install-scripts.ps1:155": "2e4a85a0dfdc3bc1f560fe4614b75d03e04a0b7874e960b21e4e9596a65354b2",
+                  "scripts/windows/test-install-scripts.ps1:161": "91ad835ee253a900b55912fd2c6190e9d09263ab4a37714df9806f65b50f1642",
+                  "scripts/windows/test-install-scripts.ps1:793": "75cbc2870b526cbd5144688fa65413a87d6f8012b191554bb05a0d07c4b72003",
+              },
+              "win_user_path": {
+                  "eve-console-app/src/data.rs:3302": "8e9621af893d8e8e3896640d33cc6be32363d29290f88eee7a356bb277e60fdf",
+                  "eve-console-app/src/ui_chat.rs:424": "bb898767fe2364169bd0c6e178e0f3041f0ad5045e29d91035ddfbb5ea1531a6",
+                  "eve-console-app/src/ui_logic.rs:3208": "38787c0b35097c4d3a5531c6cb030a64d2f66858f13faff17a774031c946167e",
+                  "scripts/vm/tests/tests-eve-ssh-mock.sh:62": "723a235bb1879a316ca7b7fb556789fdd9f7d683aafd5bd5c3b75cb361db89db",
+                  "scripts/vm/tests/tests-eve-ssh-mock.sh:185": "da850ba1dd71ecb41c8e4a6baf29880b7d7a9079e91c4e920fe0a807b83c8487",
+                  "scripts/vm/tests/tests-eve-ssh-mock.sh:197": "bbc931c5cb4830ed4925e96c91c6321ce5dea221b8b33d9adfd7dfdd08cccc43",
+                  "scripts/vm/tests/tests-eve-ssh.sh:93": "00fe9c95fdcbcf9f3e76167dfdb3d90cc142d2a81cccaffd1cf4c24c17e04754",
+                  "scripts/vm/tests/tests-eve-ssh.sh:197": "da850ba1dd71ecb41c8e4a6baf29880b7d7a9079e91c4e920fe0a807b83c8487",
+                  "scripts/vm/tests/tests-eve-ssh.sh:209": "bbc931c5cb4830ed4925e96c91c6321ce5dea221b8b33d9adfd7dfdd08cccc43",
+                  "scripts/windows/install-app.ps1:595": "38bbde07c68870ab3961f0189cdc0692b1b10359b31f3d4d5edec1ff585b9bb0",
+                  "scripts/windows/test-install-scripts.ps1:296": "8a31ff26ec3a534ba19137634c8b0b73979aabc2d2f75a7838720d1e1d111f24",
+              },
+              "home_path": {
+                  "eve-bridge/src/config.rs:144": "289b6eb6dee7a39f6542bceefb920ba05e4517e4b297e859e3281897cb86539c",
+                  "eve-bridge/src/config.rs:148": "27d4740b2e48037c1ca4e1e330cde4cacf89669ee49fcae1d94731cbce62065e",
+                  "eve-bridge/src/config.rs:151": "63a42ce97dcc8f2c0844b144aebea09503b3183db929b636527005945d58cbe0",
+                  "eve-bridge/src/config.rs:153": "0aa179a39fec34c324ac97099c88bc25ba770d92066c5d98a22eb402664b099c",
+                  "eve-bridge/src/config.rs:156": "8b3d9d083e33768e3026071b7d9a20e15feaa45b5d8ddc8f66fad202bb06dfc3",
+                  "eve-bridge/src/config.rs:165": "b70eb0993bbdc0da6e486a6744baa4c7dd84f12b26851faef7de96c7e0b9665e",
+                  "eve-bridge/src/config.rs:189": "528488f8222da583552cde15876fd9acc6cb722a20b7ac3acb6a4a46ee2ba075",
+                  "eve-bridge/src/config.rs:196": "b70eb0993bbdc0da6e486a6744baa4c7dd84f12b26851faef7de96c7e0b9665e",
+                  "eve-bridge/src/config.rs:212": "19e8c5c05e9b8e09f3dc86b949a87743face09604c82f6ef931676649efa8a69",
+                  "eve-bridge/src/config.rs:221": "b70eb0993bbdc0da6e486a6744baa4c7dd84f12b26851faef7de96c7e0b9665e",
+                  "eve-bridge/src/config.rs:238": "19e8c5c05e9b8e09f3dc86b949a87743face09604c82f6ef931676649efa8a69",
+                  "eve-bridge/src/config.rs:251": "b70eb0993bbdc0da6e486a6744baa4c7dd84f12b26851faef7de96c7e0b9665e",
+                  "eve-bridge/src/config.rs:260": "b70eb0993bbdc0da6e486a6744baa4c7dd84f12b26851faef7de96c7e0b9665e",
+                  "eve-bridge/src/config.rs:272": "289b6eb6dee7a39f6542bceefb920ba05e4517e4b297e859e3281897cb86539c",
+                  "eve-bridge/src/config.rs:275": "ecd54ab32da3a2e63c77a2763dec02ef1a973c79bb6346480e01fcfcf372575c",
+                  "eve-bridge/src/config.rs:278": "b70eb0993bbdc0da6e486a6744baa4c7dd84f12b26851faef7de96c7e0b9665e",
+                  "eve-bridge/src/config.rs:288": "b70eb0993bbdc0da6e486a6744baa4c7dd84f12b26851faef7de96c7e0b9665e",
+                  "scripts/vm/tests/tests-eve-ssh-mock.sh:186": "bc3247d723a631aa622312ad8d0898d8894f941b8d20feca70f911ee8ad683fa",
+                  "scripts/vm/tests/tests-eve-ssh.sh:198": "bc3247d723a631aa622312ad8d0898d8894f941b8d20feca70f911ee8ad683fa",
+              },
+              "known_token_prefix": {
+                  "scripts/vm/tests/tests-eve-ssh-mock.sh:138": "6a19f9e1851fc09ab477b35395167feff65d711e926dff06a0cd4d1d68963429",
+                  "scripts/vm/tests/tests-eve-ssh-mock.sh:150": "48c4984143c533d45a3936e290a3d126409c10e252a22e2138706392fbbf7255",
+                  "scripts/vm/tests/tests-eve-ssh.sh:150": "6a19f9e1851fc09ab477b35395167feff65d711e926dff06a0cd4d1d68963429",
+                  "scripts/vm/tests/tests-eve-ssh.sh:162": "48c4984143c533d45a3936e290a3d126409c10e252a22e2138706392fbbf7255",
+              },
+              "secret_assignment": {
+                  "eve-console-app/src/ui_chat.rs:487": "4e4acedd64fb02bd698b640cbc73dc2133251048f0c728b6a24699228e5ca234",
+              },
+          }
+          # Identifiants machine/compte connus en empreintes SHA256 des
+          # formes normalisees : valeurs reelles non recopiees ici. Le
+          # prenom public de l'auteur n'est pas un motif.
+          NAME_HASHES = {
+              "26a767ba99d785a29a9c5689a8024233ec53d25ec4e6f86701aa5d1f984671ca",
+              "eea8ec0d450873055807a6a6fd5d701a910b3fa338b741feab1be5320d2bd006",
+              "8b1bf24becad64ace1d04807b2981032f506ad25cb959b8b6290f71db48ea704",
+              "1360ba74e54d90d409d6ebcc7bd2ff9cd96d1031b63e3bbe6f08f05b6825b4fb",
+          }
+          PATTERNS = [
+              ("tailnet_ip", re.compile(
+                  r"\b100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])"
+                  r"\.[0-9]{1,3}\.[0-9]{1,3}\b")),
+              ("private_key", re.compile(
+                  "BEGIN " + r"(?:RSA |OPENSSH |EC |DSA )?PRIVATE KEY")),
+              ("bearer", re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}")),
+              ("known_token_prefix", re.compile(
+                  r"\b(?:AKIA[0-9A-Z]{16}|(?:ghp|gho|ghs|ghu|ghr|github_pat|"
+                  r"sk_live)[_-][A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,})")),
+          ]
+          # Affectation secrete : forme quotee et forme env non quotee
+          # d'au moins 16 caracteres. Nom separe par _ ou - (prefixe et
+          # suffixe multi-segments, MY-TOKEN-VALUE, client-secret-value,
+          # api-key-value), suffixe chiffres colle au mot-cle
+          # (MY_TOKEN2), ou nom camelCase a frontiere de casse autour
+          # du mot-cle (accessToken, clientSecret, myTokenValue,
+          # tokenValue) ; acronymes colles admis en prefixe (APIToken,
+          # JWTSecret, DBPassword, myAPIToken, IDToken), segment OAuth
+          # (OAuthToken), suffixe acronyme (accessTokenID) et mot-cle
+          # en majuscules colle (TOKENValue, AccessTOKEN). Un suffixe
+          # colle en minuscules (tokenizer, secretary, APITokenizer)
+          # ne matche pas. Exclusions : placeholders documentes,
+          # compteur/longueur a valeur numerique (tokenCount,
+          # APITokenCount), identifiant snake_case de code, chemin
+          # pointe ou en slash, valeur a caractere repete. Une fixture
+          # legitime restante s'allowliste ligne exacte epinglee.
+          SECRET_KEYWORD = (r"(?:token|secret|password|passwd|"
+                            r"api[_-]?key|authorization)")
+          SECRET_KEYWORD_CAMEL = (r"(?:Token|Secret|Password|Passwd|"
+                                  r"ApiKey|APIKey|Authorization)")
+          SECRET_KEYWORD_UPPER = (r"(?-i:(?:TOKEN|SECRET|PASSWORD|"
+                                  r"PASSWD|APIKEY|AUTHORIZATION))")
+          # Segment capitalise, OAuth ou acronyme+chiffres borne
+          # ([A-Z]{2,16}[0-9]{1,8} : EC2Token, DB2Password,
+          # XY2Secret) ; acronyme borne [A-Z]{2,16}. Dans le
+          # prefixe, deux acronymes ne sont jamais adjacents : le
+          # second n'apparait qu'apres au moins un segment
+          # (APIToken, APIAccessJWTToken). Deux acronymes colles
+          # equivalaient a un seul acronyme, donc le langage
+          # reconnu est inchange hors borne, mais la partition
+          # quadratique d'une longue suite de majuscules entre
+          # deux acronymes disparait. Consequence exacte de la
+          # borne : une suite de plus de 16 majuscules collee au
+          # mot-cle, sans segment ni mot-cle en majuscules
+          # intercale, n'est pas reconnue comme acronyme de
+          # prefixe ou de suffixe.
+          # Un slot acronyme ne peut pas etre suivi d'une suite
+          # de majuscules puis de chiffres (hors mot-cle en
+          # majuscules en prefixe, APITOKEN2, et hors chiffres
+          # suivis d'une minuscule collee, API2accessToken) :
+          # ce parse dedoublait le segment acronyme+chiffres
+          # fusionne (AP + I2Token contre API2 + Token) et
+          # rendait le scan quartique sur API2Token repete.
+          # Les bornes 16/8 deviennent effectives pour cette
+          # suite fusionnee : plus de 16 majuscules avant les
+          # chiffres, ou plus de 8 chiffres avant une
+          # majuscule (mot-cle compris), ne sont pas reconnus
+          # dans cette position.
+          # Nom reconnu borne a 128 caracteres (lookahead exact
+          # {129} avant le nom) : au-dela, aucun match depuis ce
+          # debut ; un nom a separateurs peut encore matcher
+          # depuis un segment ulterieur si le suffixe reconnu
+          # tient en 128 caracteres. La borne plafonne le
+          # backtracking residuel (choix du mot-cle, segments)
+          # a une constante par nom, lineaire par ligne.
+          SECRET_CAMEL_SEGMENT = (
+              r"(?-i:(?:OAuth[0-9]*|[A-Z][a-z0-9]+"
+              r"|[A-Z]{2,16}[0-9]{1,8}))")
+          SECRET_ACRONYM_PREFIX = (
+              r"(?-i:[A-Z]{2,16}(?![0-9]+(?![0-9a-z]))"
+              r"(?!(?!(?:TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|"
+              r"AUTHORIZATION))[A-Z]+[0-9]+(?![0-9a-z])))")
+          SECRET_ACRONYM_SUFFIX = (
+              r"(?-i:[A-Z]{2,16}(?![A-Z]*[0-9]+(?![0-9a-z])))")
+          SECRET_CAMEL_PREFIX = (
+              r"(?-i:(?:(?:[a-z][a-z0-9]*" + SECRET_CAMEL_SEGMENT
+              + r"*|" + SECRET_CAMEL_SEGMENT + r"+)"
+              r"(?:" + SECRET_ACRONYM_PREFIX + SECRET_CAMEL_SEGMENT
+              + r"*)?|" + SECRET_ACRONYM_PREFIX + r"(?:"
+              + SECRET_CAMEL_SEGMENT + r"+(?:"
+              + SECRET_ACRONYM_PREFIX + SECRET_CAMEL_SEGMENT
+              + r"*)?)?))")
+          SECRET_CAMEL_SUFFIX = (
+              r"(?-i:" + SECRET_CAMEL_SEGMENT + r"*(?:"
+              + SECRET_ACRONYM_SUFFIX + SECRET_CAMEL_SEGMENT
+              + r"*)?)")
+          SECRET_CAMEL_SUFFIX1 = (
+              r"(?-i:(?:"
+              + SECRET_CAMEL_SEGMENT + r"+(?:"
+              + SECRET_ACRONYM_SUFFIX + SECRET_CAMEL_SEGMENT
+              + r"*)?|"
+              + SECRET_ACRONYM_SUFFIX + SECRET_CAMEL_SEGMENT
+              + r"*))")
+          SECRET_NAME_SEP = (
+              r"(?:[A-Za-z][A-Za-z0-9]*[_-])*" + SECRET_KEYWORD +
+              r"[0-9]*(?:[_-][A-Za-z0-9]+)*")
+          SECRET_NAME_CAMEL = (
+              r"(?:(?:" + SECRET_CAMEL_PREFIX + r"(?:(?-i:"
+              + SECRET_KEYWORD_CAMEL + r")|" + SECRET_KEYWORD_UPPER
+              + r")[0-9]*" + SECRET_CAMEL_SUFFIX + r")"
+              r"|(?-i:token|secret|password|passwd|apiKey|authorization)"
+              r"[0-9]*" + SECRET_CAMEL_SUFFIX1 +
+              r"|(?:(?-i:" + SECRET_KEYWORD_CAMEL + r")|"
+              + SECRET_KEYWORD_UPPER + r")[0-9]*"
+              + SECRET_CAMEL_SUFFIX1 + r")"
+              r"[0-9]*(?:[_-][A-Za-z0-9]+)*")
+          SECRET_NAME = (r"(?:(?:" + SECRET_NAME_SEP + r")|(?:"
+                         + SECRET_NAME_CAMEL + r"))")
+          SECRET_QUOTED = re.compile(
+              r"(?i)(?<![A-Za-z0-9])(?![A-Za-z0-9_-]{129})("
+              + SECRET_NAME +
+              r")[\"']?\s*[:=]\s*[\"'](?![<${])([^\"'\s]{16,})[\"']")
+          SECRET_UNQUOTED = re.compile(
+              r"(?i)(?<![A-Za-z0-9])(?![A-Za-z0-9_-]{129})("
+              + SECRET_NAME +
+              r")[\"']?\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._~+/=-]{15,})")
+          PLACEHOLDERS = ("exemple", "example", "placeholder", "changeme",
+                          "change-me", "votre", "your-", "your_", "remplacer",
+                          "xxx")
+
+
+          def secret_assignment(line):
+              for rx in (SECRET_QUOTED, SECRET_UNQUOTED):
+                  for m in rx.finditer(line):
+                      name = m.group(1)
+                      value = m.group(2).rstrip("._~+/=-")
+                      if len(value) < 16:
+                          continue
+                      # Compteur/longueur a valeur numerique (tokenCount) : pas un secret.
+                      if re.fullmatch(r"[0-9]+(?:[._][0-9]+)?", value) \
+                              and re.search(
+                                  r"(?i)(?:count|length|size|total|num|qty)"
+                                  r"[0-9]*$",
+                                  re.sub(r"[_-]", "", name)):
+                          continue
+                      if any(p in value.lower() for p in PLACEHOLDERS):
+                          continue
+                      if len(set(value)) == 1:
+                          continue
+                      if rx is SECRET_UNQUOTED:
+                          if re.fullmatch(r"[a-z]+(?:_[a-z]+)+", value):
+                              continue
+                          if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*"
+                                          r"(?:\.[A-Za-z_][A-Za-z0-9_]*)+", value):
+                              continue
+                          if re.fullmatch(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+",
+                                          value) and "." in value.rsplit("/", 1)[-1]:
+                              continue
+                      return True
+              return False
+
+
+          WIN_USER = re.compile(
+              r"[A-Za-z]:\\{1,2}Users\\{1,2}([^\\/\s\"']+(?: [^\\/\s\"']+)*)")
+          HOME_PATH = re.compile(r"/home/([a-z][a-z0-9._-]*)")
+          WORD = re.compile(r"[^\W_]+(?:[._-][^\W_]+)*", re.UNICODE)
+          BINARY_EXT = (".ttf", ".otf", ".png", ".jpg", ".jpeg", ".gif",
+                        ".ico", ".exe", ".zip", ".pdf", ".woff", ".woff2")
+          STRING_ASCII = re.compile(rb"[\x20-\x7e]{4,}")
+          STRING_UTF16LE = re.compile(rb"(?:[\x20-\x7e]\x00){4,}")
+          STRING_UTF16BE = re.compile(rb"(?:\x00[\x20-\x7e]){4,}")
+          _name_cache = {}
+
+
+          def personal_name(line):
+              words = WORD.findall(line.lower())
+              forms = words + [f"{a} {b}" for a, b in zip(words, words[1:])]
+              for form in forms:
+                  hit = _name_cache.get(form)
+                  if hit is None:
+                      hit = (hashlib.sha256(form.encode()).hexdigest()
+                             in NAME_HASHES)
+                      _name_cache[form] = hit
+                  if hit:
+                      return True
+              return False
+
+
+          def categories(line):
+              found = [name for name, rx in PATTERNS if rx.search(line)]
+              if secret_assignment(line):
+                  found.append("secret_assignment")
+              for m in WIN_USER.finditer(line):
+                  comp = m.group(1).rstrip(").,;:|")
+                  if comp in ("Public", "Default", "Default User") \
+                          or comp[:1] in "<%$":
+                      continue
+                  found.append("win_user_path")
+                  break
+              if HOME_PATH.search(line):
+                  found.append("home_path")
+              if personal_name(line):
+                  found.append("personal_name")
+              return found
+
+
+          files = subprocess.check_output(
+              ["git", "ls-files", "-z"]).decode().split("\0")
+          hits, suppressed, seen_allow = set(), set(), set()
+          scanned_text = scanned_binary = 0
+          for path in files:
+              if not path:
+                  continue
+              if path in EXCLUDED:
+                  continue
+              # Nom de fichier suivi scanne comme une ligne, sans allowlist.
+              for name in categories(path):
+                  hits.add(f"{path} [filename:{name}]")
+              try:
+                  with open(path, "rb") as fh:
+                      data = fh.read()
+              except OSError as exc:
+                  # Lecture impossible = echec, jamais un saut silencieux.
+                  hits.add(f"{path} [unreadable:{exc.__class__.__name__}]")
+                  continue
+              if b"\0" in data[:8192] or path.lower().endswith(BINARY_EXT):
+                  # Binaire suivi : chaines imprimables ASCII/UTF-16
+                  # scannees (metadonnees, chemins, secrets embarques) ;
+                  # aucune allowlist, pas de ligne stable dans un binaire.
+                  scanned_binary += 1
+                  strings = [s.decode("ascii")
+                             for s in STRING_ASCII.findall(data)]
+                  strings += [s.decode("utf-16le")
+                              for s in STRING_UTF16LE.findall(data)]
+                  strings += [s.decode("utf-16be")
+                              for s in STRING_UTF16BE.findall(data)]
+                  for string in strings:
+                      for name in categories(string):
+                          hits.add(f"{path} [binary:{name}]")
+                  continue
+              scanned_text += 1
+              for lineno, line in enumerate(
+                      data.decode("utf-8", "replace").splitlines(), 1):
+                  key = f"{path}:{lineno}"
+                  for name in categories(line):
+                      allowed = ALLOW.get(name, {})
+                      if key in allowed:
+                          seen_allow.add((name, key))
+                          digest = hashlib.sha256(
+                              line.encode("utf-8")).hexdigest()
+                          if digest == allowed[key]:
+                              suppressed.add((name, key))
+                          else:
+                              hits.add(f"{key} [allowlist_hash_mismatch:{name}]")
+                      else:
+                          hits.add(f"{key} [{name}]")
+          for name, entries in ALLOW.items():
+              for key in entries:
+                  if (name, key) not in seen_allow:
+                      hits.add(f"{key} [allowlist_obsolete:{name}]")
+          print(f"scan assainissement : {scanned_text} fichiers texte, "
+                f"{scanned_binary} binaire(s) scanne(s) (chaines), "
+                f"{len(suppressed)} fixture(s) fictive(s) allowlistee(s) "
+                f"epinglee(s), {len(hits)} hit(s)")
+          for hit in sorted(hits):
+              print(hit)
+          sys.exit(1 if hits else 0)
+          PYEOF

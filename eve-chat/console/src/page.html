@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eve Console</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background:#0d1117; color:#e6edf3; margin:0; padding:16px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  h2 { font-size:15px; margin:18px 0 8px; color:#7ee787; }
+  .meta { color:#8b949e; font-size:13px; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; }
+  .on { background:#1a7f37; color:#fff; } .off { background:#b62324; color:#fff; } .stale { background:#9e6a03; color:#fff; }
+  .card { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:10px 12px; margin:6px 0; }
+  .cmd { font-family:ui-monospace, monospace; font-size:12px; white-space:pre-wrap; word-break:break-word; }
+  .out { font-family:ui-monospace, monospace; font-size:11px; color:#8b949e; white-space:pre-wrap; max-height:90px; overflow:auto; }
+  .ok { color:#7ee787; } .ko { color:#ff7b72; } .run { color:#d29922; }
+  .who-agent { color:#7ee787; font-weight:600; } .who-user { color:#79c0ff; font-weight:600; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:900px){ .grid{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<h1>Eve Console <span id="presence" class="badge off">…</span></h1>
+<div class="meta" id="meta">chargement…</div>
+
+<h2>Sous-agents</h2>
+<div id="agents"></div>
+
+<div class="grid">
+  <div>
+    <h2>Commandes Eve Run récentes</h2>
+    <div id="commands"></div>
+  </div>
+  <div>
+    <h2>Tâches</h2>
+    <div id="tasks"></div>
+    <h2>Chat récent</h2>
+    <div id="chat"></div>
+  </div>
+</div>
+
+<script>
+const token = new URLSearchParams(location.search).get('token') || '';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hhmm = ts => { const d = new Date(ts); return isNaN(d) ? '--:--' : d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}); };
+const elapsed = ts => { const s = Math.max(0,(Date.now()-new Date(ts))/1000); return s<90 ? Math.round(s)+' s' : Math.round(s/60)+' min'; };
+
+async function refresh(){
+  try {
+    const r = await fetch('/api/status?token='+encodeURIComponent(token));
+    if(!r.ok) throw new Error(r.status);
+    const s = await r.json();
+    const p = document.getElementById('presence');
+    p.textContent = s.eve_online ? 'Eve en ligne' : (s.snapshot_stale ? 'Eve : statut périmé' : 'Eve hors ligne');
+    p.className = 'badge ' + (s.eve_online ? 'on' : (s.snapshot_stale ? 'stale' : 'off'));
+    document.getElementById('meta').textContent =
+      'Snapshot Eve : ' + (s.snapshot_at ? hhmm(s.snapshot_at)+' (il y a '+elapsed(s.snapshot_at)+')' : 'aucun') +
+      (s.inbox_last_ts ? ' · dernier message reçu à '+hhmm(s.inbox_last_ts) : '') +
+      ' · page mise à jour à ' + new Date().toLocaleTimeString('fr-FR');
+
+    const statusClass = st => st==='running' ? 'run' : (st==='done' ? 'ok' : (st==='failed'||st==='error' ? 'ko' : 'meta'));
+    document.getElementById('agents').innerHTML = (s.agents||[]).length
+      ? s.agents.map(a => `<div class="card"><b>${esc(a.task)}</b> — <span class="${statusClass(a.status)}">${esc(a.status)}</span>
+          <span class="meta">depuis ${a.started_at?elapsed(a.started_at):'?'} · ${esc(a.progress||'')}</span></div>`).join('')
+      : '<div class="card meta">Aucun sous-agent actif signalé.</div>';
+
+    document.getElementById('commands').innerHTML = (s.commands||[]).map(c => {
+      const ageMin = (Date.now()-new Date(c.ts))/60000;
+      const st = c.exit===null
+        ? (ageMin > 10 ? '<span class="ko">sans résultat (runner arrêté ?)</span>' : '<span class="run">en cours…</span>')
+        : (c.exit===0 ? '<span class="ok">exit 0</span>' : `<span class="ko">exit ${c.exit}</span>`);
+      return `<div class="card"><div class="meta">${hhmm(c.ts)} · ${st}</div><div class="cmd">${esc(c.cmd)}</div><div class="out">${esc(c.output_tail)}</div></div>`;
+    }).join('') || '<div class="card meta">Aucune commande.</div>';
+
+    document.getElementById('tasks').innerHTML = (s.tasks||[]).length
+      ? s.tasks.map(t => `<div class="card">${t.done?'✅':'⏳'} ${esc(t.label)}</div>`).join('')
+      : '<div class="card meta">Aucune tâche signalée.</div>';
+
+    document.getElementById('chat').innerHTML = (s.chat||[]).map(m =>
+      `<div class="card"><span class="${m.role==='user'?'who-user':'who-agent'}">${esc(m.from)}</span> <span class="meta">${hhmm(m.ts)}</span><br>${esc(m.text)}</div>`).join('')
+      || '<div class="card meta">Aucun message.</div>';
+  } catch(e) {
+    const p = document.getElementById('presence');
+    p.textContent = 'Console injoignable'; p.className = 'badge off';
+    document.getElementById('meta').textContent = 'Erreur de rafraîchissement : ' + e.message + ' (données ci-dessous possiblement anciennes)';
+  }
+}
+refresh(); setInterval(refresh, 3000);
+</script>
+</body>
+</html>

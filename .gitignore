@@ -1,0 +1,56 @@
+# Rust
+target/
+**/target/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Secrets et runtime (jamais versionnes)
+.env
+.env.*
+!.env.example
+!.env.sample
+eve.env
+eve.local.*
+token.txt
+*.pem
+*.key
+secrets/
+*.secret
+*.jsonl
+*.log
+
+# Etat runtime Eve (bridge, chat, run, console)
+status-source.json*
+watch.state
+eve-settings.json
+resync-state.json
+write-queue/
+results/
+*.claim
+*.exit
+*.meta
+executor.lock
+eve-run.alive
+
+# Sauvegardes et artefacts
+release/
+*.bak*
+*.exe
+*.zip
+
+# Exemples toujours versionnes (apres les motifs ci-dessus)
+!*.example
+!*.sample
+
+# Divers
+.DS_Store
+Thumbs.db
+
+# Issues internes des chantiers (jamais versionnees)
+**/.scratch/
