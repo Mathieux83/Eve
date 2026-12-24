@@ -241,11 +241,12 @@ async fn recv_until(ws: &mut Ws, typ: &str, secs: u64) -> Envelope {
 
 #[tokio::test]
 async fn ws_canal_monitor_scope_push_periodique_et_commande() {
-    // monitor.pc_snapshot branché, overview reste 3.3,
-    // monitor.vm_snapshot reste réservé (point 3.2, autre worker).
+    // Intégration étape 3 : pc (3.1) + vm (3.2) branchés,
+    // overview dérivé côté dashboard (3.3), aucun réservé étape 3.
     assert_eq!(reserved_stage("monitor.pc_snapshot"), None);
-    assert_eq!(reserved_stage("overview.summary_changed"), Some(3));
-    assert_eq!(reserved_stage("monitor.vm_snapshot"), Some(3));
+    assert_eq!(reserved_stage("overview.summary_changed"), None);
+    assert_eq!(reserved_stage("monitor.vm_snapshot"), None);
+    assert_eq!(reserved_stage("monitor.vm_publish"), None);
 
     let f = fixture().await;
     // Sans monitor:read : canal refusé, erreur typée, pas d'abonnement.
