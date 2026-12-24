@@ -45,3 +45,14 @@ Production v5 / Eve Chat intactes, aucun merge/push/tag.
   exit/reconnexion, slot occupé refusé sans toucher la session en
   place ; Eve Run succès/échec/simultanés sérialisés avec pickups ;
   chat historique/présence/envoi unique étiqueté/reconnexion.
+
+## Sync frontend nouveautés (24 déc. 2026, 19:46-19:53)
+
+- Décision Mathieux : frontend uniquement, branchements ensuite un par
+  un. Aucune installation, aucun service, aucun processus fermé, v5
+  intacte, aucun second executor, aucun merge/push/tag.
+- Template vérifié stable par double hash avant sync ; 5 fichiers
+  frontend synchronisés, greffes réelles existantes conservées
+  (Liste Sous-Agents, lanceur/historique Eve Run, PTY token app, chat).
+- Exe portable régénéré non signé (9 522 688 octets) dans
+  `eve\Eve Dashboard\`, backup daté de l'ancien exe à côté.

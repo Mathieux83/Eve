@@ -93,3 +93,47 @@ avec la v5). Voir `JOURNAL.md` pour les installations.
   18 passés + 4 batterie ignorés, cargo fmt --check, clippy
   -D warnings. Tokens absents de dist/ et de l'exe (scan par valeur,
   0 hit, valeurs jamais affichées).
+
+## Sync frontend nouveautés template (24 déc. 2026, décision 19:46)
+
+Frontend uniquement, branchements ensuite un par un. Template
+`eve\Eve\src` stable (double relevé SHA-256 identique, 7 fichiers)
+synchronisé vers `eve-dashboard/src` : `App.tsx`, `components.tsx`,
+`data.ts`, `sections.tsx`, `styles.css`. Nouveautés présentes :
+pyramide Sous-Agents, pyramide Eve Run, mini-cartes Vue d'ensemble,
+ordre Exécuté par > tâche > commande, sortie longue à scroll interne
+(`.output`, max-height 320 px), tâche et progression à chaque niveau,
+basculeurs Liste/Pyramide dans Sous-Agents et Eve Run.
+
+Choix réel/fictif (conflit pyramide fictive vs branchements existants) :
+- Pyramides et mini-cartes : données fictives du template, étiquetées
+  « nouveauté fictive » dans les titres et notes de section. Aucun nom
+  de worker réel, aucun nouveau branchement suivi/monitoring/panneau.
+- Sous-Agents Liste : liste réelle existante conservée (seam
+  `src/lib/eve-client.ts`, rafraîchi 2 s), titre « Agents (réel) » ou
+  « Agents (mock étiqueté) » en repli. KPI, blocages, compteur nav et
+  recherche Vue d'ensemble restent sur les agents réels.
+- Eve Run : lanceur et historique réels existants conservés et
+  étiquetés « réel », affichés au-dessus du basculeur ; Pyramide/Liste
+  du template restent fictives étiquetées en dessous.
+- PTY : `PtyTerminal.tsx` du template non copié (il saisit le token du
+  relay côté navigateur) ; le PTY Tauri existant est conservé, token
+  géré par l'app côté Rust. Chat réel conservé. `main.tsx`,
+  `index.html` (theme-init CSP), `vite.config.ts`, `package.json` et
+  tout Rust inchangés.- Preuves : `npm test` 6/6, `npm run build` vert (tsc + vite,
+  avertissements chunk > 500 kB et import dynamique préexistants),
+  `cargo test` 18 passés + 4 batterie ignorés, smoke rendu Edge
+  headless 1440x900 sur `dist` (mini-cartes étiquetées présentes).
+  Exe portable régénéré non signé :
+  `eve\Eve Dashboard\Eve Dashboard.exe`, 9 522 688 octets,
+  SHA-256 9E14E1078B8497C7B7D2B037E5AB51F5ECE0E75FF51D186A9AB171CF8253A952,
+  ancien exe sauvegardé en
+  `Eve Dashboard.exe.bak-2026-12-24-195251`. Aucun merge/push/tag.
+
+Branchements restants, un par un, derrière le seam `eve-client.ts` :
+1. Pyramide Sous-Agents réelle : hiérarchie coordinateur >
+   superviseurs > workers, rôle, tâche, progression agrégée.
+2. Pyramide Eve Run réelle : plans > voies > commandes, exécutant,
+   tâche, progression, sortie longue réelle.
+3. Mini-cartes Vue d'ensemble sur ces deux sources réelles.
+4. Monitoring VM réel, Panneau Eve en écriture, Plans en direct.
