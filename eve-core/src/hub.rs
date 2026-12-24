@@ -125,14 +125,24 @@ impl Hub {
             .drain()
             .map(|(_, v)| v)
             .collect();
-        let n = pending.len() + ephemeral.len();
+        let mut n = 0;
         for mut env in pending {
-            if self.store.append(&mut env).is_ok() {
-                self.fanout(&env);
+            match self.store.append(&mut env) {
+                Ok(_) => {
+                    self.fanout(&env);
+                    n += 1;
+                }
+                // Jamais avalée : événement perdu dit dans le log Core
+                // (type/canal seulement, jamais le payload).
+                Err(e) => eprintln!(
+                    "[eve-core hub] append {} ({}) échoué, événement non poussé : {e}",
+                    env.typ, env.channel
+                ),
             }
         }
         for env in ephemeral {
             self.fanout(&env);
+            n += 1;
         }
         n
     }
@@ -262,5 +272,39 @@ mod tests {
         }
         assert_eq!(hub.replay(1).unwrap().len(), 2);
         assert_eq!(hub.replay(3).unwrap().len(), 0);
+    }
+
+    struct FailingStore;
+    impl Store for FailingStore {
+        fn append(&self, _env: &mut Envelope) -> Result<u64, String> {
+            Err("journal indisponible (test)".into())
+        }
+        fn head_seq(&self) -> u64 {
+            0
+        }
+        fn replay(&self, _since: u64, _limit: usize) -> Vec<Envelope> {
+            vec![]
+        }
+        fn oldest_seq(&self) -> u64 {
+            1
+        }
+        fn save_projection(&self, _n: &str, _v: &Value) -> Result<(), String> {
+            Ok(())
+        }
+        fn load_projection(&self, _n: &str) -> Option<Value> {
+            None
+        }
+    }
+    #[tokio::test]
+    async fn flush_append_en_erreur_ne_pousse_rien_et_compte_zero() {
+        let hub = Hub::new(Arc::new(FailingStore));
+        let mut sub = hub.subscribe(vec!["sys".into()]);
+        hub.publish_coalesced(hub.event("sys.shadow_delta", "sys", serde_json::json!({"n": 1})));
+        assert_eq!(
+            hub.flush_coalesced(),
+            0,
+            "append échoué = rien de poussé, compté honnêtement"
+        );
+        assert!(sub.rx.try_recv().is_err());
     }
 }

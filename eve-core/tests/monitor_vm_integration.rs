@@ -279,6 +279,10 @@ async fn publish_push_http_et_refus_iphone() {
         }
     };
     assert_eq!(ev.channel, "monitor");
+    assert_eq!(
+        ev.seq, None,
+        "vm_snapshot éphémère : jamais journalisé, aucun seq"
+    );
     assert_eq!(ev.payload["source"], "vm");
     assert_eq!(ev.payload["stale"], false);
     assert_eq!(ev.payload["offline"], false);

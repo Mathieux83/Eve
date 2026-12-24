@@ -13,3 +13,4 @@ pub mod registry;
 pub mod store;
 pub mod transport;
 pub mod v5;
+pub mod vm_agent;
