@@ -120,9 +120,17 @@ Sonde latence push : `cargo run --example probe -- ws://127.0.0.1:2027/ws <token
 
 ## Étape 2 — registre permanent et push (points 2.1-2.3)
 
-Seed : `registry-seed.json` (51 identités exportées du registre VM
-`~/workspace/agents/registry/registry.json`, sans secret : ID, nom, rôle,
-catégorie, dossier). ID/nom/rôle jamais réutilisés (même après archivage),
+Seed : `registry-seed.json` (61 identités du registre final VM
+`~/workspace/agents/registry/registry.json` v2, sans secret : ID, nom, rôle,
+famille, sous-catégorie, spécialité, tags, skills par mode d'invocation —
+socle/access transversal Eve ID 0 inclus — et chemin ; alias compat
+`category`/`directory` conservés). Plages : direction 0, superviseurs
+spécialisés 1-10, coordinateurs 11-15, workers 16-40, reviewers 41-50,
+testeurs/testeuses 51-60. Réimport sur un registre persisté 51 : les
+métadonnées des existants (même id/nom/rôle) sont rafraîchies, les
+testeurs 51-60 ajoutés ; divergence nom/rôle signalée, jamais écrasée.
+Cartes Dashboard : rôle · famille/sous-catégorie · spécialité · tags ·
+skills résumé. ID/nom/rôle jamais réutilisés (même après archivage),
 une affectation active par identité, historique séparé projet/repo, mémoire
 de rôle (runs, tâches faites/déléguées, leçons) via API et export compatible
 dossiers VM (`PROFILE.md`/`HISTORY.md` générés, jamais source concurrente).
@@ -198,7 +206,8 @@ branchement (étapes 3-9 réservées, `not_implemented` + `details.stage`).
 Store : même écart documenté qu'en étape 1 (journal JSONL + projections
 atomiques derrière le seam `Store`, SQLite WAL §9 pas encore branché) ; le
 registre runtime est persisté en projection `registry.json` du data dir et
-reconstruit au démarrage, seed VM réimporté sans écraser l'existant.
+reconstruit au démarrage, seed VM réimporté en rafraîchissant les métadonnées 61 des existants
+(même id/nom/rôle) sans écraser une identité divergente.
 
 ## Étape 3 point 3.2 — agent VM monitoring
 

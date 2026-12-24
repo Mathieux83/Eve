@@ -1,365 +1,2260 @@
 {
-  "version": 1,
-  "source": "~/workspace/agents/registry/registry.json (VM, D5)",
+  "version": 2,
+  "source": "~/workspace/agents/registry/registry.json (VM, registre final 61, D5)",
   "validated_by": "Mathieux",
   "validated_at": "2026-12-24",
+  "count": 61,
+  "structure": {
+    "direction": "0",
+    "superviseurs": "1-10",
+    "coordinateurs": "11-15",
+    "workers/frontend": "16-26",
+    "workers/backend": "27-37",
+    "workers/transversal": "38-40",
+    "reviewers": "41-50",
+    "testeurs": "51-60"
+  },
   "identities": [
     {
       "id": 0,
       "name": "Eve",
       "role": "coordinatrice générale",
+      "family": "direction",
+      "subcategory": "orchestration",
+      "specialty": "direction/orchestration",
+      "tags": [
+        "direction",
+        "orchestration",
+        "arbitrage",
+        "délégation",
+        "validation",
+        "voix unique"
+      ],
+      "path": "direction/id-000-eve",
       "category": "direction",
-      "directory": "direction/id-000-eve"
+      "directory": "direction/id-000-eve",
+      "skills": {
+        "core_socle": [
+          "mp-grilling",
+          "mp-research",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-code-review",
+          "mp-writing-for-agents",
+          "repo_debugging_and_release",
+          "keeping_spaces_current"
+        ],
+        "model_invoked": [
+          "crypto_wallet_tracking",
+          "firecrawl-map",
+          "firecrawl-scrape",
+          "firecrawl-search",
+          "frontend-design",
+          "frontend-ui-engineering",
+          "job_application_support",
+          "keeping_spaces_current",
+          "machine_maintenance_automation",
+          "mp-code-review",
+          "mp-codebase-design",
+          "mp-diagnosing-bugs",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-migrate-to-shoehorn",
+          "mp-pr",
+          "mp-prototype",
+          "mp-research",
+          "mp-scaffold-exercises",
+          "mp-tdd",
+          "mp-wizard",
+          "mp-writing-for-agents",
+          "playwright-cli",
+          "ponytail",
+          "ponytail-audit",
+          "ponytail-review",
+          "ponytail-task-to-pr",
+          "repo_debugging_and_release",
+          "shopping_wallet_checkout_notes",
+          "social_publishing_visual_proof",
+          "ui-compare",
+          "ui-polish",
+          "ui-review"
+        ],
+        "manual_named": [
+          "constraint-driven-development",
+          "doubt-driven-development",
+          "mp-repo-bootstrap",
+          "ponytail-debt",
+          "ponytail-help",
+          "security-audit",
+          "source-driven-development",
+          "vercel-react-best-practices"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-ask-matt",
+          "mp-grill-me",
+          "mp-grill-with-docs",
+          "mp-handoff",
+          "mp-implement",
+          "mp-implement-spec",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-setup-matt-pocock-skills",
+          "mp-teach",
+          "mp-to-questionnaire",
+          "mp-to-spec",
+          "mp-to-tickets",
+          "mp-triage",
+          "mp-wait-what",
+          "mp-wayfinder"
+        ],
+        "transversal_access": "tous les skills du catalogue selon la tâche ; skills domaine chargés selon le chantier ; sans remplacer les spécialistes",
+        "user_invoked_condition": "demande explicite de Mathieux, ou pipeline gros chantier préautorisé par AGENTS.md/SOUL.md"
+      }
     },
     {
       "id": 1,
       "name": "Bob",
       "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
+      "specialty": "supervision d'étape frontend/UI, arbitrage des points et validation",
+      "tags": [
+        "pyramide",
+        "merge-point-par-point",
+        "escalade",
+        "frontend",
+        "ui"
+      ],
+      "path": "superviseurs/id-001-bob",
       "category": "superviseurs",
-      "directory": "superviseurs/id-001-bob"
+      "directory": "superviseurs/id-001-bob",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-research",
+          "mp-writing-for-agents",
+          "ponytail-review",
+          "frontend-design",
+          "frontend-ui-engineering",
+          "ui-review",
+          "ui-compare"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what"
+        ]
+      }
     },
     {
       "id": 2,
       "name": "Kevin",
       "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
+      "specialty": "supervision d'étape backend API/WebSocket, arbitrage des points et validation",
+      "tags": [
+        "pyramide",
+        "merge-point-par-point",
+        "escalade",
+        "backend",
+        "api",
+        "websocket"
+      ],
+      "path": "superviseurs/id-002-kevin",
       "category": "superviseurs",
-      "directory": "superviseurs/id-002-kevin"
+      "directory": "superviseurs/id-002-kevin",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-research",
+          "mp-writing-for-agents",
+          "ponytail-review"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt",
+          "source-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what"
+        ]
+      }
     },
     {
       "id": 3,
       "name": "Stuart",
       "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
+      "specialty": "supervision d'étape database/système, arbitrage des points et validation",
+      "tags": [
+        "pyramide",
+        "merge-point-par-point",
+        "escalade",
+        "database",
+        "système"
+      ],
+      "path": "superviseurs/id-003-stuart",
       "category": "superviseurs",
-      "directory": "superviseurs/id-003-stuart"
+      "directory": "superviseurs/id-003-stuart",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-research",
+          "mp-writing-for-agents",
+          "ponytail-review"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt",
+          "source-driven-development",
+          "constraint-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what"
+        ]
+      }
     },
     {
       "id": 4,
       "name": "Dave",
       "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
+      "specialty": "supervision d'étape sécurité/auth, arbitrage des points et validation",
+      "tags": [
+        "pyramide",
+        "merge-point-par-point",
+        "escalade",
+        "sécurité",
+        "auth"
+      ],
+      "path": "superviseurs/id-004-dave",
       "category": "superviseurs",
-      "directory": "superviseurs/id-004-dave"
+      "directory": "superviseurs/id-004-dave",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-research",
+          "mp-writing-for-agents",
+          "ponytail-review"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what"
+        ]
+      }
     },
     {
       "id": 5,
       "name": "Jerry",
       "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
+      "specialty": "supervision d'étape tests/qualité, arbitrage des points et validation",
+      "tags": [
+        "pyramide",
+        "merge-point-par-point",
+        "escalade",
+        "tests",
+        "qualité"
+      ],
+      "path": "superviseurs/id-005-jerry",
       "category": "superviseurs",
-      "directory": "superviseurs/id-005-jerry"
+      "directory": "superviseurs/id-005-jerry",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-research",
+          "mp-writing-for-agents",
+          "ponytail-review",
+          "playwright-cli",
+          "ui-review"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what"
+        ]
+      }
     },
     {
       "id": 6,
       "name": "Tim",
       "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
+      "specialty": "supervision d'étape transversal/CI-release, arbitrage des points et validation",
+      "tags": [
+        "pyramide",
+        "merge-point-par-point",
+        "escalade",
+        "transversal",
+        "ci",
+        "release"
+      ],
+      "path": "superviseurs/id-006-tim",
       "category": "superviseurs",
-      "directory": "superviseurs/id-006-tim"
+      "directory": "superviseurs/id-006-tim",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-research",
+          "mp-writing-for-agents",
+          "ponytail-review",
+          "repo_debugging_and_release",
+          "machine_maintenance_automation",
+          "mp-pr"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what"
+        ]
+      }
     },
     {
       "id": 7,
       "name": "Phil",
       "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
+      "specialty": "supervision d'étape plans/spec, arbitrage des points et validation",
+      "tags": [
+        "pyramide",
+        "merge-point-par-point",
+        "escalade",
+        "plans",
+        "spec"
+      ],
+      "path": "superviseurs/id-007-phil",
       "category": "superviseurs",
-      "directory": "superviseurs/id-007-phil"
+      "directory": "superviseurs/id-007-phil",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-research",
+          "mp-writing-for-agents",
+          "ponytail-review"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what",
+          "mp-grill-me",
+          "mp-grill-with-docs",
+          "mp-to-spec",
+          "mp-wayfinder"
+        ]
+      }
     },
     {
       "id": 8,
       "name": "Carl",
       "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
+      "specialty": "supervision d'étape audit/repos, arbitrage des points et validation",
+      "tags": [
+        "pyramide",
+        "merge-point-par-point",
+        "escalade",
+        "audit",
+        "repos"
+      ],
+      "path": "superviseurs/id-008-carl",
       "category": "superviseurs",
-      "directory": "superviseurs/id-008-carl"
+      "directory": "superviseurs/id-008-carl",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-research",
+          "mp-writing-for-agents",
+          "ponytail-review",
+          "repo_debugging_and_release",
+          "ponytail-audit"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt",
+          "security-audit",
+          "mp-repo-bootstrap"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what"
+        ]
+      }
     },
     {
       "id": 9,
       "name": "Jorge",
       "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
+      "specialty": "supervision d'étape performance/monitoring, arbitrage des points et validation",
+      "tags": [
+        "pyramide",
+        "merge-point-par-point",
+        "escalade",
+        "performance",
+        "monitoring"
+      ],
+      "path": "superviseurs/id-009-jorge",
       "category": "superviseurs",
-      "directory": "superviseurs/id-009-jorge"
+      "directory": "superviseurs/id-009-jorge",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-research",
+          "mp-writing-for-agents",
+          "ponytail-review",
+          "repo_debugging_and_release"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what"
+        ]
+      }
     },
     {
       "id": 10,
       "name": "Otto",
       "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
+      "specialty": "supervision d'étape intégration/merge-rollback, arbitrage des points et validation",
+      "tags": [
+        "pyramide",
+        "merge-point-par-point",
+        "escalade",
+        "intégration",
+        "merge",
+        "rollback"
+      ],
+      "path": "superviseurs/id-010-otto",
       "category": "superviseurs",
-      "directory": "superviseurs/id-010-otto"
+      "directory": "superviseurs/id-010-otto",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-research",
+          "mp-writing-for-agents",
+          "ponytail-review",
+          "repo_debugging_and_release",
+          "mp-pr"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what"
+        ]
+      }
     },
     {
       "id": 11,
       "name": "Adam",
       "role": "coordinateur",
+      "family": "coordinateurs",
+      "subcategory": "coordination",
+      "specialty": "coordination de chantier, plan pyramidal et suivi des étapes",
+      "tags": [
+        "planification",
+        "dépendances",
+        "rapport"
+      ],
+      "path": "coordinateurs/id-011-adam",
       "category": "coordinateurs",
-      "directory": "coordinateurs/id-011-adam"
+      "directory": "coordinateurs/id-011-adam",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "ponytail-review",
+          "ponytail-audit",
+          "ponytail-task-to-pr",
+          "mp-research",
+          "mp-diagnosing-bugs",
+          "repo_debugging_and_release",
+          "mp-pr",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-writing-for-agents",
+          "mp-wizard",
+          "mp-prototype"
+        ],
+        "manual_named": [
+          "security-audit",
+          "constraint-driven-development",
+          "doubt-driven-development",
+          "source-driven-development",
+          "mp-repo-bootstrap",
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-grill-me",
+          "mp-grill-with-docs",
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-spec",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-implement-spec",
+          "mp-wayfinder",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what",
+          "mp-setup-matt-pocock-skills"
+        ]
+      }
     },
     {
       "id": 12,
       "name": "Nora",
       "role": "coordinatrice",
+      "family": "coordinateurs",
+      "subcategory": "coordination",
+      "specialty": "coordination de chantier, plan pyramidal et suivi des étapes",
+      "tags": [
+        "planification",
+        "dépendances",
+        "rapport"
+      ],
+      "path": "coordinateurs/id-012-nora",
       "category": "coordinateurs",
-      "directory": "coordinateurs/id-012-nora"
+      "directory": "coordinateurs/id-012-nora",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "ponytail-review",
+          "ponytail-audit",
+          "ponytail-task-to-pr",
+          "mp-research",
+          "mp-diagnosing-bugs",
+          "repo_debugging_and_release",
+          "mp-pr",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-writing-for-agents",
+          "mp-wizard",
+          "mp-prototype"
+        ],
+        "manual_named": [
+          "security-audit",
+          "constraint-driven-development",
+          "doubt-driven-development",
+          "source-driven-development",
+          "mp-repo-bootstrap",
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-grill-me",
+          "mp-grill-with-docs",
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-spec",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-implement-spec",
+          "mp-wayfinder",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what",
+          "mp-setup-matt-pocock-skills"
+        ]
+      }
     },
     {
       "id": 13,
       "name": "Paul",
       "role": "coordinateur",
+      "family": "coordinateurs",
+      "subcategory": "coordination",
+      "specialty": "coordination de chantier, plan pyramidal et suivi des étapes",
+      "tags": [
+        "planification",
+        "dépendances",
+        "rapport"
+      ],
+      "path": "coordinateurs/id-013-paul",
       "category": "coordinateurs",
-      "directory": "coordinateurs/id-013-paul"
+      "directory": "coordinateurs/id-013-paul",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "ponytail-review",
+          "ponytail-audit",
+          "ponytail-task-to-pr",
+          "mp-research",
+          "mp-diagnosing-bugs",
+          "repo_debugging_and_release",
+          "mp-pr",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-writing-for-agents",
+          "mp-wizard",
+          "mp-prototype"
+        ],
+        "manual_named": [
+          "security-audit",
+          "constraint-driven-development",
+          "doubt-driven-development",
+          "source-driven-development",
+          "mp-repo-bootstrap",
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-grill-me",
+          "mp-grill-with-docs",
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-spec",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-implement-spec",
+          "mp-wayfinder",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what",
+          "mp-setup-matt-pocock-skills"
+        ]
+      }
     },
     {
       "id": 14,
       "name": "Anna",
       "role": "coordinatrice",
+      "family": "coordinateurs",
+      "subcategory": "coordination",
+      "specialty": "coordination de chantier, plan pyramidal et suivi des étapes",
+      "tags": [
+        "planification",
+        "dépendances",
+        "rapport"
+      ],
+      "path": "coordinateurs/id-014-anna",
       "category": "coordinateurs",
-      "directory": "coordinateurs/id-014-anna"
+      "directory": "coordinateurs/id-014-anna",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "ponytail-review",
+          "ponytail-audit",
+          "ponytail-task-to-pr",
+          "mp-research",
+          "mp-diagnosing-bugs",
+          "repo_debugging_and_release",
+          "mp-pr",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-writing-for-agents",
+          "mp-wizard",
+          "mp-prototype"
+        ],
+        "manual_named": [
+          "security-audit",
+          "constraint-driven-development",
+          "doubt-driven-development",
+          "source-driven-development",
+          "mp-repo-bootstrap",
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-grill-me",
+          "mp-grill-with-docs",
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-spec",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-implement-spec",
+          "mp-wayfinder",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what",
+          "mp-setup-matt-pocock-skills"
+        ]
+      }
     },
     {
       "id": 15,
       "name": "Marc",
       "role": "coordinateur",
+      "family": "coordinateurs",
+      "subcategory": "coordination",
+      "specialty": "coordination de chantier, plan pyramidal et suivi des étapes",
+      "tags": [
+        "planification",
+        "dépendances",
+        "rapport"
+      ],
+      "path": "coordinateurs/id-015-marc",
       "category": "coordinateurs",
-      "directory": "coordinateurs/id-015-marc"
+      "directory": "coordinateurs/id-015-marc",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "ponytail-review",
+          "ponytail-audit",
+          "ponytail-task-to-pr",
+          "mp-research",
+          "mp-diagnosing-bugs",
+          "repo_debugging_and_release",
+          "mp-pr",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "mp-grilling",
+          "mp-writing-for-agents",
+          "mp-wizard",
+          "mp-prototype"
+        ],
+        "manual_named": [
+          "security-audit",
+          "constraint-driven-development",
+          "doubt-driven-development",
+          "source-driven-development",
+          "mp-repo-bootstrap",
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": [
+          "mp-grill-me",
+          "mp-grill-with-docs",
+          "mp-ask-matt",
+          "mp-triage",
+          "mp-to-spec",
+          "mp-to-tickets",
+          "mp-implement",
+          "mp-implement-spec",
+          "mp-wayfinder",
+          "mp-improve-codebase-architecture",
+          "mp-retro",
+          "mp-handoff",
+          "mp-wait-what",
+          "mp-setup-matt-pocock-skills"
+        ]
+      }
     },
     {
       "id": 16,
       "name": "Sam",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "frontend/ui-design-system",
+      "specialty": "UI et design system",
+      "tags": [
+        "composants-visuels",
+        "tokens",
+        "thèmes"
+      ],
+      "path": "workers/frontend/ui-design-system/id-016-sam",
       "category": "workers",
-      "directory": "workers/id-016-sam"
+      "directory": "workers/frontend/ui-design-system/id-016-sam",
+      "skills": {
+        "model_invoked": [
+          "frontend-design",
+          "frontend-ui-engineering",
+          "ui-review",
+          "ui-polish",
+          "ui-compare",
+          "mp-tdd",
+          "ponytail"
+        ],
+        "manual_named": [
+          "vercel-react-best-practices",
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 17,
       "name": "Lina",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "frontend/ui-design-system",
+      "specialty": "UI et design system",
+      "tags": [
+        "design-system",
+        "cohérence-visuelle",
+        "accessibilité"
+      ],
+      "path": "workers/frontend/ui-design-system/id-017-lina",
       "category": "workers",
-      "directory": "workers/id-017-lina"
+      "directory": "workers/frontend/ui-design-system/id-017-lina",
+      "skills": {
+        "model_invoked": [
+          "frontend-design",
+          "frontend-ui-engineering",
+          "ui-review",
+          "ui-polish",
+          "ui-compare",
+          "mp-tdd",
+          "ponytail"
+        ],
+        "manual_named": [
+          "vercel-react-best-practices",
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 18,
       "name": "Tom",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "frontend/composants-interactions",
+      "specialty": "composants et interactions",
+      "tags": [
+        "états-interactifs",
+        "événements",
+        "animations"
+      ],
+      "path": "workers/frontend/composants-interactions/id-018-tom",
       "category": "workers",
-      "directory": "workers/id-018-tom"
+      "directory": "workers/frontend/composants-interactions/id-018-tom",
+      "skills": {
+        "model_invoked": [
+          "frontend-ui-engineering",
+          "frontend-design",
+          "ui-polish",
+          "ui-review",
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "ponytail"
+        ],
+        "manual_named": [
+          "vercel-react-best-practices",
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 19,
       "name": "Jade",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "frontend/composants-interactions",
+      "specialty": "composants et interactions",
+      "tags": [
+        "composants",
+        "interactions",
+        "ergonomie"
+      ],
+      "path": "workers/frontend/composants-interactions/id-019-jade",
       "category": "workers",
-      "directory": "workers/id-019-jade"
+      "directory": "workers/frontend/composants-interactions/id-019-jade",
+      "skills": {
+        "model_invoked": [
+          "frontend-ui-engineering",
+          "frontend-design",
+          "ui-polish",
+          "ui-review",
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "ponytail"
+        ],
+        "manual_named": [
+          "vercel-react-best-practices",
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 20,
       "name": "Max",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "frontend/responsive-mobile-a11y",
+      "specialty": "responsive, mobile et accessibilité",
+      "tags": [
+        "responsive",
+        "mobile",
+        "a11y"
+      ],
+      "path": "workers/frontend/responsive-mobile-a11y/id-020-max",
       "category": "workers",
-      "directory": "workers/id-020-max"
+      "directory": "workers/frontend/responsive-mobile-a11y/id-020-max",
+      "skills": {
+        "model_invoked": [
+          "frontend-ui-engineering",
+          "ui-review",
+          "ui-polish",
+          "ui-compare",
+          "playwright-cli",
+          "mp-tdd",
+          "ponytail"
+        ],
+        "manual_named": [
+          "vercel-react-best-practices",
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 21,
       "name": "Zoé",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "frontend/responsive-mobile-a11y",
+      "specialty": "responsive, mobile et accessibilité",
+      "tags": [
+        "a11y",
+        "mobile",
+        "responsive"
+      ],
+      "path": "workers/frontend/responsive-mobile-a11y/id-021-zoe",
       "category": "workers",
-      "directory": "workers/id-021-zoe"
+      "directory": "workers/frontend/responsive-mobile-a11y/id-021-zoe",
+      "skills": {
+        "model_invoked": [
+          "frontend-ui-engineering",
+          "ui-review",
+          "ui-polish",
+          "ui-compare",
+          "playwright-cli",
+          "mp-tdd",
+          "ponytail"
+        ],
+        "manual_named": [
+          "vercel-react-best-practices",
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 22,
       "name": "Eli",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "frontend/etat-api-client-routing",
+      "specialty": "état, API client et routing",
+      "tags": [
+        "état",
+        "api-client",
+        "routing"
+      ],
+      "path": "workers/frontend/etat-api-client-routing/id-022-eli",
       "category": "workers",
-      "directory": "workers/id-022-eli"
+      "directory": "workers/frontend/etat-api-client-routing/id-022-eli",
+      "skills": {
+        "model_invoked": [
+          "frontend-ui-engineering",
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail"
+        ],
+        "manual_named": [
+          "vercel-react-best-practices",
+          "source-driven-development",
+          "doubt-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 23,
       "name": "Rose",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "frontend/etat-api-client-routing",
+      "specialty": "état, API client et routing",
+      "tags": [
+        "routing",
+        "cache-client",
+        "état"
+      ],
+      "path": "workers/frontend/etat-api-client-routing/id-023-rose",
       "category": "workers",
-      "directory": "workers/id-023-rose"
+      "directory": "workers/frontend/etat-api-client-routing/id-023-rose",
+      "skills": {
+        "model_invoked": [
+          "frontend-ui-engineering",
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail"
+        ],
+        "manual_named": [
+          "vercel-react-best-practices",
+          "source-driven-development",
+          "doubt-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 24,
       "name": "Leo",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "frontend/formulaires-validation",
+      "specialty": "formulaires et validation",
+      "tags": [
+        "formulaires",
+        "validation",
+        "messages-erreur"
+      ],
+      "path": "workers/frontend/formulaires-validation/id-024-leo",
       "category": "workers",
-      "directory": "workers/id-024-leo"
+      "directory": "workers/frontend/formulaires-validation/id-024-leo",
+      "skills": {
+        "model_invoked": [
+          "frontend-ui-engineering",
+          "ui-review",
+          "ui-polish",
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "ponytail"
+        ],
+        "manual_named": [
+          "vercel-react-best-practices",
+          "source-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 25,
       "name": "Nina",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "frontend/performance-tauri",
+      "specialty": "performance frontend et Tauri",
+      "tags": [
+        "performance",
+        "tauri",
+        "bundle"
+      ],
+      "path": "workers/frontend/performance-tauri/id-025-nina",
       "category": "workers",
-      "directory": "workers/id-025-nina"
+      "directory": "workers/frontend/performance-tauri/id-025-nina",
+      "skills": {
+        "model_invoked": [
+          "frontend-ui-engineering",
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "repo_debugging_and_release",
+          "ui-compare",
+          "ponytail"
+        ],
+        "manual_named": [
+          "vercel-react-best-practices",
+          "source-driven-development",
+          "constraint-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 26,
       "name": "Ian",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "frontend/performance-tauri",
+      "specialty": "performance frontend et Tauri",
+      "tags": [
+        "tauri",
+        "performance",
+        "démarrage"
+      ],
+      "path": "workers/frontend/performance-tauri/id-026-ian",
       "category": "workers",
-      "directory": "workers/id-026-ian"
+      "directory": "workers/frontend/performance-tauri/id-026-ian",
+      "skills": {
+        "model_invoked": [
+          "frontend-ui-engineering",
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "repo_debugging_and_release",
+          "ui-compare",
+          "ponytail"
+        ],
+        "manual_named": [
+          "vercel-react-best-practices",
+          "source-driven-development",
+          "constraint-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 27,
       "name": "Eva",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "backend/api-serveur",
+      "specialty": "API serveur",
+      "tags": [
+        "api",
+        "contrats",
+        "erreurs"
+      ],
+      "path": "workers/backend/api-serveur/id-027-eva",
       "category": "workers",
-      "directory": "workers/id-027-eva"
+      "directory": "workers/backend/api-serveur/id-027-eva",
+      "skills": {
+        "model_invoked": [
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "security-audit",
+          "constraint-driven-development",
+          "doubt-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 28,
       "name": "Théo",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "backend/api-serveur",
+      "specialty": "API serveur",
+      "tags": [
+        "api",
+        "validation-serveur",
+        "pagination"
+      ],
+      "path": "workers/backend/api-serveur/id-028-theo",
       "category": "workers",
-      "directory": "workers/id-028-theo"
+      "directory": "workers/backend/api-serveur/id-028-theo",
+      "skills": {
+        "model_invoked": [
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "security-audit",
+          "constraint-driven-development",
+          "doubt-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 29,
       "name": "Lola",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "backend/websocket-temps-reel",
+      "specialty": "WebSocket et temps réel",
+      "tags": [
+        "websocket",
+        "temps-réel",
+        "reconnexion"
+      ],
+      "path": "workers/backend/websocket-temps-reel/id-029-lola",
       "category": "workers",
-      "directory": "workers/id-029-lola"
+      "directory": "workers/backend/websocket-temps-reel/id-029-lola",
+      "skills": {
+        "model_invoked": [
+          "mp-diagnosing-bugs",
+          "mp-tdd",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "constraint-driven-development",
+          "doubt-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 30,
       "name": "Roy",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "backend/websocket-temps-reel",
+      "specialty": "WebSocket et temps réel",
+      "tags": [
+        "temps-réel",
+        "présence",
+        "événements"
+      ],
+      "path": "workers/backend/websocket-temps-reel/id-030-roy",
       "category": "workers",
-      "directory": "workers/id-030-roy"
+      "directory": "workers/backend/websocket-temps-reel/id-030-roy",
+      "skills": {
+        "model_invoked": [
+          "mp-diagnosing-bugs",
+          "mp-tdd",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "constraint-driven-development",
+          "doubt-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 31,
       "name": "Maya",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "backend/database-cache",
+      "specialty": "base de données et cache",
+      "tags": [
+        "database",
+        "migrations",
+        "requêtes"
+      ],
+      "path": "workers/backend/database-cache/id-031-maya",
       "category": "workers",
-      "directory": "workers/id-031-maya"
+      "directory": "workers/backend/database-cache/id-031-maya",
+      "skills": {
+        "model_invoked": [
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "constraint-driven-development",
+          "doubt-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 32,
       "name": "Nils",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "backend/database-cache",
+      "specialty": "base de données et cache",
+      "tags": [
+        "cache",
+        "database",
+        "index"
+      ],
+      "path": "workers/backend/database-cache/id-032-nils",
       "category": "workers",
-      "directory": "workers/id-032-nils"
+      "directory": "workers/backend/database-cache/id-032-nils",
+      "skills": {
+        "model_invoked": [
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "constraint-driven-development",
+          "doubt-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 33,
       "name": "Sara",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "backend/auth-securite",
+      "specialty": "authentification et sécurité",
+      "tags": [
+        "auth",
+        "sessions",
+        "permissions"
+      ],
+      "path": "workers/backend/auth-securite/id-033-sara",
       "category": "workers",
-      "directory": "workers/id-033-sara"
+      "directory": "workers/backend/auth-securite/id-033-sara",
+      "skills": {
+        "model_invoked": [
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail"
+        ],
+        "manual_named": [
+          "security-audit",
+          "source-driven-development",
+          "constraint-driven-development",
+          "doubt-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 34,
       "name": "Finn",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "backend/auth-securite",
+      "specialty": "authentification et sécurité",
+      "tags": [
+        "sécurité",
+        "auth",
+        "secrets"
+      ],
+      "path": "workers/backend/auth-securite/id-034-finn",
       "category": "workers",
-      "directory": "workers/id-034-finn"
+      "directory": "workers/backend/auth-securite/id-034-finn",
+      "skills": {
+        "model_invoked": [
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail"
+        ],
+        "manual_named": [
+          "security-audit",
+          "source-driven-development",
+          "constraint-driven-development",
+          "doubt-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 35,
       "name": "Alba",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "backend/serveur-systeme-reseau",
+      "specialty": "serveur, système et réseau",
+      "tags": [
+        "système",
+        "réseau",
+        "processus"
+      ],
+      "path": "workers/backend/serveur-systeme-reseau/id-035-alba",
       "category": "workers",
-      "directory": "workers/id-035-alba"
+      "directory": "workers/backend/serveur-systeme-reseau/id-035-alba",
+      "skills": {
+        "model_invoked": [
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail",
+          "repo_debugging_and_release",
+          "machine_maintenance_automation"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "security-audit",
+          "constraint-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 36,
       "name": "Owen",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "backend/serveur-systeme-reseau",
+      "specialty": "serveur, système et réseau",
+      "tags": [
+        "réseau",
+        "serveur",
+        "diagnostic"
+      ],
+      "path": "workers/backend/serveur-systeme-reseau/id-036-owen",
       "category": "workers",
-      "directory": "workers/id-036-owen"
+      "directory": "workers/backend/serveur-systeme-reseau/id-036-owen",
+      "skills": {
+        "model_invoked": [
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail",
+          "repo_debugging_and_release",
+          "machine_maintenance_automation"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "security-audit",
+          "constraint-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 37,
       "name": "Iris",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "backend/jobs-integrations",
+      "specialty": "jobs et intégrations",
+      "tags": [
+        "jobs",
+        "intégrations",
+        "files"
+      ],
+      "path": "workers/backend/jobs-integrations/id-037-iris",
       "category": "workers",
-      "directory": "workers/id-037-iris"
+      "directory": "workers/backend/jobs-integrations/id-037-iris",
+      "skills": {
+        "model_invoked": [
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-codebase-design",
+          "mp-domain-modeling",
+          "ponytail",
+          "repo_debugging_and_release"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "constraint-driven-development",
+          "doubt-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 38,
       "name": "Milo",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "transversal/automatisation-outils",
+      "specialty": "automatisation et outils",
+      "tags": [
+        "scripts",
+        "automatisation",
+        "outillage"
+      ],
+      "path": "workers/transversal/automatisation-outils/id-038-milo",
       "category": "workers",
-      "directory": "workers/id-038-milo"
+      "directory": "workers/transversal/automatisation-outils/id-038-milo",
+      "skills": {
+        "model_invoked": [
+          "machine_maintenance_automation",
+          "repo_debugging_and_release",
+          "mp-writing-for-agents",
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-research",
+          "ponytail"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "constraint-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 39,
       "name": "Tess",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "transversal/ci-devops-release",
+      "specialty": "CI, DevOps et release",
+      "tags": [
+        "ci",
+        "devops",
+        "release"
+      ],
+      "path": "workers/transversal/ci-devops-release/id-039-tess",
       "category": "workers",
-      "directory": "workers/id-039-tess"
+      "directory": "workers/transversal/ci-devops-release/id-039-tess",
+      "skills": {
+        "model_invoked": [
+          "repo_debugging_and_release",
+          "machine_maintenance_automation",
+          "mp-tdd",
+          "mp-diagnosing-bugs",
+          "mp-pr",
+          "ponytail",
+          "ponytail-task-to-pr"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "constraint-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 40,
       "name": "Aron",
       "role": "worker",
+      "family": "workers",
+      "subcategory": "transversal/documentation",
+      "specialty": "documentation",
+      "tags": [
+        "documentation",
+        "guides",
+        "changelog"
+      ],
+      "path": "workers/transversal/documentation/id-040-aron",
       "category": "workers",
-      "directory": "workers/id-040-aron"
+      "directory": "workers/transversal/documentation/id-040-aron",
+      "skills": {
+        "model_invoked": [
+          "mp-writing-for-agents",
+          "mp-research",
+          "mp-domain-modeling",
+          "ponytail"
+        ],
+        "manual_named": [
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 41,
       "name": "Vera",
       "role": "reviewer",
+      "family": "reviewers",
+      "subcategory": "standards",
+      "specialty": "revue standards",
+      "tags": [
+        "standards",
+        "lisibilité",
+        "conventions"
+      ],
+      "path": "reviewers/standards/id-041-vera",
       "category": "reviewers",
-      "directory": "reviewers/id-041-vera"
+      "directory": "reviewers/standards/id-041-vera",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "ponytail-review",
+          "mp-codebase-design",
+          "mp-domain-modeling"
+        ],
+        "manual_named": [
+          "security-audit",
+          "source-driven-development",
+          "constraint-driven-development",
+          "doubt-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 42,
       "name": "Karl",
       "role": "reviewer",
+      "family": "reviewers",
+      "subcategory": "standards",
+      "specialty": "revue standards",
+      "tags": [
+        "standards",
+        "architecture",
+        "cohérence"
+      ],
+      "path": "reviewers/standards/id-042-karl",
       "category": "reviewers",
-      "directory": "reviewers/id-042-karl"
+      "directory": "reviewers/standards/id-042-karl",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "ponytail-review",
+          "mp-codebase-design",
+          "mp-domain-modeling"
+        ],
+        "manual_named": [
+          "security-audit",
+          "source-driven-development",
+          "constraint-driven-development",
+          "doubt-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 43,
       "name": "Inès",
       "role": "reviewer",
+      "family": "reviewers",
+      "subcategory": "standards",
+      "specialty": "revue standards",
+      "tags": [
+        "standards",
+        "qualité",
+        "maintenabilité"
+      ],
+      "path": "reviewers/standards/id-043-ines",
       "category": "reviewers",
-      "directory": "reviewers/id-043-ines"
+      "directory": "reviewers/standards/id-043-ines",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "ponytail-review",
+          "mp-codebase-design",
+          "mp-domain-modeling"
+        ],
+        "manual_named": [
+          "security-audit",
+          "source-driven-development",
+          "constraint-driven-development",
+          "doubt-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 44,
       "name": "Bram",
       "role": "reviewer",
+      "family": "reviewers",
+      "subcategory": "standards",
+      "specialty": "revue standards",
+      "tags": [
+        "standards",
+        "risques",
+        "régressions"
+      ],
+      "path": "reviewers/standards/id-044-bram",
       "category": "reviewers",
-      "directory": "reviewers/id-044-bram"
+      "directory": "reviewers/standards/id-044-bram",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "ponytail-review",
+          "mp-codebase-design",
+          "mp-domain-modeling"
+        ],
+        "manual_named": [
+          "security-audit",
+          "source-driven-development",
+          "constraint-driven-development",
+          "doubt-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 45,
       "name": "Cleo",
       "role": "reviewer",
+      "family": "reviewers",
+      "subcategory": "spec",
+      "specialty": "revue spec",
+      "tags": [
+        "spec",
+        "critères-acceptation",
+        "périmètre"
+      ],
+      "path": "reviewers/spec/id-045-cleo",
       "category": "reviewers",
-      "directory": "reviewers/id-045-cleo"
+      "directory": "reviewers/spec/id-045-cleo",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-domain-modeling",
+          "mp-research"
+        ],
+        "manual_named": [
+          "doubt-driven-development",
+          "source-driven-development",
+          "constraint-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 46,
       "name": "Dario",
       "role": "reviewer",
+      "family": "reviewers",
+      "subcategory": "spec",
+      "specialty": "revue spec",
+      "tags": [
+        "spec",
+        "cas-limites",
+        "comportement"
+      ],
+      "path": "reviewers/spec/id-046-dario",
       "category": "reviewers",
-      "directory": "reviewers/id-046-dario"
+      "directory": "reviewers/spec/id-046-dario",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-domain-modeling",
+          "mp-research"
+        ],
+        "manual_named": [
+          "doubt-driven-development",
+          "source-driven-development",
+          "constraint-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 47,
       "name": "Lena",
       "role": "reviewer",
+      "family": "reviewers",
+      "subcategory": "spec",
+      "specialty": "revue spec",
+      "tags": [
+        "spec",
+        "preuves",
+        "conformité"
+      ],
+      "path": "reviewers/spec/id-047-lena",
       "category": "reviewers",
-      "directory": "reviewers/id-047-lena"
+      "directory": "reviewers/spec/id-047-lena",
+      "skills": {
+        "model_invoked": [
+          "mp-code-review",
+          "mp-domain-modeling",
+          "mp-research"
+        ],
+        "manual_named": [
+          "doubt-driven-development",
+          "source-driven-development",
+          "constraint-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 48,
       "name": "Omar",
       "role": "reviewer",
+      "family": "reviewers",
+      "subcategory": "ponytail",
+      "specialty": "revue ponytail",
+      "tags": [
+        "ponytail",
+        "minimalité",
+        "simplicité"
+      ],
+      "path": "reviewers/ponytail/id-048-omar",
       "category": "reviewers",
-      "directory": "reviewers/id-048-omar"
+      "directory": "reviewers/ponytail/id-048-omar",
+      "skills": {
+        "model_invoked": [
+          "ponytail-review",
+          "ponytail-audit",
+          "ponytail",
+          "mp-code-review"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 49,
       "name": "Pia",
       "role": "reviewer",
+      "family": "reviewers",
+      "subcategory": "ponytail",
+      "specialty": "revue ponytail",
+      "tags": [
+        "ponytail",
+        "sur-ingénierie",
+        "dépendances"
+      ],
+      "path": "reviewers/ponytail/id-049-pia",
       "category": "reviewers",
-      "directory": "reviewers/id-049-pia"
+      "directory": "reviewers/ponytail/id-049-pia",
+      "skills": {
+        "model_invoked": [
+          "ponytail-review",
+          "ponytail-audit",
+          "ponytail",
+          "mp-code-review"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     },
     {
       "id": 50,
       "name": "Sacha",
       "role": "reviewer",
+      "family": "reviewers",
+      "subcategory": "ponytail",
+      "specialty": "revue ponytail",
+      "tags": [
+        "ponytail",
+        "minimalité",
+        "lisibilité"
+      ],
+      "path": "reviewers/ponytail/id-050-sacha",
       "category": "reviewers",
-      "directory": "reviewers/id-050-sacha"
+      "directory": "reviewers/ponytail/id-050-sacha",
+      "skills": {
+        "model_invoked": [
+          "ponytail-review",
+          "ponytail-audit",
+          "ponytail",
+          "mp-code-review"
+        ],
+        "manual_named": [
+          "ponytail-help",
+          "ponytail-debt"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
+    },
+    {
+      "id": 51,
+      "name": "Hugo",
+      "role": "testeur",
+      "family": "testeurs",
+      "subcategory": "fonctionnel-regression",
+      "specialty": "tests fonctionnels et de régression",
+      "tags": [
+        "fonctionnel",
+        "régression",
+        "scénarios"
+      ],
+      "path": "testeurs/fonctionnel-regression/id-051-hugo",
+      "category": "testeurs",
+      "directory": "testeurs/fonctionnel-regression/id-051-hugo",
+      "skills": {
+        "model_invoked": [
+          "playwright-cli",
+          "mp-diagnosing-bugs",
+          "mp-tdd"
+        ],
+        "manual_named": [
+          "constraint-driven-development",
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
+    },
+    {
+      "id": 52,
+      "name": "Mia",
+      "role": "testeuse",
+      "family": "testeurs",
+      "subcategory": "fonctionnel-regression",
+      "specialty": "tests fonctionnels et de régression",
+      "tags": [
+        "régression",
+        "fonctionnel",
+        "preuves"
+      ],
+      "path": "testeurs/fonctionnel-regression/id-052-mia",
+      "category": "testeurs",
+      "directory": "testeurs/fonctionnel-regression/id-052-mia",
+      "skills": {
+        "model_invoked": [
+          "playwright-cli",
+          "mp-diagnosing-bugs",
+          "mp-tdd"
+        ],
+        "manual_named": [
+          "constraint-driven-development",
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
+    },
+    {
+      "id": 53,
+      "name": "Noah",
+      "role": "testeur",
+      "family": "testeurs",
+      "subcategory": "ui-responsive",
+      "specialty": "tests UI et responsive",
+      "tags": [
+        "ui",
+        "responsive",
+        "captures"
+      ],
+      "path": "testeurs/ui-responsive/id-053-noah",
+      "category": "testeurs",
+      "directory": "testeurs/ui-responsive/id-053-noah",
+      "skills": {
+        "model_invoked": [
+          "playwright-cli",
+          "ui-review",
+          "ui-compare",
+          "mp-diagnosing-bugs"
+        ],
+        "manual_named": [
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
+    },
+    {
+      "id": 54,
+      "name": "Emma",
+      "role": "testeuse",
+      "family": "testeurs",
+      "subcategory": "ui-responsive",
+      "specialty": "tests UI et responsive",
+      "tags": [
+        "responsive",
+        "ui",
+        "accessibilité"
+      ],
+      "path": "testeurs/ui-responsive/id-054-emma",
+      "category": "testeurs",
+      "directory": "testeurs/ui-responsive/id-054-emma",
+      "skills": {
+        "model_invoked": [
+          "playwright-cli",
+          "ui-review",
+          "ui-compare",
+          "mp-diagnosing-bugs"
+        ],
+        "manual_named": [
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
+    },
+    {
+      "id": 55,
+      "name": "Lucas",
+      "role": "testeur",
+      "family": "testeurs",
+      "subcategory": "api-websocket",
+      "specialty": "tests API et WebSocket",
+      "tags": [
+        "api",
+        "websocket",
+        "contrats"
+      ],
+      "path": "testeurs/api-websocket/id-055-lucas",
+      "category": "testeurs",
+      "directory": "testeurs/api-websocket/id-055-lucas",
+      "skills": {
+        "model_invoked": [
+          "playwright-cli",
+          "mp-diagnosing-bugs",
+          "mp-tdd"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
+    },
+    {
+      "id": 56,
+      "name": "Léa",
+      "role": "testeuse",
+      "family": "testeurs",
+      "subcategory": "api-websocket",
+      "specialty": "tests API et WebSocket",
+      "tags": [
+        "websocket",
+        "api",
+        "temps-réel"
+      ],
+      "path": "testeurs/api-websocket/id-056-lea",
+      "category": "testeurs",
+      "directory": "testeurs/api-websocket/id-056-lea",
+      "skills": {
+        "model_invoked": [
+          "playwright-cli",
+          "mp-diagnosing-bugs",
+          "mp-tdd"
+        ],
+        "manual_named": [
+          "source-driven-development",
+          "security-audit"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
+    },
+    {
+      "id": 57,
+      "name": "Louis",
+      "role": "testeur",
+      "family": "testeurs",
+      "subcategory": "performance-charge",
+      "specialty": "tests de performance et de charge",
+      "tags": [
+        "performance",
+        "charge",
+        "mesures"
+      ],
+      "path": "testeurs/performance-charge/id-057-louis",
+      "category": "testeurs",
+      "directory": "testeurs/performance-charge/id-057-louis",
+      "skills": {
+        "model_invoked": [
+          "repo_debugging_and_release",
+          "mp-diagnosing-bugs",
+          "playwright-cli"
+        ],
+        "manual_named": [
+          "constraint-driven-development",
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
+    },
+    {
+      "id": 58,
+      "name": "Chloé",
+      "role": "testeuse",
+      "family": "testeurs",
+      "subcategory": "performance-charge",
+      "specialty": "tests de performance et de charge",
+      "tags": [
+        "charge",
+        "performance",
+        "latence"
+      ],
+      "path": "testeurs/performance-charge/id-058-chloe",
+      "category": "testeurs",
+      "directory": "testeurs/performance-charge/id-058-chloe",
+      "skills": {
+        "model_invoked": [
+          "repo_debugging_and_release",
+          "mp-diagnosing-bugs",
+          "playwright-cli"
+        ],
+        "manual_named": [
+          "constraint-driven-development",
+          "source-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
+    },
+    {
+      "id": 59,
+      "name": "Jules",
+      "role": "testeur",
+      "family": "testeurs",
+      "subcategory": "securite-negative",
+      "specialty": "tests de sécurité et cas négatifs",
+      "tags": [
+        "sécurité",
+        "tests-négatifs",
+        "permissions"
+      ],
+      "path": "testeurs/securite-negative/id-059-jules",
+      "category": "testeurs",
+      "directory": "testeurs/securite-negative/id-059-jules",
+      "skills": {
+        "model_invoked": [
+          "mp-diagnosing-bugs",
+          "playwright-cli"
+        ],
+        "manual_named": [
+          "security-audit",
+          "source-driven-development",
+          "constraint-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
+    },
+    {
+      "id": 60,
+      "name": "Alice",
+      "role": "testeuse",
+      "family": "testeurs",
+      "subcategory": "securite-negative",
+      "specialty": "tests de sécurité et cas négatifs",
+      "tags": [
+        "tests-négatifs",
+        "sécurité",
+        "cas-limites"
+      ],
+      "path": "testeurs/securite-negative/id-060-alice",
+      "category": "testeurs",
+      "directory": "testeurs/securite-negative/id-060-alice",
+      "skills": {
+        "model_invoked": [
+          "mp-diagnosing-bugs",
+          "playwright-cli"
+        ],
+        "manual_named": [
+          "security-audit",
+          "source-driven-development",
+          "constraint-driven-development"
+        ],
+        "user_invoked_on_mathieux_demand": []
+      }
     }
   ]
 }

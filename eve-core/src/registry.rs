@@ -31,10 +31,26 @@ pub struct Identity {
     pub category: String,
     #[serde(default)]
     pub directory: String,
+    /// Registre final 61 : famille/sous-catégorie/spécialité/tags/skills.
+    /// `category`/`directory` restent les alias compat (family/path).
+    #[serde(default)]
+    pub family: String,
+    #[serde(default)]
+    pub subcategory: String,
+    #[serde(default)]
+    pub specialty: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default = "empty_skills")]
+    pub skills: Value,
     #[serde(default)]
     pub archived: bool,
     #[serde(default)]
     pub created_at: String,
+}
+
+fn empty_skills() -> Value {
+    json!({"model_invoked": [], "manual_named": [], "user_invoked_on_mathieux_demand": []})
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,6 +150,7 @@ pub fn role_range(role: &str) -> Option<(i64, i64, &'static str)> {
         "coordinateur" | "coordinatrice" => Some((11, 15, "coordinateurs")),
         "worker" => Some((16, 40, "workers")),
         "reviewer" => Some((41, 50, "reviewers")),
+        "testeur" | "testeuse" => Some((51, 60, "testeurs")),
         _ => None,
     }
 }
@@ -148,6 +165,99 @@ fn s(payload: &Value, key: &str) -> String {
         .unwrap_or("")
         .trim()
         .to_string()
+}
+fn str_list(payload: &Value, key: &str) -> Vec<String> {
+    payload
+        .get(key)
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str())
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+/// Skills 61 : objet conservé tel quel (model_invoked/manual_named/
+/// user_invoked_on_mathieux_demand + core_socle/transversal Eve) ;
+/// tableau plat accepté en compat (= model_invoked).
+fn skills_of(payload: &Value) -> Value {
+    match payload.get("skills") {
+        Some(Value::Object(o)) if !o.is_empty() => Value::Object(o.clone()),
+        Some(Value::Array(_)) => json!({"model_invoked": str_list(payload, "skills")}),
+        _ => empty_skills(),
+    }
+}
+fn skills_nonempty(v: &Value) -> bool {
+    v.as_object()
+        .map(|o| {
+            o.values().any(|x| match x {
+                Value::Array(a) => !a.is_empty(),
+                Value::String(s) => !s.trim().is_empty(),
+                _ => false,
+            })
+        })
+        .unwrap_or(false)
+}
+/// Métadonnées 61 d'un item seed/payload ; family<-category, directory<-path.
+struct Meta {
+    family: String,
+    subcategory: String,
+    specialty: String,
+    tags: Vec<String>,
+    skills: Value,
+    directory: String,
+}
+fn meta_of(item: &Value, default_family: &str) -> Meta {
+    let family = {
+        let f = s(item, "family");
+        let f = if f.is_empty() { s(item, "category") } else { f };
+        if f.is_empty() {
+            default_family.to_string()
+        } else {
+            f
+        }
+    };
+    let directory = {
+        let d = s(item, "directory");
+        if d.is_empty() {
+            s(item, "path")
+        } else {
+            d
+        }
+    };
+    Meta {
+        family,
+        subcategory: s(item, "subcategory"),
+        specialty: s(item, "specialty"),
+        tags: str_list(item, "tags"),
+        skills: skills_of(item),
+        directory,
+    }
+}
+/// Refresh 61 d'un existant même id/nom/rôle : seuls les champs fournis
+/// non vides écrasent (un vieux seed 51 ne vide jamais les métadonnées 61).
+fn refresh_meta(ident: &mut Identity, meta: Meta) {
+    if !meta.family.is_empty() {
+        ident.category = meta.family.clone();
+        ident.family = meta.family;
+    }
+    if !meta.subcategory.is_empty() {
+        ident.subcategory = meta.subcategory;
+    }
+    if !meta.specialty.is_empty() {
+        ident.specialty = meta.specialty;
+    }
+    if !meta.tags.is_empty() {
+        ident.tags = meta.tags;
+    }
+    if skills_nonempty(&meta.skills) {
+        ident.skills = meta.skills;
+    }
+    if !meta.directory.is_empty() {
+        ident.directory = meta.directory;
+    }
 }
 fn evidence_ok(v: Option<&Value>) -> bool {
     match v {
@@ -258,7 +368,8 @@ impl Registry {
                 )
                 .with_details(json!({"agent_id": id, "role": role})));
             }
-            if let Some(existing) = self.identity(id) {
+            if self.identity(id).is_some() {
+                let existing = self.identity(id).unwrap();
                 if existing.name != name || existing.role != role {
                     let d = format!(
                         "agent {id} : seed VM ({name}/{role}) != Core ({}/{}) — écart signalé, non corrigé",
@@ -267,6 +378,11 @@ impl Registry {
                     if !self.divergences.contains(&d) {
                         self.divergences.push(d);
                     }
+                } else {
+                    // Même id/nom/rôle : resync des métadonnées 61 (famille,
+                    // sous-catégorie, spécialité, tags, skills, chemin).
+                    let meta = meta_of(item, category);
+                    refresh_meta(self.identity_mut(id).unwrap(), meta);
                 }
                 continue;
             }
@@ -283,19 +399,18 @@ impl Registry {
                 }
                 continue;
             }
+            let meta = meta_of(item, category);
             self.identities.push(Identity {
                 agent_id: id,
                 name,
                 role,
-                category: {
-                    let c = s(item, "category");
-                    if c.is_empty() {
-                        category.to_string()
-                    } else {
-                        c
-                    }
-                },
-                directory: s(item, "directory"),
+                category: meta.family.clone(),
+                directory: meta.directory,
+                family: meta.family,
+                subcategory: meta.subcategory,
+                specialty: meta.specialty,
+                tags: meta.tags,
+                skills: meta.skills,
                 archived: false,
                 created_at: now_iso(),
             });
@@ -445,6 +560,11 @@ impl Registry {
             "role": ident.role,
             "category": ident.category,
             "directory": ident.directory,
+            "family": ident.family,
+            "subcategory": ident.subcategory,
+            "specialty": ident.specialty,
+            "tags": ident.tags,
+            "skills": ident.skills,
             "archived": ident.archived,
             "parent": parent,
             "job": active.map(|a| a.job.clone()),
@@ -578,12 +698,18 @@ impl Registry {
                 {
                     return Err(err("name_taken", "Nom déjà porté, jamais réutilisé"));
                 }
+                let meta = meta_of(payload, category);
                 self.identities.push(Identity {
                     agent_id: id,
                     name,
                     role,
-                    category: category.into(),
-                    directory: s(payload, "directory"),
+                    category: meta.family.clone(),
+                    directory: meta.directory,
+                    family: meta.family,
+                    subcategory: meta.subcategory,
+                    specialty: meta.specialty,
+                    tags: meta.tags,
+                    skills: meta.skills,
                     archived: false,
                     created_at: now_iso(),
                 });
@@ -618,9 +744,10 @@ impl Registry {
                         "ID hors de la plage du nouveau rôle (D5)",
                     ));
                 }
+                let meta = meta_of(payload, category);
                 let ident = self.identity_mut(id).unwrap();
                 ident.role = role;
-                ident.category = category.into();
+                refresh_meta(ident, meta);
                 Ok(vec![ev("agents.updated", id, false)])
             }
             "agents.archive" => {
@@ -1386,6 +1513,65 @@ mod tests {
         assert_eq!(card["progress_own_pct"], 50);
         assert_eq!(card["points_proven_weight"], u64::MAX);
         assert_eq!(card["points_total_weight"], u64::MAX); // saturé, jamais wrap
+    }
+
+    #[test]
+    fn registre_61_testeurs_metadonnees_refresh_et_compat_persistee() {
+        // Persisté 51 sans les nouveaux champs : serde default, aucun crash.
+        let old: Registry = serde_json::from_value(json!({"identities":[
+            {"agent_id":37,"name":"Iris","role":"worker","category":"workers","directory":"workers/id-037-iris"}
+        ]})).unwrap();
+        assert_eq!(old.card(37).unwrap()["family"], "");
+        assert_eq!(old.card(37).unwrap()["tags"], json!([]));
+        // Resync seed61 sur existant même id/nom/rôle : métadonnées rafraîchies,
+        // testeur/testeuse 51-60 importés, 0 divergence.
+        let mut r = old;
+        let seed = json!({"identities":[
+            {"id":37,"name":"Iris","role":"worker","family":"workers","subcategory":"backend/jobs-integrations",
+             "specialty":"jobs et intégrations","tags":["jobs","files"],"path":"workers/backend/jobs-integrations/id-037-iris",
+             "skills":{"model_invoked":["mp-tdd"],"manual_named":["security-audit"],"user_invoked_on_mathieux_demand":[]}},
+            {"id":51,"name":"Hugo","role":"testeur","family":"testeurs","subcategory":"fonctionnel-regression",
+             "specialty":"tests fonctionnels","tags":["régression"],"path":"testeurs/fonctionnel-regression/id-051-hugo",
+             "skills":{"model_invoked":["mp-tdd"]}},
+            {"id":52,"name":"Mia","role":"testeuse","category":"testeurs","directory":"testeurs/id-052-mia"}
+        ]});
+        assert_eq!(r.import_seed(&seed).unwrap(), 2);
+        assert!(r.divergences.is_empty(), "{:?}", r.divergences);
+        let iris = r.card(37).unwrap();
+        assert_eq!(iris["family"], "workers");
+        assert_eq!(iris["subcategory"], "backend/jobs-integrations");
+        assert_eq!(iris["specialty"], "jobs et intégrations");
+        assert_eq!(iris["tags"], json!(["jobs", "files"]));
+        assert_eq!(iris["skills"]["model_invoked"], json!(["mp-tdd"]));
+        assert_eq!(
+            iris["directory"],
+            "workers/backend/jobs-integrations/id-037-iris"
+        );
+        assert_eq!(r.card(51).unwrap()["family"], "testeurs");
+        assert_eq!(r.card(52).unwrap()["category"], "testeurs");
+        // Divergence nom/rôle : signalée, métadonnées NON rafraîchies.
+        let bad =
+            json!({"identities":[{"id":37,"name":"Autre","role":"worker","specialty":"écrasé"}]});
+        assert_eq!(r.import_seed(&bad).unwrap(), 0);
+        assert_eq!(r.divergences.len(), 1);
+        assert_eq!(r.card(37).unwrap()["specialty"], "jobs et intégrations");
+        // create/set_role : métadonnées optionnelles.
+        r.apply(
+            "agents.create",
+            &json!({"agent_id":53,"name":"Noah","role":"testeur",
+            "family":"testeurs","subcategory":"ui-responsive","specialty":"UI responsive",
+            "tags":["ui"],"path":"testeurs/ui-responsive/id-053-noah",
+            "skills":{"model_invoked":["ui-review"]}}),
+        )
+        .unwrap();
+        assert_eq!(r.card(53).unwrap()["subcategory"], "ui-responsive");
+        r.apply(
+            "agents.set_role",
+            &json!({"agent_id":53,"role":"testeur","specialty":"UI + a11y"}),
+        )
+        .unwrap();
+        assert_eq!(r.card(53).unwrap()["specialty"], "UI + a11y");
+        assert_eq!(r.card(53).unwrap()["family"], "testeurs");
     }
     #[test]
     fn export_v5_id_conserve() {
