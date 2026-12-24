@@ -11,6 +11,7 @@ import { Panel, ProgressBar, StatusBadge, ToneBadge } from "./components";
 import { consumeNavTarget, peekNavTarget, revealNavTarget } from "./lib/nav-target";
 import {
 	buildCoreTree,
+	coreAgentMetaLine,
 	connectCoreAgents,
 	initialCoreAgentsState,
 	type CoreAgentCard,
@@ -64,7 +65,7 @@ export function CoreAgentCardView({ card }: { card: CoreAgentCard }) {
 				{statusBadge(card)}
 			</span>
 			<span className='muted small'>
-				{card.role}
+				{coreAgentMetaLine(card)}
 				{card.parent ? ` · parent ${card.parent.name} (ID ${card.parent.agent_id})` : ""}
 				{card.project_id ? ` · ${card.project_id}/${card.repo_id ?? ""}` : ""}
 				{card.started_at ? ` · début ${startedLabel(card)}` : ""}
