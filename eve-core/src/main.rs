@@ -1,5 +1,5 @@
 //! Binaire eve-core. Étape 1 : shadow lecture seule, aucun service installé (D1 cible,
-//! pas en étape 1), executor v5 intact. Rollback = arrêter ce processus.
+//! pas en étape 1), executor v5 intact. Rollback = arrêter ce processus + export v5 shadow.
 use eve_core::auth::{generate_token, hash_token, AuthStore, ClientRecord};
 use eve_core::config::Config;
 use eve_core::hub::Hub;
@@ -93,15 +93,29 @@ async fn main() {
         }
         return;
     }
+    if args.first().map(|s| s.as_str()) == Some("agent") {
+        // Adapter CLI mince (loopback authentifié, compatible status-agent.sh).
+        match eve_core::cli::run_agent_cli(&args[1..]) {
+            Ok(value) => println!("{}", serde_json::to_string_pretty(&value).unwrap()),
+            Err(e) => {
+                eprintln!("agent CLI échoué: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if args.first().map(|s| s.as_str()) == Some("--help") {
         println!(
-            "eve-core — étape 1 shadow lecture seule (port {} configurable EVE_CORE_PORT)",
+            "eve-core — étape 1 shadow + étape 2 registre/push (port {} configurable EVE_CORE_PORT)",
             cfg.port
         );
         println!("  eve-core                                  sert HTTP /api/v1 + WS /ws");
         println!("  eve-core init-client <id> <kind> <scopes> crée un jeton scopé (fichier ACL)");
+        println!("  eve-core agent upsert|set-status ...    inscription compatible status-agent (loopback)");
+        println!("  eve-core agent command <agents.*> '<json>' | export-v5 | memory <id> | list");
         println!("Env: EVE_CORE_BIND (loopback/tailnet), EVE_CORE_DATA_DIR, EVE_CORE_ALLOW,");
-        println!("     EVE_CORE_ORIGINS, EVE_CORE_TLS_CERT/KEY, EVE_CORE_V5_STATUS/CHAT/COMMANDS");
+        println!("     EVE_CORE_ORIGINS, EVE_CORE_TLS_CERT/KEY, EVE_CORE_V5_STATUS/CHAT/COMMANDS,");
+        println!("     EVE_CORE_REGISTRY_SEED, EVE_CORE_V5_EXPORT_SHADOW, EVE_CORE_URL, EVE_CORE_TOKEN_FILE");
         return;
     }
     if let Err(e) = std::fs::create_dir_all(&cfg.data_dir) {
@@ -136,7 +150,7 @@ async fn main() {
         Ok(addrs) => {
             for a in &addrs {
                 eprintln!(
-                    "[eve-core] ecoute {}:{} tls={} shadow=lecture-seule",
+                    "[eve-core] ecoute {}:{} tls={} shadow=v5-lecture-seule registre=etape2",
                     a.ip(),
                     a.port(),
                     cfg.tls_mode()

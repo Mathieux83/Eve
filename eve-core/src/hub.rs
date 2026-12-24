@@ -122,13 +122,15 @@ impl Hub {
 }
 
 fn coalesce_key(env: &Envelope) -> String {
-    // Clé par type+canal ; payload.key affine si présent (ex. agent_id plus tard).
-    let k = env
-        .payload
-        .get("coalesce_key")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    format!("{}:{}:{}", env.channel, env.typ, k)
+    // Clé par entité si payload.coalesce_key présent (carte agent) : un événement
+    // immédiat (statut, état final) purge le pending progression de la même
+    // entité, donc aucun état vieux ne peut écraser l'état final (§10.4).
+    if let Some(k) = env.payload.get("coalesce_key").and_then(|v| v.as_str()) {
+        if !k.is_empty() {
+            return format!("{}:{}", env.channel, k);
+        }
+    }
+    format!("{}:{}", env.channel, env.typ)
 }
 
 /// Tâche coalescer : flush toutes les 150 ms (§10.4).
@@ -175,6 +177,26 @@ mod tests {
         assert_eq!(hub.flush_coalesced(), 1);
         let got = sub.rx.recv().await.unwrap();
         assert_eq!(got.payload["n"], 5);
+        assert!(sub.rx.try_recv().is_err());
+    }
+    #[tokio::test]
+    async fn statut_immediat_purge_pending_progression_meme_entite() {
+        let hub = Hub::new(Arc::new(MemoryStore::default()));
+        let mut sub = hub.subscribe(vec!["agents".into()]);
+        hub.publish_coalesced(hub.event(
+            "agents.progress_changed",
+            "agents",
+            serde_json::json!({"coalesce_key": "agent-1", "pct": 40}),
+        ));
+        hub.publish(hub.event(
+            "agents.status_changed",
+            "agents",
+            serde_json::json!({"coalesce_key": "agent-1", "status": "blocked", "pct": 40}),
+        ))
+        .unwrap();
+        assert_eq!(hub.flush_coalesced(), 0); // rien de vieux après le statut
+        let got = sub.rx.recv().await.unwrap();
+        assert_eq!(got.typ, "agents.status_changed");
         assert!(sub.rx.try_recv().is_err());
     }
     #[tokio::test]

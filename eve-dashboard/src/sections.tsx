@@ -49,6 +49,7 @@ import {
 } from "./components";
 import type { Tone } from "./components";
 import { PtyTerminal } from "./PtyTerminal";
+import { CoreAgents } from "./CoreAgents";
 import { eveClient, formatPickup, isTauri } from "./lib/eve-client";
 import type { EveRunHistoryEntry } from "./lib/eve-client";
 
@@ -724,8 +725,9 @@ export function Agents({
 	};
 	return (
 		<div className='stack'>
+			<CoreAgents />
 			<p className='muted small'>
-				{agentsDetail} Pyramide : nouveauté fictive du template, aucun
+				{agentsDetail} Pyramide template ci-dessous : nouveauté fictive, aucun
 				branchement de suivi réel. Liste :{" "}
 				{agentsReal ? "agents réels en lecture seule." : "repli mock étiqueté."}
 			</p>

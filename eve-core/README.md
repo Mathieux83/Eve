@@ -1,8 +1,8 @@
-# Eve Core — étape 1 shadow lecture seule
+# Eve Core — étape 1 shadow + étape 2 registre et push
 
 Spec gelée : `eve/work/spec-eve-core-etape0-2026-12-24.md`
 (SHA256 `8E9332080E79E5E8503D3F78A8D16E549F074591FF51358788B5DC920C2A0BE5`).
-Points 1.1 (fondation), 1.2 (V5Adapter), 1.3 (client dashboard shadow).
+Points 1.1 (fondation), 1.2 (V5Adapter), 1.3 (client dashboard shadow), 2.1 (registre), 2.2 (CLI + export v5), 2.3 (cartes Dashboard Liste/Pyramide même source push).
 Production v5 intacte : aucun branchement, aucun service installé (D1 = cible,
 obligatoire avant étape 7), executor v5 seul maître. **Rollback : arrêter ce
 processus.** Aucune donnée de production à restaurer.
@@ -84,3 +84,87 @@ cargo run --release
 
 Données par défaut : `C:\ProgramData\Eve\core` (ACL restreinte au démarrage).
 Sonde latence push : `cargo run --example probe -- ws://127.0.0.1:2027/ws <token-file> dashboard-pc 3`.
+
+## Étape 2 — registre permanent et push (points 2.1-2.3)
+
+Seed : `registry-seed.json` (51 identités exportées du registre VM
+`~/workspace/agents/registry/registry.json`, sans secret : ID, nom, rôle,
+catégorie, dossier). ID/nom/rôle jamais réutilisés (même après archivage),
+une affectation active par identité, historique séparé projet/repo, mémoire
+de rôle (runs, tâches faites/déléguées, leçons) via API et export compatible
+dossiers VM (`PROFILE.md`/`HISTORY.md` générés, jamais source concurrente).
+Écart seed/Core : signalé dans health `registry.divergences`, jamais corrigé
+en silence (D5).
+
+```powershell
+$env:EVE_CORE_BIND = "127.0.0.1,100.108.146.3"
+$env:EVE_CORE_DATA_DIR = "C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data"
+$env:EVE_CORE_REGISTRY_SEED = "eve-core\registry-seed.json"
+cargo run --release -- init-client agent-vm agent-vm agents:read,agents:write
+cargo run --release -- init-client dashboard-pc dashboard-pc agents:read
+cargo run --release -- init-client iphone iphone agents:read
+cargo run --release
+```
+
+### Sécurité écriture (D2, certificat absent)
+
+Tant que le certificat Tailscale est absent (`tls=pending_tailscale_dashboard`,
+activation « HTTPS Certificates » du dashboard à faire par Mathieux) :
+**écritures API/CLI uniquement loopback authentifié** (scope `agents:write`,
+`admin` pour create/rename/set_role/archive) ; **tailnet et iPhone en lecture
+seule scopée** (`agents:read`), aucune écriture en clair applicatif sur le
+tailnet. Refus typé `forbidden_scope` avec
+`details.reason=write_loopback_only_tls_pending` (ou `iphone_read_only`),
+prouvé par tests et en live via l'IP tailnet. La CLI refuse aussi toute URL
+non-loopback. Dès que `EVE_CORE_TLS_CERT/KEY` existent, TLS rustls réel et
+écriture authentifiée possible sur le tailnet (iPhone reste lecture seule).
+Preuve iPhone sur appareil réel : en attente (peer offline), jamais simulée.
+
+### Commandes et API
+
+WS canal `agents` (carte complète à chaque événement) : `agents.create`,
+`rename`, `set_role`, `archive`, `reactivate`, `assign`, `set_job`,
+`define_points`, `declare_estimate`, `prove_point`, `validate`, `set_status`,
+`unassign`, `record_memory`. Événements `agents.snapshot`, `created`,
+`updated`, `assigned`, `progress_changed` (coalescé 150 ms, état final
+toujours émis), `status_changed` (immédiat, jamais perdu), `archived`,
+`unassigned`, `orphan_detected`. Resync : replay par `seq`, sinon snapshot.
+
+API : `GET /api/v1/agents?status=&project_id=&repo_id=&cursor=&limit=`,
+`GET /api/v1/agents/{id}`, `.../history?project_id=&repo_id=`,
+`.../memory`, `.../memory/export`, `GET /api/v1/projects/{id}/agents`,
+`GET /api/v1/registry/snapshot`, `GET /api/v1/registry/export-v5`,
+`POST /api/v1/agents/commands` (loopback, idempotence par `id`).
+
+Progression (§10) : officielle entière calculée depuis les points vérifiables
+pondérés prouvés, plafond 99 avant validation de l'étage supérieur, `null`
+sans point ; estimation déclarée séparée 0-99 jamais agrégée ; parents,
+plans et mini-cartes sur l'officielle uniquement ; blocked/failed figés.
+
+### Adapter CLI (compatible status-agent.sh)
+
+```powershell
+$env:EVE_CORE_TOKEN_FILE = "...\eve-core-shadow-data\agent-vm.token"
+eve-core agent upsert --name Bob --task "Supervision étape 2" --status running --started-at 2026-12-24T22:00:00+01:00 --progress "40 %" --parent Eve --project eve-core --repo Eve
+eve-core agent set-status --name Bob --status done --progress "99 %"
+eve-core agent command agents.prove_point '{"agent_id":1,"point_id":"2.1","evidence":"cargo test ok"}'
+eve-core agent export-v5
+eve-core agent memory 1
+```
+
+Nom inconnu du registre = refus `not_found` (aucun agent fantôme).
+
+### Export v5 et rollback
+
+Export compatibilité généré à chaque mutation dans le fichier shadow dédié
+`status-source.core-shadow.json` du data dir (surcharge
+`EVE_CORE_V5_EXPORT_SHADOW`, refusé si le nom est `status-source.json`) :
+jamais d'écrasement de la production v5, ID conservés sans réattribution.
+Rollback étape 2 : arrêter Core, Dashboard rebascule sur v5, export shadow
+consultable, dossiers VM inchangés. Executor v5 intact, aucun autre
+branchement (étapes 3-9 réservées, `not_implemented` + `details.stage`).
+
+Store : même écart documenté qu'en étape 1 (journal JSONL + projections
+atomiques derrière le seam `Store`, SQLite WAL §9 pas encore branché) ; le
+registre runtime est persisté en projection `registry.json` du data dir et
+reconstruit au démarrage, seed VM réimporté sans écraser l'existant.

@@ -1755,3 +1755,42 @@ ul {
 		margin-left: 8px;
 	}
 }
+
+
+/* Registre Eve Core (étape 2) : cartes Liste/Pyramide même source push, tokens Mix. */
+.core-agent-main {
+	flex: 1 1 200px;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.core-agent-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px 10px;
+}
+.core-agent-name,
+.core-agent-job {
+	overflow-wrap: anywhere;
+}
+.core-agent-item {
+	padding: 10px 8px;
+	border-bottom: 1px solid var(--border);
+}
+.rows > li:last-child.core-agent-item {
+	border-bottom: 0;
+}
+@media (max-width: 640px) {
+	.core-agent-main {
+		flex-basis: calc(100% - 96px);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.core-agent-item,
+	.pyramid-row {
+		transition: none;
+	}
+}

@@ -20,6 +20,10 @@ pub struct Config {
     pub v5_chat: Option<PathBuf>,
     pub v5_commands: Option<PathBuf>,
     pub poll_ms: u64,
+    /// Seed registre VM (registry.json, sans secret) importé au démarrage si fourni.
+    pub registry_seed: Option<PathBuf>,
+    /// Export compatibilité v5 généré : fichier shadow dédié, jamais la prod.
+    pub v5_export_shadow: PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -137,7 +141,7 @@ impl Config {
         Ok(Self {
             port,
             binds,
-            data_dir,
+            data_dir: data_dir.clone(),
             clients_file,
             allow,
             origins,
@@ -152,6 +156,20 @@ impl Config {
             poll_ms: get("EVE_CORE_POLL_MS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(1_000),
+            registry_seed: get("EVE_CORE_REGISTRY_SEED").map(PathBuf::from),
+            v5_export_shadow: {
+                let path = get("EVE_CORE_V5_EXPORT_SHADOW")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| data_dir.join("status-source.core-shadow.json"));
+                if path
+                    .file_name()
+                    .map(|n| n == "status-source.json")
+                    .unwrap_or(false)
+                {
+                    return Err("EVE_CORE_V5_EXPORT_SHADOW refusé : fichier shadow dédié requis, jamais le status-source.json de production".into());
+                }
+                path
+            },
         })
     }
 

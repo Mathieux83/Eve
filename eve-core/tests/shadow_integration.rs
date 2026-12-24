@@ -48,6 +48,8 @@ async fn fixture() -> Fixture {
         v5_chat: None,
         v5_commands: None,
         poll_ms: 100,
+        registry_seed: None,
+        v5_export_shadow: dir.join("status-source.core-shadow.json"),
     };
     cfg.data_dir = dir.clone();
     cfg.v5_status = Some(dir.join("status.json"));
@@ -240,13 +242,14 @@ async fn ws_welcome_snapshot_delta_push_et_refus_commande() {
         "push trop lent: {:?}",
         t0.elapsed()
     );
-    // Commande métier étape 2 : refus typé not_implemented stage 2.
+    // Commande réservée étape 4 : refus typé not_implemented stage 4
+    // (agents.* est branché depuis l'étape 2, testé dans registry_integration).
     let cmd = Envelope::new(
         Kind::Command,
-        "agents.create",
-        "agents",
+        "plans.upsert_node",
+        "plans",
         "dashboard-pc",
-        json!({"agent_id": 1}),
+        json!({"node_id": "x"}),
     );
     ws.send(Message::Text(serde_json::to_string(&cmd).unwrap().into()))
         .await
@@ -261,7 +264,7 @@ async fn ws_welcome_snapshot_delta_push_et_refus_commande() {
     }
     let refusal = refusal.expect("refus typé reçu");
     assert_eq!(refusal.payload["code"], "not_implemented");
-    assert_eq!(refusal.payload["details"]["stage"], 2);
+    assert_eq!(refusal.payload["details"]["stage"], 4);
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 

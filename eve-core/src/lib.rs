@@ -1,9 +1,12 @@
-//! Eve Core — étape 1 shadow lecture seule (spec gelée 24/12/2026, points 1.1-1.3).
-//! Modules profonds (§4) : protocol, hub, store, auth, transport, v5 (V5Adapter).
+//! Eve Core — étape 1 shadow lecture seule + étape 2 registre agents et push
+//! (spec gelée 24/12/2026). Modules profonds (§4) : protocol, registry, hub,
+//! store, auth, transport, v5 (V5Adapter), cli (adapter inscription).
 pub mod auth;
+pub mod cli;
 pub mod config;
 pub mod hub;
 pub mod protocol;
+pub mod registry;
 pub mod store;
 pub mod transport;
 pub mod v5;

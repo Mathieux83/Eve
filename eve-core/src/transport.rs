@@ -8,6 +8,7 @@ use crate::hub::Hub;
 use crate::protocol::{
     reserved_stage, ApiError, Envelope, Kind, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
+use crate::registry::Registry;
 use crate::v5::{read_shadow, ShadowSnapshot, V5Paths};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -30,6 +31,8 @@ pub struct AppState {
     pub started: Instant,
     pub shadow: RwLock<Option<ShadowSnapshot>>,
     pub shadow_error: RwLock<Option<String>>,
+    /// Registre permanent étape 2 (runtime Core, D5), persisté en projection.
+    pub registry: RwLock<Registry>,
 }
 
 impl AppState {
@@ -39,7 +42,26 @@ impl AppState {
             cfg.v5_chat.clone(),
             cfg.v5_commands.clone(),
         );
-        Arc::new(Self {
+        let mut registry: Registry = hub
+            .store()
+            .load_projection("registry")
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        if let Some(seed_path) = &cfg.registry_seed {
+            match std::fs::read_to_string(seed_path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()))
+                .and_then(|seed| registry.import_seed(&seed).map_err(|e| e.to_string()))
+            {
+                Ok(n) => log(&format!(
+                    "registre seed VM importé : {n} nouvelle(s) identité(s), {} au total, {} divergence(s) signalée(s)",
+                    registry.identities.len(),
+                    registry.divergences.len()
+                )),
+                Err(e) => log(&format!("registre seed illisible ({}): {e}", seed_path.display())),
+            }
+        }
+        let state = Arc::new(Self {
             cfg,
             auth,
             hub,
@@ -47,7 +69,122 @@ impl AppState {
             started: Instant::now(),
             shadow: RwLock::new(None),
             shadow_error: RwLock::new(None),
-        })
+            registry: RwLock::new(registry),
+        });
+        state.persist_registry();
+        state
+    }
+    /// Persiste le registre (projection atomique) + export v5 shadow dédié.
+    pub fn persist_registry(&self) {
+        let registry = self.registry.read().unwrap();
+        if let Ok(value) = serde_json::to_value(&*registry) {
+            let _ = self.hub.store().save_projection("registry", &value);
+        }
+        self.write_export_shadow(&registry);
+    }
+    fn write_export_shadow(&self, registry: &Registry) {
+        // Fichier shadow dédié uniquement (config refuse status-source.json prod).
+        let path = &self.cfg.v5_export_shadow;
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, registry.export_v5().to_string()).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+    /// Porte d'écriture étape 2 : authentifié + scope, loopback uniquement tant
+    /// que le certificat Tailscale est absent ; tailnet/iPhone lecture seule.
+    pub fn write_gate(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        typ: &str,
+    ) -> Result<(), ApiError> {
+        let admin_types = [
+            "agents.create",
+            "agents.rename",
+            "agents.set_role",
+            "agents.archive",
+            "agents.reactivate",
+        ];
+        if admin_types.contains(&typ) {
+            principal.require("admin")?;
+        } else {
+            principal.require("agents:write")?;
+        }
+        if principal.kind == "iphone" {
+            return Err(
+                ApiError::forbidden_scope("agents:write").with_details(json!({
+                    "reason": "iphone_read_only", "client_kind": principal.kind
+                })),
+            );
+        }
+        if self.cfg.tls_cert.is_none() && !peer.ip().is_loopback() {
+            return Err(
+                ApiError::forbidden_scope("agents:write").with_details(json!({
+                    "reason": "write_loopback_only_tls_pending",
+                    "tls": self.cfg.tls_mode(),
+                    "peer": peer.ip().to_string()
+                })),
+            );
+        }
+        Ok(())
+    }
+    /// Commande registre (WS ou API) : idempotence, persistance, push carte
+    /// complète, coalescing progression / statut immédiat via le hub.
+    pub fn apply_agent_command(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        typ: &str,
+        payload: &Value,
+        command_id: &str,
+    ) -> Result<Value, ApiError> {
+        self.write_gate(principal, peer, typ)?;
+        let (response, events) = {
+            let mut registry = self.registry.write().unwrap();
+            if !command_id.is_empty() {
+                if let Some(previous) = registry.processed.get(command_id) {
+                    let mut replayed = previous.clone();
+                    replayed["replayed"] = json!(true);
+                    return Ok(replayed);
+                }
+            }
+            let applied = registry.apply(typ, payload)?;
+            let mut events = Vec::new();
+            let mut main_card = Value::Null;
+            for (i, event) in applied.iter().enumerate() {
+                if let Some(card) = registry.card(event.agent_id) {
+                    if i == 0 {
+                        main_card = card.clone();
+                    }
+                    events.push((
+                        event.typ.clone(),
+                        event.coalesce,
+                        json!({"card": card, "coalesce_key": format!("agent-{}", event.agent_id)}),
+                    ));
+                }
+            }
+            let response = json!({
+                "ok": true, "type": typ, "card": main_card,
+                "identities_total": registry.identities.len(),
+            });
+            registry.remember_command(command_id, response.clone());
+            (response, events)
+        };
+        self.persist_registry();
+        for (event_typ, coalesce, payload) in events {
+            let env = self.hub.event(&event_typ, "agents", payload);
+            if coalesce {
+                self.hub.publish_coalesced(env);
+            } else if let Err(e) = self.hub.publish(env) {
+                log(&format!("publish {event_typ} échoué : {e}"));
+            }
+        }
+        let mut response = response;
+        response["seq_head"] = json!(self.hub.head_seq());
+        Ok(response)
     }
     /// Relit la v5 (lecture seule), met à jour le cache, publie un delta coalescé si les compteurs changent.
     pub fn refresh_shadow(&self, publish_delta: bool) -> Result<(), String> {
@@ -108,6 +245,15 @@ impl AppState {
             } else { Value::Null },
             "subscribers": self.hub.subscriber_count(),
             "clients_configured": !self.auth.is_empty(),
+            "registry": match self.registry.try_read() {
+                Ok(r) => json!({
+                    "identities_total": r.identities.len(),
+                    "active_assignments": r.assignments.iter().filter(|a| a.ended_at.is_none()).count(),
+                    "divergences": r.divergences,
+                }),
+                Err(_) => json!({"identities_total": null, "active_assignments": null, "divergences": []}),
+            },
+            "write_policy": if self.cfg.tls_cert.is_none() { "loopback_only_tls_pending" } else { "tls_authenticated" },
         })
     }
 }
@@ -234,6 +380,7 @@ struct RequestHead {
     path: String,
     headers: HashMap<String, String>,
     raw: Vec<u8>,
+    body: Vec<u8>,
 }
 
 async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<RequestHead> {
@@ -242,7 +389,22 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<RequestHead> 
     let deadline = tokio::time::sleep(Duration::from_secs(10));
     tokio::pin!(deadline);
     loop {
-        if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() > 16 * 1024 {
+        if let Some(head_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            // Corps borné (commandes registre) : attendre content-length complet.
+            let head_text = String::from_utf8_lossy(&buf[..head_end]).to_lowercase();
+            let content_length: usize = head_text
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0);
+            if content_length > 256 * 1024 {
+                return None;
+            }
+            if buf.len() >= head_end + 4 + content_length {
+                break;
+            }
+        }
+        if buf.len() > 272 * 1024 {
             break;
         }
         tokio::select! {
@@ -271,11 +433,17 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<RequestHead> 
             headers.insert(k.trim().to_lowercase(), v.trim().to_string());
         }
     }
+    let body = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|pos| buf[pos + 4..].to_vec())
+        .unwrap_or_default();
     Some(RequestHead {
         method,
         path,
         headers,
         raw: buf,
+        body,
     })
 }
 
@@ -288,6 +456,7 @@ async fn write_json<S: AsyncWrite + Unpin>(stream: &mut S, status: u16, body: &V
         404 => "Not Found",
         413 => "Payload Too Large",
         426 => "Upgrade Required",
+        409 => "Conflict",
         429 => "Too Many Requests",
         501 => "Not Implemented",
         422 => "Unprocessable Entity",
@@ -402,6 +571,17 @@ where
     handle_http(&state, &mut stream, &head, &path_only, peer).await;
 }
 
+fn query_param(path: &str, key: &str) -> String {
+    path.split('?')
+        .nth(1)
+        .unwrap_or("")
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v.replace("%20", " ").replace('+', " "))
+        .unwrap_or_default()
+}
+
 async fn handle_http<S: AsyncWrite + Unpin>(
     state: &Arc<AppState>,
     stream: &mut S,
@@ -409,15 +589,6 @@ async fn handle_http<S: AsyncWrite + Unpin>(
     path: &str,
     peer: SocketAddr,
 ) {
-    if head.method != "GET" {
-        write_error(
-            stream,
-            &ApiError::new("not_implemented", "Lecture seule en étape 1")
-                .with_details(json!({"stage": 1})),
-        )
-        .await;
-        return;
-    }
     let token = bearer(head);
     let principal = match state.auth.authenticate(token.as_deref(), None) {
         Ok(p) => p,
@@ -432,7 +603,62 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             return;
         }
     };
-    let result: Result<Value, ApiError> = match path {
+    if head.method == "POST" {
+        // Seule écriture API étape 2 : commandes registre, loopback authentifié
+        // tant que le certificat Tailscale est absent (write_gate).
+        let result: Result<Value, ApiError> = if path == "/api/v1/agents/commands" {
+            let body: Value = match serde_json::from_slice(&head.body) {
+                Ok(v) => v,
+                Err(_) => {
+                    write_error(
+                        stream,
+                        &ApiError::new("validation_failed", "Corps JSON illisible"),
+                    )
+                    .await;
+                    return;
+                }
+            };
+            let typ = body.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            let command_id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let payload = body.get("payload").cloned().unwrap_or(json!({}));
+            if !typ.starts_with("agents.") {
+                Err(match reserved_stage(typ) {
+                    Some(stage) => ApiError::not_implemented(stage),
+                    None => ApiError::new("validation_failed", "Type de commande inconnu"),
+                })
+            } else {
+                state.apply_agent_command(&principal, peer, typ, &payload, command_id)
+            }
+        } else {
+            Err(ApiError::new("not_found", "Endpoint inconnu"))
+        };
+        match result {
+            Ok(body) => write_json(stream, 200, &body).await,
+            Err(e) => {
+                log(&format!(
+                    "refus HTTP POST {} client {} depuis {}: {}",
+                    path,
+                    principal.client_id,
+                    peer.ip(),
+                    e.code
+                ));
+                write_error(stream, &e).await;
+            }
+        }
+        return;
+    }
+    if head.method != "GET" {
+        write_error(
+            stream,
+            &ApiError::new("not_implemented", "Méthode non branchée")
+                .with_details(json!({"stage": 2})),
+        )
+        .await;
+        return;
+    }
+    let result: Result<Value, ApiError> = {
+        let registry = state.registry.read().unwrap();
+        match path {
         "/api/v1/health" => Ok(state.health_value()),
         "/api/v1/shadow/overview" => principal.require("agents:read").and_then(|_| {
             let snap = state.snapshot_value()?;
@@ -453,7 +679,73 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             snap["seq_head"] = json!(state.hub.head_seq());
             Ok(snap)
         }),
-        _ => Err(ApiError::new("not_found", "Endpoint inconnu")),
+        "/api/v1/agents" => principal.require("agents:read").map(|_| {
+            let status = query_param(&head.path, "status");
+            let project = query_param(&head.path, "project_id");
+            let repo = query_param(&head.path, "repo_id");
+            let limit: usize = query_param(&head.path, "limit").parse().unwrap_or(200).min(500);
+            let cursor: i64 = query_param(&head.path, "cursor").parse().unwrap_or(-1);
+            let mut cards: Vec<Value> = registry
+                .cards()
+                .into_iter()
+                .filter(|c| c["agent_id"].as_i64().unwrap_or(0) > cursor)
+                .filter(|c| status.is_empty() || c["status"] == status)
+                .filter(|c| project.is_empty() || c["project_id"] == project)
+                .filter(|c| repo.is_empty() || c["repo_id"] == repo)
+                .collect();
+            let next_cursor = if cards.len() > limit {
+                cards.truncate(limit);
+                cards.last().and_then(|c| c["agent_id"].as_i64())
+            } else {
+                None
+            };
+            json!({"source": "eve-core-registry", "agents": cards, "next_cursor": next_cursor, "seq_head": state.hub.head_seq()})
+        }),
+        "/api/v1/registry/export-v5" => principal
+            .require("agents:read")
+            .map(|_| registry.export_v5()),
+        "/api/v1/registry/snapshot" => principal
+            .require("agents:read")
+            .map(|_| registry.snapshot()),
+        _ => {
+            // /api/v1/agents/{id}[/history|/memory|/memory/export]
+            // /api/v1/projects/{id}/agents
+            let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+            let routed = (|| -> Option<Result<Value, ApiError>> {
+                if parts.len() >= 4 && parts[0] == "api" && parts[2] == "agents" {
+                    let id: i64 = parts[3].parse().ok()?;
+                    return Some(principal.require("agents:read").and_then(|_| {
+                        match parts.get(4).copied() {
+                            None => registry
+                                .card(id)
+                                .ok_or_else(|| ApiError::new("not_found", "Agent inconnu")),
+                            Some("history") => Ok(registry.history(
+                                id,
+                                &query_param(&head.path, "project_id"),
+                                &query_param(&head.path, "repo_id"),
+                            )),
+                            Some("memory") if parts.get(5).copied() == Some("export") => registry
+                                .memory_export(id)
+                                .ok_or_else(|| ApiError::new("not_found", "Agent inconnu")),
+                            Some("memory") => registry
+                                .memory_value(id)
+                                .ok_or_else(|| ApiError::new("not_found", "Agent inconnu")),
+                            _ => Err(ApiError::new("not_found", "Endpoint inconnu")),
+                        }
+                    }));
+                }
+                if parts.len() == 5 && parts[0] == "api" && parts[2] == "projects" && parts[4] == "agents" {
+                    return Some(
+                        principal
+                            .require("agents:read")
+                            .map(|_| registry.project_agents(parts[3])),
+                    );
+                }
+                None
+            })();
+            routed.unwrap_or_else(|| Err(ApiError::new("not_found", "Endpoint inconnu")))
+        }
+        }
     };
     match result {
         Ok(body) => write_json(stream, 200, &body).await,
@@ -583,6 +875,8 @@ async fn ws_session<S>(
                 "client_id": principal.client_id,
                 "tls": state.cfg.tls_mode(),
                 "shadow": true,
+                "registry_identities": state.registry.try_read().map(|r| r.identities.len()).unwrap_or(0),
+                "write_policy": if state.cfg.tls_cert.is_none() { "loopback_only_tls_pending" } else { "tls_authenticated" },
             }),
         )
     };
@@ -625,6 +919,15 @@ async fn ws_session<S>(
                 }
             }
         }
+    }
+    // Snapshot registre (même source Liste/Pyramide) si canal agents abonné
+    // et pas de replay couvrant : snapshot + delta live ensuite (§5.3).
+    if channels.iter().any(|c| c == "agents") && last_seq == 0 {
+        let mut snap = state.registry.read().unwrap().snapshot();
+        snap["seq_head"] = json!(state.hub.head_seq());
+        let mut env = Envelope::new(Kind::Event, "agents.snapshot", "agents", "eve-core", snap);
+        env.seq = Some(state.hub.head_seq());
+        let _ = send_env(&mut sink, &env).await;
     }
     let _ = state.hub.publish(state.hub.event(
         "sys.presence_changed",
@@ -697,10 +1000,51 @@ async fn ws_session<S>(
                         if env.typ == "sys.heartbeat" {
                             continue;
                         }
-                        // Étape 1 lecture seule : toute commande métier est refusée typée.
+                        if env.typ == "sys.resync" {
+                            // Resync explicite : replay si couvert, sinon snapshot registre.
+                            let since = env.payload.get("since_seq").and_then(|v| v.as_u64()).unwrap_or(0);
+                            match state.hub.replay(since) {
+                                Some(events) if since > 0 => {
+                                    for replayed in events {
+                                        if !send_env(&mut sink, &replayed).await { break; }
+                                    }
+                                }
+                                _ => {
+                                    if principal.require("agents:read").is_ok() {
+                                        let mut snap = state.registry.read().unwrap().snapshot();
+                                        snap["seq_head"] = json!(state.hub.head_seq());
+                                        let mut snap_env = Envelope::new(Kind::Event, "agents.snapshot", "agents", "eve-core", snap);
+                                        snap_env.seq = Some(state.hub.head_seq());
+                                        let _ = send_env(&mut sink, &snap_env).await;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        if env.typ.starts_with("agents.") && env.kind == Kind::Command {
+                            match state.apply_agent_command(&principal, peer, &env.typ, &env.payload, &env.id) {
+                                Ok(response) => {
+                                    let mut resp = Envelope::new(
+                                        Kind::Response,
+                                        "agents.command_result",
+                                        "agents",
+                                        "eve-core",
+                                        response,
+                                    );
+                                    resp.correlation_id = Some(env.id.clone());
+                                    if !send_env(&mut sink, &resp).await { break; }
+                                }
+                                Err(e) => {
+                                    log(&format!("refus WS {} client {} depuis {}: {}", env.typ, principal.client_id, peer.ip(), e.code));
+                                    send_error(&mut sink, &e, Some(&env)).await;
+                                }
+                            }
+                            continue;
+                        }
+                        // Types réservés étapes 3-9 : refus typé, aucun branchement.
                         let err = match reserved_stage(&env.typ) {
                             Some(stage) => ApiError::not_implemented(stage),
-                            None => ApiError::new("validation_failed", "Type inconnu en étape 1"),
+                            None => ApiError::new("validation_failed", "Type inconnu"),
                         };
                         log(&format!("refus WS {} client {}: {}", env.typ, principal.client_id, err.code));
                         send_error(&mut sink, &err, Some(&env)).await;
@@ -717,6 +1061,15 @@ async fn ws_session<S>(
         }
     }
     state.hub.unsubscribe(sub.id);
+    // Snapshot registre (même source Liste/Pyramide) si canal agents abonné
+    // et pas de replay couvrant : snapshot + delta live ensuite (§5.3).
+    if channels.iter().any(|c| c == "agents") && last_seq == 0 {
+        let mut snap = state.registry.read().unwrap().snapshot();
+        snap["seq_head"] = json!(state.hub.head_seq());
+        let mut env = Envelope::new(Kind::Event, "agents.snapshot", "agents", "eve-core", snap);
+        env.seq = Some(state.hub.head_seq());
+        let _ = send_env(&mut sink, &env).await;
+    }
     let _ = state.hub.publish(state.hub.event(
         "sys.presence_changed",
         "sys",
