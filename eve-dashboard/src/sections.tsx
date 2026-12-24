@@ -157,6 +157,57 @@ const laneStatus = (lane: RunLane): RunCommandStatus =>
 				: "done";
 
 
+/**
+ * Navigation ciblée depuis la Vue d'ensemble : le clic sur une mini-carte
+ * mémorise l'élément exact (nœud agent ou commande Eve Run), puis la section
+ * cible, au montage, force la vue Pyramide, déplie les ancêtres, scrolle
+ * jusqu'à l'élément, le surligne temporairement et lui donne le focus.
+ * État module (pas de backend) : les sections sont démontées à la navigation.
+ */
+type NavTargetKind = "agent-node" | "run-command";
+let pendingNavTarget: { kind: NavTargetKind; id: string } | null = null;
+const requestNavTarget = (kind: NavTargetKind, id: string) => {
+	pendingNavTarget = { kind, id };
+};
+function useNavHighlight(kind: NavTargetKind, reveal: (id: string) => void) {
+	const [highlight, setHighlight] = useState<string | null>(null);
+	const revealRef = useRef(reveal);
+	revealRef.current = reveal;
+	useEffect(() => {
+		if (pendingNavTarget?.kind !== kind) return;
+		const { id } = pendingNavTarget;
+		revealRef.current(id);
+		setHighlight(id);
+		let raf2 = 0;
+		const raf1 = requestAnimationFrame(() => {
+			raf2 = requestAnimationFrame(() => {
+				// Consommé seulement ici : en StrictMode (dev), le premier
+				// montage est nettoyé avant ce frame, le second rejoue.
+				if (pendingNavTarget?.id === id) pendingNavTarget = null;
+				const el = document.querySelector<HTMLElement>(
+					`[data-nav-target="${kind}:${id}"]`,
+				);
+				if (!el) return;
+				const reduced = window.matchMedia(
+					"(prefers-reduced-motion: reduce)",
+				).matches;
+				el.scrollIntoView({
+					behavior: reduced ? "auto" : "smooth",
+					block: "center",
+				});
+				el.focus({ preventScroll: true });
+			});
+		});
+		const timer = window.setTimeout(() => setHighlight(null), 2800);
+		return () => {
+			cancelAnimationFrame(raf1);
+			cancelAnimationFrame(raf2);
+			window.clearTimeout(timer);
+		};
+	}, [kind]);
+	return highlight;
+}
+
 export function Overview({
 	query,
 	setQuery,
@@ -250,8 +301,11 @@ export function Overview({
 										<button
 											type='button'
 											className='row-btn mini-pyramid-row'
-											onClick={() => go("agents")}
-											aria-label={`Voir la pyramide du plan ${plan.title} dans Sous-Agents`}
+											onClick={() => {
+										requestNavTarget("agent-node", plan.root.id);
+										go("agents");
+									}}
+											aria-label={`Voir ${plan.root.name} du plan ${plan.title} dans Sous-Agents (pyramide)`}
 										>
 											<span className='mini-pyramid-main'>
 												<span className='mini-pyramid-head'>
@@ -318,8 +372,12 @@ export function Overview({
 										<button
 											type='button'
 											className='row-btn mini-pyramid-row'
-											onClick={() => go("run")}
-											aria-label={`Voir la pyramide Eve Run du plan ${plan.title}`}
+											onClick={() => {
+										const target = current ?? plan.lanes[0]?.commands[0];
+										if (target) requestNavTarget("run-command", target.id);
+										go("run");
+									}}
+											aria-label={`Voir ${current ? `la commande en cours de ${current.worker}` : "la première commande"} du plan ${plan.title} dans Eve Run (pyramide)`}
 										>
 											<span className='mini-pyramid-main'>
 												<span className='mini-pyramid-head'>
@@ -481,6 +539,18 @@ const collectIds = (n: AgentTreeNode): string[] => [
 	n.id,
 	...(n.children ?? []).flatMap(collectIds),
 ];
+/** Chemin d'ancêtres (racine incluse, cible exclue) pour déplier avant scroll ciblé. */
+const agentAncestors = (
+	n: AgentTreeNode,
+	id: string,
+	trail: string[] = [],
+): string[] | null =>
+	n.id === id
+		? trail
+		: (n.children ?? []).reduce<string[] | null>(
+				(acc, c) => acc ?? agentAncestors(c, id, [...trail, n.id]),
+				null,
+			);
 const nodeMatches = (n: AgentTreeNode, q: string): boolean =>
 	match(q, n.name, n.role, n.task) || (n.children ?? []).some((c) => nodeMatches(c, q));
 
@@ -488,17 +558,25 @@ function PyramidNode({
 	node,
 	expanded,
 	toggle,
+	highlight,
 }: {
 	node: AgentTreeNode;
 	expanded: Set<string>;
 	toggle: (id: string) => void;
+	highlight: string | null;
 }) {
 	const hasChildren = !!node.children?.length;
 	const open = expanded.has(node.id);
 	const pct = nodeProgress(node);
 	return (
 		<li className='pyramid-node'>
-			<div className='pyramid-row'>
+			<div
+				className={`pyramid-row${highlight === node.id ? " nav-highlight" : ""}`}
+				data-nav-target={`agent-node:${node.id}`}
+				tabIndex={-1}
+				role='group'
+				aria-label={`${node.name} — ${node.task}`}
+			>
 				{hasChildren ? (
 					<button
 						type='button'
@@ -533,7 +611,13 @@ function PyramidNode({
 			{hasChildren && open && (
 				<ul className='pyramid-children' id={`pyramid-children-${node.id}`}>
 					{node.children!.map((c) => (
-						<PyramidNode key={c.id} node={c} expanded={expanded} toggle={toggle} />
+						<PyramidNode
+								key={c.id}
+								node={c}
+								expanded={expanded}
+								toggle={toggle}
+								highlight={highlight}
+							/>
 					))}
 				</ul>
 			)}
@@ -545,10 +629,12 @@ function PyramidCard({
 	plan,
 	expanded,
 	toggle,
+	highlight,
 }: {
 	plan: AgentPlanCard;
 	expanded: Set<string>;
 	toggle: (id: string) => void;
+	highlight: string | null;
 }) {
 	const { total, done } = countNodes(plan.root);
 	const pct = nodeProgress(plan.root);
@@ -573,7 +659,12 @@ function PyramidCard({
 			</div>
 			<ProgressBar value={pct} label={`Progression de ${plan.title}`} />
 			<ul className='pyramid-tree'>
-				<PyramidNode node={plan.root} expanded={expanded} toggle={toggle} />
+				<PyramidNode
+					node={plan.root}
+					expanded={expanded}
+					toggle={toggle}
+					highlight={highlight}
+				/>
 			</ul>
 		</article>
 	);
@@ -602,6 +693,21 @@ export function Agents({
 			else next.add(id);
 			return next;
 		});
+	const highlight = useNavHighlight("agent-node", (id) => {
+		setView("pyramid");
+		const plan = agentPlans.find((p) =>
+			flattenNodes(p.root).some((n) => n.id === id),
+		);
+		if (plan)
+			setExpanded(
+				(prev) =>
+					new Set([
+						...prev,
+						...(agentAncestors(plan.root, id) ?? []),
+						id,
+					]),
+			);
+	});
 	const shownPlans = agentPlans.filter(
 		(p) => match(query, p.title) || nodeMatches(p.root, query),
 	);
@@ -677,6 +783,7 @@ export function Agents({
 							plan={p}
 							expanded={expanded}
 							toggle={toggleNode}
+							highlight={highlight}
 						/>
 					))
 				) : (
@@ -874,17 +981,25 @@ function RunCommandNode({
 	toggleOutput,
 	copied,
 	copy,
+	highlight,
 }: {
 	command: RunCommand;
 	openOutput: boolean;
 	toggleOutput: (id: string) => void;
 	copied: string | null;
 	copy: (id: string, text: string, label?: string) => void;
+	highlight: string | null;
 }) {
 	const meta = runStatusMeta[command.status];
 	return (
 		<li className='pyramid-node run-command'>
-			<div className='pyramid-row run-row'>
+			<div
+				className={`pyramid-row run-row${highlight === command.id ? " nav-highlight" : ""}`}
+				data-nav-target={`run-command:${command.id}`}
+				tabIndex={-1}
+				role='group'
+				aria-label={`Exécuté par ${command.worker} — ${command.task} — ${command.command}`}
+			>
 				<span className='pyramid-toggle-spacer' aria-hidden='true' />
 				<span className='pyramid-main'>
 					<span className='run-executor'>
@@ -962,6 +1077,7 @@ function RunLaneNode({
 	toggleOutput,
 	copied,
 	copy,
+	highlight,
 }: {
 	lane: RunLane;
 	expanded: Set<string>;
@@ -970,6 +1086,7 @@ function RunLaneNode({
 	toggleOutput: (id: string) => void;
 	copied: string | null;
 	copy: (id: string, text: string, label?: string) => void;
+	highlight: string | null;
 }) {
 	const open = expanded.has(lane.id);
 	const pct = laneProgress(lane);
@@ -1024,6 +1141,7 @@ function RunLaneNode({
 							toggleOutput={toggleOutput}
 							copied={copied}
 							copy={copy}
+							highlight={highlight}
 						/>
 					))}
 				</ul>
@@ -1040,6 +1158,7 @@ function RunPlanCardView({
 	toggleOutput,
 	copied,
 	copy,
+	highlight,
 }: {
 	plan: RunPlanCard;
 	expanded: Set<string>;
@@ -1048,6 +1167,7 @@ function RunPlanCardView({
 	toggleOutput: (id: string) => void;
 	copied: string | null;
 	copy: (id: string, text: string, label?: string) => void;
+	highlight: string | null;
 }) {
 	const pct = runPlanProgress(plan);
 	const counters = runCounters(plan);
@@ -1090,6 +1210,7 @@ function RunPlanCardView({
 						toggleOutput={toggleOutput}
 						copied={copied}
 						copy={copy}
+						highlight={highlight}
 					/>
 				))}
 			</ul>
@@ -1237,6 +1358,13 @@ export function EveRun({ query, setQuery, toast }: Props) {
 				),
 			),
 	);
+	const highlight = useNavHighlight("run-command", (id) => {
+		setView("pyramid");
+		const lane = runPlans
+			.flatMap((p) => p.lanes)
+			.find((l) => l.commands.some((c) => c.id === id));
+		if (lane) setExpanded((prev) => new Set([...prev, lane.id]));
+	});
 	const toggleIn = (
 		setter: (fn: (prev: Set<string>) => Set<string>) => void,
 		id: string,
@@ -1337,6 +1465,7 @@ export function EveRun({ query, setQuery, toast }: Props) {
 							toggleOutput={(id) => toggleIn(setOpenOutputs, id)}
 							copied={copied}
 							copy={copy}
+							highlight={highlight}
 						/>
 					))
 				) : (
