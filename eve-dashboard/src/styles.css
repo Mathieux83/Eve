@@ -1794,3 +1794,86 @@ ul {
 		transition: none;
 	}
 }
+
+/* Monitoring Eve Core (point 3.3) : résumé PC/VM, RAM VM segmentée 8 Go. */
+.monitor-summary-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+	gap: var(--gap);
+}
+.monitor-summary-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	align-items: stretch;
+	text-align: left;
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-control);
+	background: var(--surface);
+	color: var(--text);
+	cursor: pointer;
+	min-width: 0;
+}
+.monitor-summary-card:hover {
+	background: var(--surface-hover);
+}
+.monitor-ram-bar {
+	display: flex;
+	height: 18px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-control);
+	overflow: hidden;
+	background: var(--surface-hover);
+}
+.monitor-ram-seg {
+	display: block;
+	height: 100%;
+	min-width: 0;
+}
+.seg-working {
+	background: var(--accent);
+}
+.seg-available {
+	background: var(--success);
+}
+.seg-balloon {
+	background: var(--neutral);
+	opacity: 0.55;
+}
+.monitor-ram-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 18px;
+	list-style: none;
+	margin: 8px 0 0;
+	padding: 0;
+}
+.monitor-ram-dot {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	border-radius: 2px;
+	margin-right: 6px;
+}
+.monitor-disk-gauge {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: min(220px, 45vw);
+}
+.monitor-disk-gauge .progress {
+	flex: 1;
+}
+
+.row.nav-highlight,
+.agent-item.nav-highlight {
+	animation: nav-highlight-pulse 2.8s ease-out;
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+@media (max-width: 640px) {
+	.monitor-disk-gauge {
+		min-width: 130px;
+	}
+}
