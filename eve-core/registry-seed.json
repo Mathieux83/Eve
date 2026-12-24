@@ -14,6 +14,9 @@
     "reviewers": "41-50",
     "testeurs": "51-60"
   },
+  "skills_total_unique": 93,
+  "skills_note": "Skills resynchronises au complet depuis registry.json final (2026-12-25) : 93 noms reels uniques = 93 dossiers ~/workspace/custom-skills, 0 manquant. Les 2 chaines descriptives Eve (transversal_access, user_invoked_condition) sont des notes, pas des skills, non comptees.",
+  "private_note": "Seed local prive uniquement, jamais artefact partage/publie. Inclut les noms cargo-fuzz et harness-writing (Trail of Bits, CC BY-SA 4.0, usage prive decision Mathieux 25/12/2026) : noms seuls, aucun contenu Trail of Bits dans ce seed. Ne pas publier/partager un artefact contenant le contenu de ces skills sans re-decision explicite sur la licence.",
   "identities": [
     {
       "id": 0,
@@ -87,7 +90,8 @@
           "ponytail-help",
           "security-audit",
           "source-driven-development",
-          "vercel-react-best-practices"
+          "vercel-react-best-practices",
+          "rust-skills"
         ],
         "user_invoked_on_mathieux_demand": [
           "mp-ask-matt",
@@ -141,7 +145,17 @@
           "frontend-design",
           "frontend-ui-engineering",
           "ui-review",
-          "ui-compare"
+          "ui-compare",
+          "accessibility-engineering",
+          "documentation-and-adrs",
+          "tauri-ipc",
+          "tauri-single-instance",
+          "tauri-security",
+          "tauri-build",
+          "tauri-updater",
+          "frontend-form-handling",
+          "composition-patterns",
+          "web-design-guidelines"
         ],
         "manual_named": [
           "ponytail-help",
@@ -186,13 +200,18 @@
           "mp-grilling",
           "mp-research",
           "mp-writing-for-agents",
-          "ponytail-review"
+          "ponytail-review",
+          "rust-best-practices",
+          "documentation-and-adrs",
+          "api-and-interface-design",
+          "observability-and-instrumentation"
         ],
         "manual_named": [
           "ponytail-help",
           "ponytail-debt",
           "source-driven-development",
-          "security-audit"
+          "security-audit",
+          "rust-skills"
         ],
         "user_invoked_on_mathieux_demand": [
           "mp-ask-matt",
@@ -232,7 +251,13 @@
           "mp-grilling",
           "mp-research",
           "mp-writing-for-agents",
-          "ponytail-review"
+          "ponytail-review",
+          "documentation-and-adrs",
+          "supabase-postgres-best-practices",
+          "observability-and-instrumentation",
+          "windows-service",
+          "mongodb-schema-design",
+          "mongodb-query-optimizer"
         ],
         "manual_named": [
           "ponytail-help",
@@ -278,7 +303,13 @@
           "mp-grilling",
           "mp-research",
           "mp-writing-for-agents",
-          "ponytail-review"
+          "ponytail-review",
+          "documentation-and-adrs",
+          "security-and-hardening",
+          "securing-authentication",
+          "harness-writing",
+          "cargo-fuzz",
+          "tls-mtls"
         ],
         "manual_named": [
           "ponytail-help",
@@ -325,7 +356,12 @@
           "mp-writing-for-agents",
           "ponytail-review",
           "playwright-cli",
-          "ui-review"
+          "ui-review",
+          "documentation-and-adrs",
+          "msvc-cl",
+          "cmake",
+          "harness-writing",
+          "cargo-fuzz"
         ],
         "manual_named": [
           "ponytail-help",
@@ -373,7 +409,8 @@
           "ponytail-review",
           "repo_debugging_and_release",
           "machine_maintenance_automation",
-          "mp-pr"
+          "mp-pr",
+          "documentation-and-adrs"
         ],
         "manual_named": [
           "ponytail-help",
@@ -417,7 +454,8 @@
           "mp-grilling",
           "mp-research",
           "mp-writing-for-agents",
-          "ponytail-review"
+          "ponytail-review",
+          "documentation-and-adrs"
         ],
         "manual_named": [
           "ponytail-help",
@@ -467,13 +505,18 @@
           "mp-writing-for-agents",
           "ponytail-review",
           "repo_debugging_and_release",
-          "ponytail-audit"
+          "ponytail-audit",
+          "documentation-and-adrs",
+          "security-and-hardening",
+          "msvc-cl",
+          "cmake"
         ],
         "manual_named": [
           "ponytail-help",
           "ponytail-debt",
           "security-audit",
-          "mp-repo-bootstrap"
+          "mp-repo-bootstrap",
+          "rust-skills"
         ],
         "user_invoked_on_mathieux_demand": [
           "mp-ask-matt",
@@ -514,7 +557,11 @@
           "mp-research",
           "mp-writing-for-agents",
           "ponytail-review",
-          "repo_debugging_and_release"
+          "repo_debugging_and_release",
+          "documentation-and-adrs",
+          "github-actions-hardening",
+          "github-actions-efficiency",
+          "observability-and-instrumentation"
         ],
         "manual_named": [
           "ponytail-help",
@@ -561,7 +608,8 @@
           "mp-writing-for-agents",
           "ponytail-review",
           "repo_debugging_and_release",
-          "mp-pr"
+          "mp-pr",
+          "documentation-and-adrs"
         ],
         "manual_named": [
           "ponytail-help",
@@ -609,7 +657,8 @@
           "mp-grilling",
           "mp-writing-for-agents",
           "mp-wizard",
-          "mp-prototype"
+          "mp-prototype",
+          "documentation-and-adrs"
         ],
         "manual_named": [
           "security-audit",
@@ -668,7 +717,8 @@
           "mp-grilling",
           "mp-writing-for-agents",
           "mp-wizard",
-          "mp-prototype"
+          "mp-prototype",
+          "documentation-and-adrs"
         ],
         "manual_named": [
           "security-audit",
@@ -727,7 +777,8 @@
           "mp-grilling",
           "mp-writing-for-agents",
           "mp-wizard",
-          "mp-prototype"
+          "mp-prototype",
+          "documentation-and-adrs"
         ],
         "manual_named": [
           "security-audit",
@@ -786,7 +837,8 @@
           "mp-grilling",
           "mp-writing-for-agents",
           "mp-wizard",
-          "mp-prototype"
+          "mp-prototype",
+          "documentation-and-adrs"
         ],
         "manual_named": [
           "security-audit",
@@ -845,7 +897,8 @@
           "mp-grilling",
           "mp-writing-for-agents",
           "mp-wizard",
-          "mp-prototype"
+          "mp-prototype",
+          "documentation-and-adrs"
         ],
         "manual_named": [
           "security-audit",
@@ -897,7 +950,9 @@
           "ui-polish",
           "ui-compare",
           "mp-tdd",
-          "ponytail"
+          "ponytail",
+          "composition-patterns",
+          "web-design-guidelines"
         ],
         "manual_named": [
           "vercel-react-best-practices",
@@ -929,7 +984,9 @@
           "ui-polish",
           "ui-compare",
           "mp-tdd",
-          "ponytail"
+          "ponytail",
+          "composition-patterns",
+          "web-design-guidelines"
         ],
         "manual_named": [
           "vercel-react-best-practices",
@@ -961,7 +1018,10 @@
           "ui-review",
           "mp-tdd",
           "mp-diagnosing-bugs",
-          "ponytail"
+          "ponytail",
+          "frontend-form-handling",
+          "composition-patterns",
+          "react-testing"
         ],
         "manual_named": [
           "vercel-react-best-practices",
@@ -993,7 +1053,10 @@
           "ui-review",
           "mp-tdd",
           "mp-diagnosing-bugs",
-          "ponytail"
+          "ponytail",
+          "frontend-form-handling",
+          "composition-patterns",
+          "react-testing"
         ],
         "manual_named": [
           "vercel-react-best-practices",
@@ -1025,7 +1088,10 @@
           "ui-compare",
           "playwright-cli",
           "mp-tdd",
-          "ponytail"
+          "ponytail",
+          "accessibility-engineering",
+          "frontend-form-handling",
+          "web-design-guidelines"
         ],
         "manual_named": [
           "vercel-react-best-practices",
@@ -1057,7 +1123,10 @@
           "ui-compare",
           "playwright-cli",
           "mp-tdd",
-          "ponytail"
+          "ponytail",
+          "accessibility-engineering",
+          "frontend-form-handling",
+          "web-design-guidelines"
         ],
         "manual_named": [
           "vercel-react-best-practices",
@@ -1088,7 +1157,13 @@
           "mp-diagnosing-bugs",
           "mp-codebase-design",
           "mp-domain-modeling",
-          "ponytail"
+          "ponytail",
+          "realtime-websockets",
+          "authentication",
+          "rest-api-design",
+          "api-and-interface-design",
+          "frontend-form-handling",
+          "composition-patterns"
         ],
         "manual_named": [
           "vercel-react-best-practices",
@@ -1120,7 +1195,13 @@
           "mp-diagnosing-bugs",
           "mp-codebase-design",
           "mp-domain-modeling",
-          "ponytail"
+          "ponytail",
+          "realtime-websockets",
+          "authentication",
+          "rest-api-design",
+          "api-and-interface-design",
+          "frontend-form-handling",
+          "composition-patterns"
         ],
         "manual_named": [
           "vercel-react-best-practices",
@@ -1152,7 +1233,11 @@
           "ui-polish",
           "mp-tdd",
           "mp-diagnosing-bugs",
-          "ponytail"
+          "ponytail",
+          "authentication",
+          "frontend-form-handling",
+          "web-design-guidelines",
+          "react-testing"
         ],
         "manual_named": [
           "vercel-react-best-practices",
@@ -1184,7 +1269,14 @@
           "mp-diagnosing-bugs",
           "repo_debugging_and_release",
           "ui-compare",
-          "ponytail"
+          "ponytail",
+          "rust-best-practices",
+          "powershell-safe-invocation",
+          "tauri-ipc",
+          "tauri-single-instance",
+          "tauri-security",
+          "tauri-build",
+          "tauri-updater"
         ],
         "manual_named": [
           "vercel-react-best-practices",
@@ -1216,7 +1308,14 @@
           "mp-diagnosing-bugs",
           "repo_debugging_and_release",
           "ui-compare",
-          "ponytail"
+          "ponytail",
+          "rust-best-practices",
+          "powershell-safe-invocation",
+          "tauri-ipc",
+          "tauri-single-instance",
+          "tauri-security",
+          "tauri-build",
+          "tauri-updater"
         ],
         "manual_named": [
           "vercel-react-best-practices",
@@ -1247,7 +1346,14 @@
           "mp-diagnosing-bugs",
           "mp-codebase-design",
           "mp-domain-modeling",
-          "ponytail"
+          "ponytail",
+          "rust-best-practices",
+          "rest-api-design",
+          "api-and-interface-design",
+          "securing-authentication",
+          "observability-and-instrumentation",
+          "mongodb-schema-design",
+          "mongodb-connection"
         ],
         "manual_named": [
           "source-driven-development",
@@ -1279,7 +1385,14 @@
           "mp-diagnosing-bugs",
           "mp-codebase-design",
           "mp-domain-modeling",
-          "ponytail"
+          "ponytail",
+          "rust-best-practices",
+          "rest-api-design",
+          "api-and-interface-design",
+          "securing-authentication",
+          "observability-and-instrumentation",
+          "mongodb-schema-design",
+          "mongodb-connection"
         ],
         "manual_named": [
           "source-driven-development",
@@ -1311,7 +1424,10 @@
           "mp-tdd",
           "mp-codebase-design",
           "mp-domain-modeling",
-          "ponytail"
+          "ponytail",
+          "rust-best-practices",
+          "realtime-websockets",
+          "observability-and-instrumentation"
         ],
         "manual_named": [
           "source-driven-development",
@@ -1343,7 +1459,10 @@
           "mp-tdd",
           "mp-codebase-design",
           "mp-domain-modeling",
-          "ponytail"
+          "ponytail",
+          "rust-best-practices",
+          "realtime-websockets",
+          "observability-and-instrumentation"
         ],
         "manual_named": [
           "source-driven-development",
@@ -1375,7 +1494,16 @@
           "mp-diagnosing-bugs",
           "mp-codebase-design",
           "mp-domain-modeling",
-          "ponytail"
+          "ponytail",
+          "rust-best-practices",
+          "sqlite",
+          "supabase-postgres-best-practices",
+          "observability-and-instrumentation",
+          "mongodb",
+          "mongodb-schema-design",
+          "mongodb-query-optimizer",
+          "mongodb-connection",
+          "mongodb-search-and-ai"
         ],
         "manual_named": [
           "source-driven-development",
@@ -1407,7 +1535,16 @@
           "mp-diagnosing-bugs",
           "mp-codebase-design",
           "mp-domain-modeling",
-          "ponytail"
+          "ponytail",
+          "rust-best-practices",
+          "sqlite",
+          "supabase-postgres-best-practices",
+          "observability-and-instrumentation",
+          "mongodb",
+          "mongodb-schema-design",
+          "mongodb-query-optimizer",
+          "mongodb-connection",
+          "mongodb-search-and-ai"
         ],
         "manual_named": [
           "source-driven-development",
@@ -1439,7 +1576,16 @@
           "mp-diagnosing-bugs",
           "mp-codebase-design",
           "mp-domain-modeling",
-          "ponytail"
+          "ponytail",
+          "rust-best-practices",
+          "authentication",
+          "security-and-hardening",
+          "sqlite",
+          "tauri-security",
+          "securing-authentication",
+          "harness-writing",
+          "tls-mtls",
+          "mongodb-connection"
         ],
         "manual_named": [
           "security-audit",
@@ -1471,7 +1617,16 @@
           "mp-diagnosing-bugs",
           "mp-codebase-design",
           "mp-domain-modeling",
-          "ponytail"
+          "ponytail",
+          "rust-best-practices",
+          "authentication",
+          "security-and-hardening",
+          "sqlite",
+          "tauri-security",
+          "securing-authentication",
+          "harness-writing",
+          "tls-mtls",
+          "mongodb-connection"
         ],
         "manual_named": [
           "security-audit",
@@ -1505,7 +1660,14 @@
           "mp-domain-modeling",
           "ponytail",
           "repo_debugging_and_release",
-          "machine_maintenance_automation"
+          "machine_maintenance_automation",
+          "rust-best-practices",
+          "powershell-safe-invocation",
+          "msvc-cl",
+          "cmake",
+          "tls-mtls",
+          "observability-and-instrumentation",
+          "windows-service"
         ],
         "manual_named": [
           "source-driven-development",
@@ -1538,7 +1700,14 @@
           "mp-domain-modeling",
           "ponytail",
           "repo_debugging_and_release",
-          "machine_maintenance_automation"
+          "machine_maintenance_automation",
+          "rust-best-practices",
+          "powershell-safe-invocation",
+          "msvc-cl",
+          "cmake",
+          "tls-mtls",
+          "observability-and-instrumentation",
+          "windows-service"
         ],
         "manual_named": [
           "source-driven-development",
@@ -1570,7 +1739,10 @@
           "mp-codebase-design",
           "mp-domain-modeling",
           "ponytail",
-          "repo_debugging_and_release"
+          "repo_debugging_and_release",
+          "rust-best-practices",
+          "powershell-safe-invocation",
+          "observability-and-instrumentation"
         ],
         "manual_named": [
           "source-driven-development",
@@ -1604,7 +1776,10 @@
           "mp-tdd",
           "mp-diagnosing-bugs",
           "mp-research",
-          "ponytail"
+          "ponytail",
+          "github-actions-hardening",
+          "github-actions-efficiency",
+          "powershell-safe-invocation"
         ],
         "manual_named": [
           "source-driven-development",
@@ -1637,7 +1812,16 @@
           "mp-diagnosing-bugs",
           "mp-pr",
           "ponytail",
-          "ponytail-task-to-pr"
+          "ponytail-task-to-pr",
+          "github-actions-hardening",
+          "github-actions-efficiency",
+          "powershell-safe-invocation",
+          "msvc-cl",
+          "cmake",
+          "tauri-build",
+          "tauri-updater",
+          "observability-and-instrumentation",
+          "windows-service"
         ],
         "manual_named": [
           "source-driven-development",
@@ -1667,7 +1851,9 @@
           "mp-writing-for-agents",
           "mp-research",
           "mp-domain-modeling",
-          "ponytail"
+          "ponytail",
+          "documentation-and-adrs",
+          "powershell-safe-invocation"
         ],
         "manual_named": [
           "source-driven-development"
@@ -1695,13 +1881,16 @@
           "mp-code-review",
           "ponytail-review",
           "mp-codebase-design",
-          "mp-domain-modeling"
+          "mp-domain-modeling",
+          "rust-best-practices",
+          "tauri-security"
         ],
         "manual_named": [
           "security-audit",
           "source-driven-development",
           "constraint-driven-development",
-          "doubt-driven-development"
+          "doubt-driven-development",
+          "rust-skills"
         ],
         "user_invoked_on_mathieux_demand": []
       }
@@ -1726,13 +1915,17 @@
           "mp-code-review",
           "ponytail-review",
           "mp-codebase-design",
-          "mp-domain-modeling"
+          "mp-domain-modeling",
+          "rust-best-practices",
+          "api-and-interface-design",
+          "tauri-security"
         ],
         "manual_named": [
           "security-audit",
           "source-driven-development",
           "constraint-driven-development",
-          "doubt-driven-development"
+          "doubt-driven-development",
+          "rust-skills"
         ],
         "user_invoked_on_mathieux_demand": []
       }
@@ -1757,13 +1950,16 @@
           "mp-code-review",
           "ponytail-review",
           "mp-codebase-design",
-          "mp-domain-modeling"
+          "mp-domain-modeling",
+          "rust-best-practices",
+          "tauri-security"
         ],
         "manual_named": [
           "security-audit",
           "source-driven-development",
           "constraint-driven-development",
-          "doubt-driven-development"
+          "doubt-driven-development",
+          "rust-skills"
         ],
         "user_invoked_on_mathieux_demand": []
       }
@@ -1788,13 +1984,16 @@
           "mp-code-review",
           "ponytail-review",
           "mp-codebase-design",
-          "mp-domain-modeling"
+          "mp-domain-modeling",
+          "rust-best-practices",
+          "tauri-security"
         ],
         "manual_named": [
           "security-audit",
           "source-driven-development",
           "constraint-driven-development",
-          "doubt-driven-development"
+          "doubt-driven-development",
+          "rust-skills"
         ],
         "user_invoked_on_mathieux_demand": []
       }
@@ -1818,7 +2017,8 @@
         "model_invoked": [
           "mp-code-review",
           "mp-domain-modeling",
-          "mp-research"
+          "mp-research",
+          "rest-api-design"
         ],
         "manual_named": [
           "doubt-driven-development",
@@ -1848,7 +2048,8 @@
         "model_invoked": [
           "mp-code-review",
           "mp-domain-modeling",
-          "mp-research"
+          "mp-research",
+          "rest-api-design"
         ],
         "manual_named": [
           "doubt-driven-development",
@@ -1878,7 +2079,8 @@
         "model_invoked": [
           "mp-code-review",
           "mp-domain-modeling",
-          "mp-research"
+          "mp-research",
+          "rest-api-design"
         ],
         "manual_named": [
           "doubt-driven-development",
@@ -1995,7 +2197,10 @@
         "model_invoked": [
           "playwright-cli",
           "mp-diagnosing-bugs",
-          "mp-tdd"
+          "mp-tdd",
+          "frontend-form-handling",
+          "harness-writing",
+          "cargo-fuzz"
         ],
         "manual_named": [
           "constraint-driven-development",
@@ -2023,7 +2228,10 @@
         "model_invoked": [
           "playwright-cli",
           "mp-diagnosing-bugs",
-          "mp-tdd"
+          "mp-tdd",
+          "frontend-form-handling",
+          "harness-writing",
+          "cargo-fuzz"
         ],
         "manual_named": [
           "constraint-driven-development",
@@ -2052,7 +2260,11 @@
           "playwright-cli",
           "ui-review",
           "ui-compare",
-          "mp-diagnosing-bugs"
+          "mp-diagnosing-bugs",
+          "accessibility-engineering",
+          "frontend-form-handling",
+          "web-design-guidelines",
+          "react-testing"
         ],
         "manual_named": [
           "source-driven-development"
@@ -2080,7 +2292,11 @@
           "playwright-cli",
           "ui-review",
           "ui-compare",
-          "mp-diagnosing-bugs"
+          "mp-diagnosing-bugs",
+          "accessibility-engineering",
+          "frontend-form-handling",
+          "web-design-guidelines",
+          "react-testing"
         ],
         "manual_named": [
           "source-driven-development"
@@ -2107,7 +2323,9 @@
         "model_invoked": [
           "playwright-cli",
           "mp-diagnosing-bugs",
-          "mp-tdd"
+          "mp-tdd",
+          "realtime-websockets",
+          "sqlite"
         ],
         "manual_named": [
           "source-driven-development",
@@ -2135,7 +2353,9 @@
         "model_invoked": [
           "playwright-cli",
           "mp-diagnosing-bugs",
-          "mp-tdd"
+          "mp-tdd",
+          "realtime-websockets",
+          "sqlite"
         ],
         "manual_named": [
           "source-driven-development",
@@ -2163,7 +2383,8 @@
         "model_invoked": [
           "repo_debugging_and_release",
           "mp-diagnosing-bugs",
-          "playwright-cli"
+          "playwright-cli",
+          "github-actions-efficiency"
         ],
         "manual_named": [
           "constraint-driven-development",
@@ -2191,7 +2412,8 @@
         "model_invoked": [
           "repo_debugging_and_release",
           "mp-diagnosing-bugs",
-          "playwright-cli"
+          "playwright-cli",
+          "github-actions-efficiency"
         ],
         "manual_named": [
           "constraint-driven-development",
@@ -2218,7 +2440,14 @@
       "skills": {
         "model_invoked": [
           "mp-diagnosing-bugs",
-          "playwright-cli"
+          "playwright-cli",
+          "authentication",
+          "security-and-hardening",
+          "tauri-security",
+          "securing-authentication",
+          "harness-writing",
+          "cargo-fuzz",
+          "tls-mtls"
         ],
         "manual_named": [
           "security-audit",
@@ -2246,7 +2475,14 @@
       "skills": {
         "model_invoked": [
           "mp-diagnosing-bugs",
-          "playwright-cli"
+          "playwright-cli",
+          "authentication",
+          "security-and-hardening",
+          "tauri-security",
+          "securing-authentication",
+          "harness-writing",
+          "cargo-fuzz",
+          "tls-mtls"
         ],
         "manual_named": [
           "security-audit",
