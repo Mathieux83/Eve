@@ -26,6 +26,9 @@ pub struct Hub {
     subs: Mutex<HashMap<u64, Sub>>,
     next_sub: Mutex<u64>,
     pending: Mutex<HashMap<String, Envelope>>,
+    /// Snapshots éphémères coalescés (monitoring) : jamais journalisés,
+    /// seq reste None, aucun replay possible ni souhaité.
+    pending_ephemeral: Mutex<HashMap<String, Envelope>>,
 }
 
 impl Hub {
@@ -35,6 +38,7 @@ impl Hub {
             subs: Mutex::new(HashMap::new()),
             next_sub: Mutex::new(1),
             pending: Mutex::new(HashMap::new()),
+            pending_ephemeral: Mutex::new(HashMap::new()),
         })
     }
     pub fn head_seq(&self) -> u64 {
@@ -60,6 +64,14 @@ impl Hub {
     }
     pub fn subscriber_count(&self) -> usize {
         self.subs.lock().unwrap().len()
+    }
+    /// Au moins un abonné sur ce canal (collecte monitoring à la demande).
+    pub fn has_channel_subscribers(&self, channel: &str) -> bool {
+        self.subs
+            .lock()
+            .unwrap()
+            .values()
+            .any(|sub| sub.channels.iter().any(|c| c == channel))
     }
 
     fn fanout(&self, env: &Envelope) {
@@ -87,7 +99,17 @@ impl Hub {
         self.pending.lock().unwrap().insert(coalesce_key(&env), env);
     }
 
-    /// Flush des pending (appelé par la tâche coalescer toutes les 150 ms).
+    /// Snapshot éphémère coalescé 150 ms (dernier état gagne) : push aux
+    /// abonnés du canal sans journalisation ni seq (monitoring point 3.1).
+    pub fn publish_coalesced_ephemeral(&self, env: Envelope) {
+        self.pending_ephemeral
+            .lock()
+            .unwrap()
+            .insert(coalesce_key(&env), env);
+    }
+
+    /// Flush des pending journalisés et éphémères (tâche coalescer 150 ms).
+    /// Retourne le nombre d'événements poussés.
     pub fn flush_coalesced(&self) -> usize {
         let pending: Vec<Envelope> = self
             .pending
@@ -96,11 +118,21 @@ impl Hub {
             .drain()
             .map(|(_, v)| v)
             .collect();
-        let n = pending.len();
+        let ephemeral: Vec<Envelope> = self
+            .pending_ephemeral
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, v)| v)
+            .collect();
+        let n = pending.len() + ephemeral.len();
         for mut env in pending {
             if self.store.append(&mut env).is_ok() {
                 self.fanout(&env);
             }
+        }
+        for env in ephemeral {
+            self.fanout(&env);
         }
         n
     }
@@ -198,6 +230,28 @@ mod tests {
         let got = sub.rx.recv().await.unwrap();
         assert_eq!(got.typ, "agents.status_changed");
         assert!(sub.rx.try_recv().is_err());
+    }
+    #[tokio::test]
+    async fn ephemere_coalesce_sans_journal_ni_seq() {
+        let hub = Hub::new(Arc::new(MemoryStore::default()));
+        assert!(!hub.has_channel_subscribers("monitor"));
+        let mut sub = hub.subscribe(vec!["monitor".into()]);
+        assert!(hub.has_channel_subscribers("monitor"));
+        assert!(!hub.has_channel_subscribers("agents"));
+        for n in 1..=3 {
+            hub.publish_coalesced_ephemeral(hub.event(
+                "monitor.pc_snapshot",
+                "monitor",
+                serde_json::json!({"n": n}),
+            ));
+        }
+        assert_eq!(hub.flush_coalesced(), 1);
+        let got = sub.rx.recv().await.unwrap();
+        assert_eq!(got.payload["n"], 3);
+        assert_eq!(got.seq, None);
+        assert_eq!(hub.head_seq(), 0); // rien au journal
+        hub.unsubscribe(sub.id);
+        assert!(!hub.has_channel_subscribers("monitor"));
     }
     #[tokio::test]
     async fn replay_et_hors_fenetre() {

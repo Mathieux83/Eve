@@ -88,6 +88,7 @@ pub fn validate_base(base: &str) -> Result<(), String> {
 
 /// Requête authentifiée ; HTTPS = rustls, racines publiques, nom épinglé,
 /// aucun mode insecure. Le jeton n'est jamais journalisé.
+#[allow(deprecated)] // provider ring explicite (même choix que transport::build_tls)
 pub fn request_with_token(
     base: &str,
     token: &str,
