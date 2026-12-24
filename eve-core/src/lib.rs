@@ -7,6 +7,7 @@ pub mod cli;
 pub mod config;
 pub mod hub;
 pub mod monitor_pc;
+pub mod monitor_vm;
 pub mod protocol;
 pub mod registry;
 pub mod store;

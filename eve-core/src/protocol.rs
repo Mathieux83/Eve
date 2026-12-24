@@ -147,13 +147,17 @@ impl std::error::Error for ApiError {}
 
 /// Étape d'un type réservé (§6.4) ; `None` si type inconnu ou branché.
 pub fn reserved_stage(typ: &str) -> Option<u32> {
-    if typ == "monitor.pc_snapshot" {
-        return None; // branché point 3.1 ; vm_snapshot/overview restent étape 3
+    if matches!(
+        typ,
+        "monitor.pc_snapshot" | "monitor.vm_snapshot" | "monitor.vm_publish"
+    ) {
+        return None; // branchés points 3.1/3.2 ; overview dérivé côté dashboard (3.3)
     }
     let prefix = typ.split('.').next().unwrap_or("");
     match prefix {
         "plans" => Some(4), // plans live réservés étape 4 (§6.4) ; agents.* branché étape 2
-        "monitor" | "overview" => Some(3),
+        "overview" => None, // Vue d'ensemble dérivée monitor+agents (point 3.3)
+        "monitor" => Some(3),
         "chat" => Some(5),
         "panel" => Some(6),
         "run" => Some(7),
@@ -220,8 +224,9 @@ mod tests {
         assert_eq!(ApiError::not_implemented(2).details["stage"], 2);
         assert_eq!(reserved_stage("agents.create"), None);
         assert_eq!(reserved_stage("monitor.pc_snapshot"), None);
-        assert_eq!(reserved_stage("monitor.vm_snapshot"), Some(3));
-        assert_eq!(reserved_stage("overview.summary_changed"), Some(3));
+        assert_eq!(reserved_stage("monitor.vm_snapshot"), None);
+        assert_eq!(reserved_stage("monitor.vm_publish"), None);
+        assert_eq!(reserved_stage("overview.summary_changed"), None);
         assert_eq!(reserved_stage("plans.upsert_node"), Some(4));
         assert_eq!(reserved_stage("pty.open"), Some(8));
         assert_eq!(reserved_stage("nimporte.quoi"), None);

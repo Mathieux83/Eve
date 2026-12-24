@@ -36,6 +36,8 @@ pub struct AppState {
     pub registry: RwLock<Registry>,
     /// Monitoring PC point 3.1 : collecteur + dernier push (cadence 2 s max).
     pub monitor: Arc<Mutex<MonitorState>>,
+    /// Dernier snapshot monitoring VM (point 3.2), stale/offline calculés.
+    pub monitor_vm: crate::monitor_vm::VmMonitor,
 }
 
 /// État monitoring : deltas CPU du collecteur et cadence du push périodique.
@@ -106,6 +108,7 @@ impl AppState {
                 collector: Collector::default(),
                 last_push: None,
             })),
+            monitor_vm: crate::monitor_vm::VmMonitor::new(),
         });
         // Échec initial journalisé par persist_registry, jamais silencieux.
         let _ = state.persist_registry();
@@ -250,6 +253,26 @@ impl AppState {
         let mut response = response;
         response["seq_head"] = json!(self.hub.head_seq());
         Ok(response)
+    }
+    /// Publish monitoring VM (point 3.2) : gate scope+kind dans monitor_vm,
+    /// stocke le dernier snapshot, pousse monitor.vm_snapshot coalescé
+    /// (hub 150 ms, dernier état gagne) aux abonnés monitor:read.
+    pub fn apply_monitor_vm_publish(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        payload: &Value,
+    ) -> Result<Value, ApiError> {
+        let view =
+            self.monitor_vm
+                .publish(principal, peer, self.cfg.tls_cert.is_some(), payload)?;
+        let env = self.hub.event(
+            crate::monitor_vm::SNAPSHOT_TYPE,
+            crate::monitor_vm::CHANNEL,
+            view.clone(),
+        );
+        self.hub.publish_coalesced(env);
+        Ok(json!({ "ok": true, "type": crate::monitor_vm::PUBLISH_TYPE, "snapshot": view }))
     }
     /// Relit la v5 (lecture seule), met à jour le cache, publie un delta coalescé si les compteurs changent.
     pub fn refresh_shadow(&self, publish_delta: bool) -> Result<(), String> {
@@ -720,11 +743,19 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             if typ.starts_with("monitor.") {
                 // Commande monitor point 3.1 : lecture déguisée, scope
                 // monitor:read, iPhone toujours refusé (lecture seule).
-                if principal.kind == "iphone" {
+                if typ == crate::monitor_vm::PUBLISH_TYPE {
+                    // Écriture VM : gate monitor:write + kind agent-vm (iPhone 403).
+                    state.apply_monitor_vm_publish(&principal, peer, &payload)
+                } else if principal.kind == "iphone" {
                     Err(iphone_monitor_error(&principal))
                 } else if typ == "monitor.pc_snapshot" {
                     match principal.require("monitor:read") {
                         Ok(()) => monitor_snapshot(state).await,
+                        Err(e) => Err(e),
+                    }
+                } else if typ == crate::monitor_vm::SNAPSHOT_TYPE {
+                    match principal.require("monitor:read") {
+                        Ok(()) => Ok(state.monitor_vm.view()),
                         Err(e) => Err(e),
                     }
                 } else {
@@ -741,6 +772,22 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             } else {
                 state.apply_agent_command(&principal, peer, typ, &payload, command_id)
             }
+        } else if path == "/api/monitor/vm" || path == "/api/v1/monitor/vm" {
+            // Publish VM en HTTP : même gate monitor:write + kind agent-vm
+            // que le WS (iPhone lecture seule = 403).
+            let body: Value = match serde_json::from_slice(&head.body) {
+                Ok(v) => v,
+                Err(_) => {
+                    write_error(
+                        stream,
+                        &ApiError::new("validation_failed", "Corps JSON illisible"),
+                    )
+                    .await;
+                    return;
+                }
+            };
+            let payload = body.get("payload").cloned().unwrap_or(body);
+            state.apply_monitor_vm_publish(&principal, peer, &payload)
         } else {
             Err(ApiError::new("not_found", "Endpoint inconnu"))
         };
@@ -790,6 +837,9 @@ async fn handle_http<S: AsyncWrite + Unpin>(
         let registry = state.registry.read().unwrap();
         match path {
         "/api/v1/health" => Ok(state.health_value()),
+        "/api/monitor/vm" | "/api/v1/monitor/vm" => principal
+            .require("monitor:read")
+            .map(|_| state.monitor_vm.view()),
         "/api/v1/shadow/overview" => principal.require("agents:read").and_then(|_| {
             let snap = state.snapshot_value()?;
             Ok(json!({
@@ -1095,6 +1145,19 @@ async fn ws_session<S>(
             Err(e) => send_error(&mut sink, &e, None).await,
         }
     }
+    // Snapshot monitoring VM initial si canal monitor abonné (offline
+    // honnête si aucun publish), delta live ensuite (point 3.2).
+    if channels.iter().any(|c| c == "monitor") {
+        let mut env = Envelope::new(
+            Kind::Event,
+            crate::monitor_vm::SNAPSHOT_TYPE,
+            crate::monitor_vm::CHANNEL,
+            "eve-core",
+            state.monitor_vm.view(),
+        );
+        env.seq = Some(state.hub.head_seq());
+        let _ = send_env(&mut sink, &env).await;
+    }
     let _ = state.hub.publish(state.hub.event(
         "sys.presence_changed",
         "sys",
@@ -1187,9 +1250,31 @@ async fn ws_session<S>(
                             }
                             continue;
                         }
+                        if env.typ == crate::monitor_vm::PUBLISH_TYPE
+                            && env.kind == Kind::Command
+                        {
+                            match state.apply_monitor_vm_publish(&principal, peer, &env.payload) {
+                                Ok(response) => {
+                                    let mut resp = Envelope::new(
+                                        Kind::Response,
+                                        "monitor.command_result",
+                                        crate::monitor_vm::CHANNEL,
+                                        "eve-core",
+                                        response,
+                                    );
+                                    resp.correlation_id = Some(env.id.clone());
+                                    if !send_env(&mut sink, &resp).await { break; }
+                                }
+                                Err(e) => {
+                                    log(&format!("refus WS {} client {} depuis {}: {}", env.typ, principal.client_id, peer.ip(), e.code));
+                                    send_error(&mut sink, &e, Some(&env)).await;
+                                }
+                            }
+                            continue;
+                        }
                         if env.typ.starts_with("monitor.") && env.kind == Kind::Command {
                             // Point 3.1 : iPhone lecture seule, sinon scope
-                            // monitor:read ; vm_snapshot reste réservé étape 3.
+                            // monitor:read ; publish VM traité ci-dessus (monitor:write).
                             if principal.kind == "iphone" {
                                 send_error(&mut sink, &iphone_monitor_error(&principal), Some(&env)).await;
                             } else if env.typ == "monitor.pc_snapshot" {
@@ -1211,6 +1296,21 @@ async fn ws_session<S>(
                                             }
                                             Err(e) => send_error(&mut sink, &e, Some(&env)).await,
                                         }
+                                    }
+                                    Err(e) => send_error(&mut sink, &e, Some(&env)).await,
+                                }
+                            } else if env.typ == crate::monitor_vm::SNAPSHOT_TYPE {
+                                match principal.require("monitor:read") {
+                                    Ok(()) => {
+                                        let mut resp = Envelope::new(
+                                            Kind::Response,
+                                            crate::monitor_vm::SNAPSHOT_TYPE,
+                                            crate::monitor_vm::CHANNEL,
+                                            "eve-core",
+                                            state.monitor_vm.view(),
+                                        );
+                                        resp.correlation_id = Some(env.id.clone());
+                                        if !send_env(&mut sink, &resp).await { break; }
                                     }
                                     Err(e) => send_error(&mut sink, &e, Some(&env)).await,
                                 }

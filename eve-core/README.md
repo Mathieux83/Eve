@@ -199,3 +199,34 @@ Store : même écart documenté qu'en étape 1 (journal JSONL + projections
 atomiques derrière le seam `Store`, SQLite WAL §9 pas encore branché) ; le
 registre runtime est persisté en projection `registry.json` du data dir et
 reconstruit au démarrage, seed VM réimporté sans écraser l'existant.
+
+## Étape 3 point 3.2 — agent VM monitoring
+
+- Canal `monitor` ; l'agent VM publie la commande `monitor.vm_publish`
+  (scope `monitor:write`, kind `agent-vm` uniquement, TLS requis hors
+  loopback), Core stocke le dernier snapshot et pousse l'événement
+  `monitor.vm_snapshot` coalescé (hub 150 ms) aux abonnés `monitor:read`.
+- `GET /api/monitor/vm` (alias `/api/v1/monitor/vm`), scope `monitor:read` ;
+  iPhone `monitor:read` seulement, toute écriture = 403. Publish HTTP POST
+  sur la même route, même gate que le WS.
+- Snapshot : `collected_at`, `source="vm"`, `cpu{percent,logical_cores,
+  load1/5/15}`, RAM segmentée sur le physique 8 Go, `psi{*_some_avg10}`,
+  `swap`, `disks[]`, `uptime_s`, `gpu{present:false,label:"GPU absent"}`
+  honnête. `stale`/`age_s`/`offline` calculés par Core depuis la réception
+  (>10 s sans publish = stale/offline, valeurs étiquetées, jamais inventées).
+- RAM : source balloon = ligne `Balloon:` de `/proc/meminfo`, logique
+  eve-bridge (`total_effective = MemTotal − Balloon`). Mesuré VM Eve :
+  MemTotal 8 189 768 kB inclut déjà le balloon, donc
+  `physical_total_bytes = MemTotal` (8 Go), segments working/available/
+  balloon somme 100 ; `envelope` secondaire étiquetée =
+  enveloppe effective MemTotal − Balloon. Pas MemTotal + Balloon
+  (double comptage, ~15 Go) — écart prouvé par /proc/meminfo + free.
+- Binaire agent Linux `eve-vm-agent` (`src/bin/eve-vm-agent.rs`, cfg unix) :
+  WSS sortant unique (tokio-tungstenite déjà dépendance du crate), token
+  `EVE_VM_AGENT_TOKEN_FILE`/`EVE_VM_AGENT_TOKEN` jamais loggé, publish
+  toutes les 2–5 s (`EVE_VM_AGENT_INTERVAL_S`, défaut 3), reconnexion
+  backoff 1→30 s. `--once` imprime un snapshot JSON (mesure).
+  Client Core à créer : kind `agent-vm`, scope `monitor:write` seul.
+- Intégration 3.1/3.3 : ne touche pas monitor PC ni dashboard ; les points
+  d'intégration partagés sont `AppState.monitor_vm`, le filtre canal
+  `monitor`, la branche commande WS et les routes `/api/monitor/vm`.
