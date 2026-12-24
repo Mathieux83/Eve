@@ -1,0 +1,295 @@
+//! Configuration Eve Core (D3 : port 2027 configurable, jamais 0.0.0.0, jamais LAN/public).
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+
+/// Allowlist par défaut resserrée aux pairs documentés (iPhone spec D8, VM, PC),
+/// en /32. Surchargeable par EVE_CORE_ALLOW si un pair change d'IP tailnet.
+pub const DEFAULT_ALLOW: &str = "100.120.96.104,100.81.239.8,100.108.146.3";
+
+/// Refuse tout export shadow visant la production v5, sous tout nom :
+/// fichier status.json/status-source.json (partout), ou chemin sous les
+/// dossiers prod connus ProgramData\Eve\data et Users\Public (casse et
+/// `..` normalisés). Le défaut ProgramData\Eve\core reste accepté.
+pub fn validate_v5_export_shadow(path: &Path) -> Result<(), String> {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let mut comps: Vec<String> = Vec::new();
+    for part in raw.split('/') {
+        match part.trim().to_ascii_lowercase().as_str() {
+            "" | "." => {}
+            ".." => {
+                comps.pop();
+            }
+            p => comps.push(p.to_string()),
+        }
+    }
+    let file = comps.last().map(|s| s.as_str()).unwrap_or("");
+    let has_seq = |seq: &[&str]| {
+        comps
+            .windows(seq.len())
+            .any(|w| w.iter().map(|s| s.as_str()).eq(seq.iter().copied()))
+    };
+    if file == "status.json"
+        || file == "status-source.json"
+        || has_seq(&["programdata", "eve", "data"])
+        || has_seq(&["users", "public"])
+        || has_seq(&["public", "eve-chat"])
+    {
+        return Err(
+            "EVE_CORE_V5_EXPORT_SHADOW refusé : fichier shadow dédié requis, jamais un chemin de production v5 (status.json/status-source.json, ProgramData\\Eve\\data, Users\\Public)"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub port: u16,
+    /// Adresses d'écoute : loopback et/ou IP tailnet uniquement (validées).
+    pub binds: Vec<IpAddr>,
+    pub data_dir: PathBuf,
+    pub clients_file: PathBuf,
+    /// CIDR/IP autorisés en entrée (loopback toujours autorisé).
+    pub allow: Vec<Cidr>,
+    /// Origines navigateur/WebView autorisées (si en-tête Origin présent).
+    pub origins: Vec<String>,
+    pub tls_cert: Option<PathBuf>,
+    pub tls_key: Option<PathBuf>,
+    pub heartbeat_ms: u64,
+    pub v5_status: Option<PathBuf>,
+    pub v5_chat: Option<PathBuf>,
+    pub v5_commands: Option<PathBuf>,
+    pub poll_ms: u64,
+    /// Seed registre VM (registry.json, sans secret) importé au démarrage si fourni.
+    pub registry_seed: Option<PathBuf>,
+    /// Export compatibilité v5 généré : fichier shadow dédié, jamais la prod.
+    pub v5_export_shadow: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cidr {
+    pub base: IpAddr,
+    pub prefix: u8,
+}
+impl Cidr {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        let (ip, prefix) = match s.split_once('/') {
+            Some((ip, p)) => (
+                ip,
+                p.parse::<u8>().map_err(|_| format!("CIDR invalide: {s}"))?,
+            ),
+            None => (s, 128),
+        };
+        let base: IpAddr = ip.trim().parse().map_err(|_| format!("IP invalide: {s}"))?;
+        let max = if base.is_ipv4() { 32 } else { 128 };
+        let prefix = if s.contains('/') { prefix } else { max };
+        if prefix > max {
+            return Err(format!("préfixe CIDR invalide: {s}"));
+        }
+        Ok(Self { base, prefix })
+    }
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        match (self.base, ip) {
+            (IpAddr::V4(b), IpAddr::V4(i)) => {
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - self.prefix)
+                };
+                (u32::from(b) & mask) == (u32::from(i) & mask)
+            }
+            (IpAddr::V6(b), IpAddr::V6(i)) => {
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - self.prefix)
+                };
+                (u128::from(b) & mask) == (u128::from(i) & mask)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// IP tailnet Tailscale : CGNAT 100.64.0.0/10 (ou IPv6 ULA fd7a:115c:a1e0::/48).
+pub fn is_tailnet_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 100 && (64..=127).contains(&o[1])
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0
+        }
+    }
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, String> {
+        let get = |k: &str| {
+            std::env::var(k)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let port: u16 = get("EVE_CORE_PORT")
+            .map(|v| v.parse().map_err(|_| "EVE_CORE_PORT invalide".to_string()))
+            .transpose()?
+            .unwrap_or(2027);
+        let binds_raw = get("EVE_CORE_BIND").unwrap_or_else(|| "127.0.0.1".into());
+        let mut binds = Vec::new();
+        for part in binds_raw.split(',') {
+            let ip: IpAddr = part
+                .trim()
+                .parse()
+                .map_err(|_| format!("EVE_CORE_BIND invalide: {part}"))?;
+            if !(ip.is_loopback() || is_tailnet_ip(ip)) {
+                return Err(format!("bind refusé {ip} : loopback ou IP tailnet uniquement, jamais LAN/public/0.0.0.0"));
+            }
+            binds.push(ip);
+        }
+        if binds.is_empty() {
+            return Err("EVE_CORE_BIND vide".into());
+        }
+        let data_dir = get("EVE_CORE_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData\Eve\core"));
+        let clients_file = get("EVE_CORE_CLIENTS_FILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data_dir.join("clients.json"));
+        let allow_raw = get("EVE_CORE_ALLOW").unwrap_or_else(|| DEFAULT_ALLOW.into());
+        let mut allow = Vec::new();
+        for part in allow_raw.split(',').filter(|p| !p.trim().is_empty()) {
+            allow.push(Cidr::parse(part.trim())?);
+        }
+        let origins = get("EVE_CORE_ORIGINS")
+            .unwrap_or_else(|| {
+                "tauri://localhost,http://localhost:5173,http://127.0.0.1:5173,https://iwindows.tail542617.ts.net:2027".into()
+            })
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let tls_cert = get("EVE_CORE_TLS_CERT").map(PathBuf::from);
+        let tls_key = get("EVE_CORE_TLS_KEY").map(PathBuf::from);
+        if tls_cert.is_some() != tls_key.is_some() {
+            return Err(
+                "EVE_CORE_TLS_CERT et EVE_CORE_TLS_KEY doivent être fournis ensemble".into(),
+            );
+        }
+        Ok(Self {
+            port,
+            binds,
+            data_dir: data_dir.clone(),
+            clients_file,
+            allow,
+            origins,
+            tls_cert,
+            tls_key,
+            heartbeat_ms: get("EVE_CORE_HEARTBEAT_MS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(15_000),
+            v5_status: get("EVE_CORE_V5_STATUS").map(PathBuf::from),
+            v5_chat: get("EVE_CORE_V5_CHAT").map(PathBuf::from),
+            v5_commands: get("EVE_CORE_V5_COMMANDS").map(PathBuf::from),
+            poll_ms: get("EVE_CORE_POLL_MS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1_000),
+            registry_seed: get("EVE_CORE_REGISTRY_SEED").map(PathBuf::from),
+            v5_export_shadow: {
+                let path = get("EVE_CORE_V5_EXPORT_SHADOW")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| data_dir.join("status-source.core-shadow.json"));
+                validate_v5_export_shadow(&path)?;
+                path
+            },
+        })
+    }
+
+    pub fn peer_allowed(&self, ip: IpAddr) -> bool {
+        ip.is_loopback() || self.allow.iter().any(|c| c.contains(ip))
+    }
+    pub fn origin_allowed(&self, origin: Option<&str>) -> bool {
+        match origin {
+            None => true, // client non-navigateur : le token reste exigé
+            Some(o) => self.origins.iter().any(|a| a == o),
+        }
+    }
+    pub fn tls_mode(&self) -> &'static str {
+        if self.tls_cert.is_some() {
+            "tls"
+        } else {
+            "pending_tailscale_dashboard"
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cidr_tailnet_et_refus_lan() {
+        let c = Cidr::parse("100.64.0.0/10").unwrap();
+        assert!(c.contains("100.120.96.104".parse().unwrap())); // iPhone (spec D8)
+        assert!(c.contains("100.81.239.8".parse().unwrap())); // VM
+        assert!(!c.contains("192.168.1.10".parse().unwrap()));
+        assert!(is_tailnet_ip("100.108.146.3".parse().unwrap()));
+        assert!(!is_tailnet_ip("192.168.1.10".parse().unwrap()));
+        assert!(!is_tailnet_ip("8.8.8.8".parse().unwrap()));
+    }
+    #[test]
+    fn bind_public_refuse() {
+        std::env::set_var("EVE_CORE_BIND", "0.0.0.0");
+        assert!(Config::from_env().is_err());
+        std::env::set_var("EVE_CORE_BIND", "192.168.1.10");
+        assert!(Config::from_env().is_err());
+        std::env::set_var("EVE_CORE_BIND", "127.0.0.1,100.108.146.3");
+        let cfg = Config::from_env().unwrap();
+        assert_eq!(cfg.port, 2027);
+        assert_eq!(cfg.binds.len(), 2);
+        std::env::remove_var("EVE_CORE_BIND");
+    }
+    #[test]
+    fn export_shadow_refuse_prod_sous_tout_nom() {
+        use std::path::Path;
+        for p in [
+            r"C:\tmp\status.json",
+            r"C:\tmp\STATUS-SOURCE.JSON",
+            "status.json",
+            r"C:\ProgramData\Eve\data\autre.json",
+            "c:/programdata/eve/data/autre.json",
+            r"C:\ProgramData\Eve\core\..\data\autre.json",
+            r"C:\Users\Public\eve-chat\autre.json",
+            r"C:\Users\Public\autre.json",
+        ] {
+            assert!(
+                validate_v5_export_shadow(Path::new(p)).is_err(),
+                "doit refuser {p}"
+            );
+        }
+        for p in [
+            r"C:\ProgramData\Eve\core\status-source.core-shadow.json",
+            r"C:\tmp\status-source.core-shadow.json",
+            "shadow.json",
+        ] {
+            assert!(
+                validate_v5_export_shadow(Path::new(p)).is_ok(),
+                "doit accepter {p}"
+            );
+        }
+    }
+    #[test]
+    fn allowlist_defaut_resserree_aux_pairs_documentes() {
+        let allow: Vec<Cidr> = DEFAULT_ALLOW
+            .split(',')
+            .map(|p| Cidr::parse(p.trim()).unwrap())
+            .collect();
+        let ok = |ip: &str| allow.iter().any(|c| c.contains(ip.parse().unwrap()));
+        assert!(ok("100.120.96.104")); // iPhone (spec D8)
+        assert!(ok("100.81.239.8")); // VM
+        assert!(ok("100.108.146.3")); // PC
+        assert!(!ok("100.99.0.1")); // autre pair tailnet : refusé par défaut
+        assert!(!ok("192.168.1.10"));
+    }
+}

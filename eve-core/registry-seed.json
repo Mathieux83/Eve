@@ -1,0 +1,365 @@
+{
+  "version": 1,
+  "source": "~/workspace/agents/registry/registry.json (VM, D5)",
+  "validated_by": "Mathieux",
+  "validated_at": "2026-12-24",
+  "identities": [
+    {
+      "id": 0,
+      "name": "Eve",
+      "role": "coordinatrice générale",
+      "category": "direction",
+      "directory": "direction/id-000-eve"
+    },
+    {
+      "id": 1,
+      "name": "Bob",
+      "role": "superviseur",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-001-bob"
+    },
+    {
+      "id": 2,
+      "name": "Kevin",
+      "role": "superviseur",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-002-kevin"
+    },
+    {
+      "id": 3,
+      "name": "Stuart",
+      "role": "superviseur",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-003-stuart"
+    },
+    {
+      "id": 4,
+      "name": "Dave",
+      "role": "superviseur",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-004-dave"
+    },
+    {
+      "id": 5,
+      "name": "Jerry",
+      "role": "superviseur",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-005-jerry"
+    },
+    {
+      "id": 6,
+      "name": "Tim",
+      "role": "superviseur",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-006-tim"
+    },
+    {
+      "id": 7,
+      "name": "Phil",
+      "role": "superviseur",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-007-phil"
+    },
+    {
+      "id": 8,
+      "name": "Carl",
+      "role": "superviseur",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-008-carl"
+    },
+    {
+      "id": 9,
+      "name": "Jorge",
+      "role": "superviseur",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-009-jorge"
+    },
+    {
+      "id": 10,
+      "name": "Otto",
+      "role": "superviseur",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-010-otto"
+    },
+    {
+      "id": 11,
+      "name": "Adam",
+      "role": "coordinateur",
+      "category": "coordinateurs",
+      "directory": "coordinateurs/id-011-adam"
+    },
+    {
+      "id": 12,
+      "name": "Nora",
+      "role": "coordinatrice",
+      "category": "coordinateurs",
+      "directory": "coordinateurs/id-012-nora"
+    },
+    {
+      "id": 13,
+      "name": "Paul",
+      "role": "coordinateur",
+      "category": "coordinateurs",
+      "directory": "coordinateurs/id-013-paul"
+    },
+    {
+      "id": 14,
+      "name": "Anna",
+      "role": "coordinatrice",
+      "category": "coordinateurs",
+      "directory": "coordinateurs/id-014-anna"
+    },
+    {
+      "id": 15,
+      "name": "Marc",
+      "role": "coordinateur",
+      "category": "coordinateurs",
+      "directory": "coordinateurs/id-015-marc"
+    },
+    {
+      "id": 16,
+      "name": "Sam",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-016-sam"
+    },
+    {
+      "id": 17,
+      "name": "Lina",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-017-lina"
+    },
+    {
+      "id": 18,
+      "name": "Tom",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-018-tom"
+    },
+    {
+      "id": 19,
+      "name": "Jade",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-019-jade"
+    },
+    {
+      "id": 20,
+      "name": "Max",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-020-max"
+    },
+    {
+      "id": 21,
+      "name": "Zoé",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-021-zoe"
+    },
+    {
+      "id": 22,
+      "name": "Eli",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-022-eli"
+    },
+    {
+      "id": 23,
+      "name": "Rose",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-023-rose"
+    },
+    {
+      "id": 24,
+      "name": "Leo",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-024-leo"
+    },
+    {
+      "id": 25,
+      "name": "Nina",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-025-nina"
+    },
+    {
+      "id": 26,
+      "name": "Ian",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-026-ian"
+    },
+    {
+      "id": 27,
+      "name": "Eva",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-027-eva"
+    },
+    {
+      "id": 28,
+      "name": "Théo",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-028-theo"
+    },
+    {
+      "id": 29,
+      "name": "Lola",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-029-lola"
+    },
+    {
+      "id": 30,
+      "name": "Roy",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-030-roy"
+    },
+    {
+      "id": 31,
+      "name": "Maya",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-031-maya"
+    },
+    {
+      "id": 32,
+      "name": "Nils",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-032-nils"
+    },
+    {
+      "id": 33,
+      "name": "Sara",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-033-sara"
+    },
+    {
+      "id": 34,
+      "name": "Finn",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-034-finn"
+    },
+    {
+      "id": 35,
+      "name": "Alba",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-035-alba"
+    },
+    {
+      "id": 36,
+      "name": "Owen",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-036-owen"
+    },
+    {
+      "id": 37,
+      "name": "Iris",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-037-iris"
+    },
+    {
+      "id": 38,
+      "name": "Milo",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-038-milo"
+    },
+    {
+      "id": 39,
+      "name": "Tess",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-039-tess"
+    },
+    {
+      "id": 40,
+      "name": "Aron",
+      "role": "worker",
+      "category": "workers",
+      "directory": "workers/id-040-aron"
+    },
+    {
+      "id": 41,
+      "name": "Vera",
+      "role": "reviewer",
+      "category": "reviewers",
+      "directory": "reviewers/id-041-vera"
+    },
+    {
+      "id": 42,
+      "name": "Karl",
+      "role": "reviewer",
+      "category": "reviewers",
+      "directory": "reviewers/id-042-karl"
+    },
+    {
+      "id": 43,
+      "name": "Inès",
+      "role": "reviewer",
+      "category": "reviewers",
+      "directory": "reviewers/id-043-ines"
+    },
+    {
+      "id": 44,
+      "name": "Bram",
+      "role": "reviewer",
+      "category": "reviewers",
+      "directory": "reviewers/id-044-bram"
+    },
+    {
+      "id": 45,
+      "name": "Cleo",
+      "role": "reviewer",
+      "category": "reviewers",
+      "directory": "reviewers/id-045-cleo"
+    },
+    {
+      "id": 46,
+      "name": "Dario",
+      "role": "reviewer",
+      "category": "reviewers",
+      "directory": "reviewers/id-046-dario"
+    },
+    {
+      "id": 47,
+      "name": "Lena",
+      "role": "reviewer",
+      "category": "reviewers",
+      "directory": "reviewers/id-047-lena"
+    },
+    {
+      "id": 48,
+      "name": "Omar",
+      "role": "reviewer",
+      "category": "reviewers",
+      "directory": "reviewers/id-048-omar"
+    },
+    {
+      "id": 49,
+      "name": "Pia",
+      "role": "reviewer",
+      "category": "reviewers",
+      "directory": "reviewers/id-049-pia"
+    },
+    {
+      "id": 50,
+      "name": "Sacha",
+      "role": "reviewer",
+      "category": "reviewers",
+      "directory": "reviewers/id-050-sacha"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+//! Eve Core — étape 1 shadow lecture seule + étape 2 registre agents et push
+//! (spec gelée 24/12/2026). Modules profonds (§4) : protocol, registry, hub,
+//! store, auth, transport, v5 (V5Adapter), cli (adapter inscription),
+//! monitor_pc (monitoring PC réel point 3.1, snapshot éphémère).
+pub mod auth;
+pub mod cli;
+pub mod config;
+pub mod hub;
+pub mod monitor_pc;
+pub mod monitor_vm;
+pub mod protocol;
+pub mod registry;
+pub mod store;
+pub mod transport;
+pub mod v5;

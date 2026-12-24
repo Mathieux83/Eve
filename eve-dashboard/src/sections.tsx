@@ -14,9 +14,9 @@ import {
 	commands,
 	configEntries,
 	configFiles,
-	gauges,
+
 	lanes,
-	metrics,
+
 	nextSteps,
 	plans,
 	runPlans,
@@ -37,11 +37,11 @@ import type {
 } from "./data";
 import {
 	EmptyState,
-	Gauge,
+
 	Kpi,
 	Panel,
 	ProgressBar,
-	Sparkline,
+
 	StatusBadge,
 	Toggle,
 	ToneBadge,
@@ -49,6 +49,15 @@ import {
 } from "./components";
 import type { Tone } from "./components";
 import { PtyTerminal } from "./PtyTerminal";
+import { CoreAgents } from "./CoreAgents";
+import { MonitoringCore, OverviewCore } from "./CoreOverview";
+import {
+	consumeNavTarget,
+	peekNavTarget,
+	requestNavTarget,
+	revealNavTarget,
+	type NavTargetKind,
+} from "./lib/nav-target";
 import { eveClient, formatPickup, isTauri } from "./lib/eve-client";
 import type { EveRunHistoryEntry } from "./lib/eve-client";
 
@@ -86,8 +95,6 @@ const priority: Record<AgentStatus, number> = {
 };
 const byPriority = (a: Agent, b: Agent) =>
 	priority[a.status] - priority[b.status];
-const refreshToast = (toast: Props["toast"]) => () =>
-	toast("Mesures fictives : aucun rafraîchissement réel dans le template.");
 
 /** Avancement agrégé : un parent vaut la moyenne arrondie de ses enfants directs, une feuille son champ progress (backend de suivi futur). */
 const nodeProgress = (n: AgentTreeNode): number =>
@@ -164,18 +171,13 @@ const laneStatus = (lane: RunLane): RunCommandStatus =>
  * jusqu'à l'élément, le surligne temporairement et lui donne le focus.
  * État module (pas de backend) : les sections sont démontées à la navigation.
  */
-type NavTargetKind = "agent-node" | "run-command";
-let pendingNavTarget: { kind: NavTargetKind; id: string } | null = null;
-const requestNavTarget = (kind: NavTargetKind, id: string) => {
-	pendingNavTarget = { kind, id };
-};
 function useNavHighlight(kind: NavTargetKind, reveal: (id: string) => void) {
 	const [highlight, setHighlight] = useState<string | null>(null);
 	const revealRef = useRef(reveal);
 	revealRef.current = reveal;
 	useEffect(() => {
-		if (pendingNavTarget?.kind !== kind) return;
-		const { id } = pendingNavTarget;
+		const id = peekNavTarget(kind);
+		if (!id) return;
 		revealRef.current(id);
 		setHighlight(id);
 		let raf2 = 0;
@@ -183,19 +185,7 @@ function useNavHighlight(kind: NavTargetKind, reveal: (id: string) => void) {
 			raf2 = requestAnimationFrame(() => {
 				// Consommé seulement ici : en StrictMode (dev), le premier
 				// montage est nettoyé avant ce frame, le second rejoue.
-				if (pendingNavTarget?.id === id) pendingNavTarget = null;
-				const el = document.querySelector<HTMLElement>(
-					`[data-nav-target="${kind}:${id}"]`,
-				);
-				if (!el) return;
-				const reduced = window.matchMedia(
-					"(prefers-reduced-motion: reduce)",
-				).matches;
-				el.scrollIntoView({
-					behavior: reduced ? "auto" : "smooth",
-					block: "center",
-				});
-				el.focus({ preventScroll: true });
+				if (revealNavTarget(kind, id)) consumeNavTarget(kind, id);
 			});
 		});
 		const timer = window.setTimeout(() => setHighlight(null), 2800);
@@ -276,191 +266,7 @@ export function Overview({
 					detail='par agent terminé'
 				/>
 			</div>
-			<div className='grid-2'>
-				<Panel
-					title='Plans actifs — mini-pyramide (nouveauté fictive)'
-					action={
-						<button
-							type='button'
-							className='btn btn-ghost panel-action'
-							onClick={() => go("agents")}
-						>
-							Tout voir
-						</button>
-					}
-				>
-					{shownPlans.length ? (
-						<ul className='rows'>
-							{shownPlans.map((plan) => {
-								const nodes = flattenNodes(plan.root);
-								const pct = nodeProgress(plan.root);
-								const count = (s: AgentStatus) =>
-									nodes.filter((n) => n.status === s).length;
-								return (
-									<li key={plan.id}>
-										<button
-											type='button'
-											className='row-btn mini-pyramid-row'
-											onClick={() => {
-										requestNavTarget("agent-node", plan.root.id);
-										go("agents");
-									}}
-											aria-label={`Voir ${plan.root.name} du plan ${plan.title} dans Sous-Agents (pyramide)`}
-										>
-											<span className='mini-pyramid-main'>
-												<span className='mini-pyramid-head'>
-													<strong className='mini-pyramid-title'>{plan.title}</strong>
-													<StatusBadge status={plan.status} />
-												</span>
-												<span className='muted small'>
-													<span className='num'>{count("running")}</span> en cours ·{" "}
-													<span className='num'>{count("blocked")}</span> bloqué
-													{count("blocked") > 1 ? "s" : ""} ·{" "}
-													<span className='num'>{count("done")}</span> terminé
-													{count("done") > 1 ? "s" : ""}
-													{count("failed") ? (
-														<>
-															{" "}· <span className='num'>{count("failed")}</span> échec
-															{count("failed") > 1 ? "s" : ""}
-														</>
-													) : null}
-												</span>
-												<span className='mini-pyramid-task'>{plan.root.task}</span>
-												<span className='pyramid-progress-row'>
-													<ProgressBar
-														value={pct}
-														label={`Progression du plan ${plan.title}`}
-													/>
-													<strong className='num pyramid-pct'>{pct} %</strong>
-												</span>
-											</span>
-										</button>
-									</li>
-								);
-							})}
-						</ul>
-					) : (
-						<EmptyState
-							title='Aucun plan actif ne correspond'
-							detail='Essayez un autre terme de recherche.'
-							onReset={() => setQuery("")}
-						/>
-					)}
-				</Panel>
-				<Panel
-					title='Eve Run — plans actifs (nouveauté fictive)'
-					action={
-						<button
-							type='button'
-							className='btn btn-ghost panel-action'
-							onClick={() => go("run")}
-						>
-							Tout voir
-						</button>
-					}
-				>
-					{shownRunPlans.length ? (
-						<ul className='rows'>
-							{shownRunPlans.map((plan) => {
-								const pct = runPlanProgress(plan);
-								const counters = runCounters(plan);
-								const current = plan.lanes
-									.flatMap((l) => l.commands)
-									.find((c) => c.status === "running");
-								return (
-									<li key={plan.id}>
-										<button
-											type='button'
-											className='row-btn mini-pyramid-row'
-											onClick={() => {
-										const target = current ?? plan.lanes[0]?.commands[0];
-										if (target) requestNavTarget("run-command", target.id);
-										go("run");
-									}}
-											aria-label={`Voir ${current ? `la commande en cours de ${current.worker}` : "la première commande"} du plan ${plan.title} dans Eve Run (pyramide)`}
-										>
-											<span className='mini-pyramid-main'>
-												<span className='mini-pyramid-head'>
-													<strong className='mini-pyramid-title'>
-														{plan.title}
-													</strong>
-													<StatusBadge status={plan.status} />
-												</span>
-												<span className='muted small'>
-													<span className='num'>{counters.pending}</span> en
-													attente · <span className='num'>{counters.running}</span>{" "}
-													en cours · <span className='num'>{counters.done}</span>{" "}
-													terminée{counters.done > 1 ? "s" : ""} ·{" "}
-													<span className='num'>{counters.failed}</span> échouée
-													{counters.failed > 1 ? "s" : ""}
-												</span>
-												<span className='mini-pyramid-task'>
-													{current ? (
-														<>
-															<strong>Exécuté par {current.worker}</strong> · En cours :{" "}
-															{current.task} — <span className='mono'>{current.command}</span>
-														</>
-													) : (
-														"Aucune commande en cours"
-													)}
-												</span>
-												<span className='pyramid-progress-row'>
-													<ProgressBar
-														value={pct}
-														label={`Progression Eve Run du plan ${plan.title}`}
-													/>
-													<strong className='num pyramid-pct'>{pct} %</strong>
-												</span>
-											</span>
-										</button>
-									</li>
-								);
-							})}
-						</ul>
-					) : (
-						<EmptyState
-							title='Aucun plan Eve Run ne correspond'
-							detail='Essayez un autre terme de recherche.'
-							onReset={() => setQuery("")}
-						/>
-					)}
-				</Panel>
-			</div>
-			<Panel
-				title='Monitoring VM (aperçu)'
-				action={
-					<span className='panel-actions'>
-						<button
-							type='button'
-							className='btn btn-ghost panel-action'
-							onClick={refreshToast(toast)}
-						>
-							Rafraîchir
-						</button>
-						<button
-							type='button'
-							className='btn btn-ghost panel-action'
-							onClick={() => go("monitoring")}
-						>
-							Détail
-						</button>
-					</span>
-				}
-			>
-				<div className='gauge-grid'>
-					{gauges.slice(0, 3).map((g) => (
-						<Gauge
-							key={g.label}
-							label={g.label}
-							value={g.value}
-							detail={g.detail}
-						/>
-					))}
-				</div>
-				<p className='muted small gauge-foot'>
-					{metrics.freshness} · données fictives du template.
-				</p>
-			</Panel>
+			<OverviewCore query={query} go={go} />
 			<div className='grid-2'>
 				<Panel
 					title='Voies Eve Run (fictif)'
@@ -724,8 +530,9 @@ export function Agents({
 	};
 	return (
 		<div className='stack'>
+			<CoreAgents />
 			<p className='muted small'>
-				{agentsDetail} Pyramide : nouveauté fictive du template, aucun
+				{agentsDetail} Pyramide template ci-dessous : nouveauté fictive, aucun
 				branchement de suivi réel. Liste :{" "}
 				{agentsReal ? "agents réels en lecture seule." : "repli mock étiqueté."}
 			</p>
@@ -1242,6 +1049,24 @@ function EveRunReal({ toast }: { toast: Props['toast'] }) {
 	const timers = useRef<number[]>([]);
 	useEffect(() => () => { timers.current.forEach(t => window.clearInterval(t)); }, []);
 
+	const [highlight, setHighlight] = useState<string | null>(null);
+	useEffect(() => {
+		const id = peekNavTarget('run-real');
+		if (!id || !history.some(h => h.id === id)) return;
+		setHighlight(id);
+		let raf2 = 0;
+		const raf1 = requestAnimationFrame(() => {
+			raf2 = requestAnimationFrame(() => {
+				if (revealNavTarget('run-real', id)) consumeNavTarget('run-real', id);
+			});
+		});
+		const timer = window.setTimeout(() => setHighlight(null), 2800);
+		return () => {
+			cancelAnimationFrame(raf1);
+			cancelAnimationFrame(raf2);
+			window.clearTimeout(timer);
+		};
+	}, [history]);
 	const loadHistory = useCallback(() => {
 		if (!isTauri()) return;
 		eveClient.eveRunHistory(8).then(setHistory).catch(() => { /* détail porté par le lanceur */ });
@@ -1324,7 +1149,7 @@ function EveRunReal({ toast }: { toast: Props['toast'] }) {
 		</>}
 		{history.length > 0 && <>
 			<h3>Historique réel du prototype (file Eve Run)</h3>
-			<ul className="rows">{history.map(h => <li key={h.id} className="row">
+			<ul className="rows">{history.map(h => <li key={h.id} className={`row${highlight === h.id ? ' nav-highlight' : ''}`} data-nav-target={`run-real:${h.id}`} tabIndex={-1}>
 				<span className="row-main">
 					<span className="mono ellipsis" title={h.cmd}>{h.cmd}</span>
 					<span className="muted num">{h.ts ? new Date(h.ts).toLocaleTimeString('fr-FR') : '-'} · {formatPickup(h.pickup_ms)} · {h.id}</span>
@@ -1874,101 +1699,10 @@ export function VmConsole({ theme }: { theme: "dark" | "light" }) {
 		</Panel>
 	);
 }
-export function Monitoring({ query, setQuery, toast, theme }: Props) {
-	const shownGauges = gauges.filter((g) => match(query, g.label, g.detail));
-	const showCpu = match(query, "CPU", "Historique CPU");
-	const showRam = match(query, "RAM", "Historique RAM");
-	const nothing = shownGauges.length === 0 && !showCpu && !showRam;
+export function Monitoring({ query, setQuery, theme }: Props) {
 	return (
 		<div className='stack'>
-			<p className='muted'>
-				{metrics.freshness} · données fictives du template.
-			</p>
-			{nothing ? (
-				<Panel title='Ressources de la VM'>
-					<EmptyState
-						title='Aucune jauge ne correspond'
-						detail='Essayez CPU, RAM, Disque ou Swap.'
-						onReset={() => setQuery("")}
-					/>
-				</Panel>
-			) : (
-				<>
-					<Panel
-						title='Ressources de la VM'
-						action={
-							<button
-								type='button'
-								className='btn btn-ghost panel-action'
-								onClick={refreshToast(toast)}
-							>
-								Rafraîchir
-							</button>
-						}
-					>
-						{shownGauges.length ? (
-							<div className='gauge-grid'>
-								{shownGauges.map((g) => (
-									<Gauge
-										key={g.label}
-										label={g.label}
-										value={g.value}
-										detail={g.detail}
-									/>
-								))}
-							</div>
-						) : (
-							<p className='muted'>
-								Aucune jauge ne correspond à la recherche.
-							</p>
-						)}
-						<dl className='kv gauge-foot'>
-							<div>
-								<dt>Uptime</dt>
-								<dd className='num'>{metrics.uptime}</dd>
-							</div>
-							<div>
-								<dt>Load average</dt>
-								<dd className='num'>{metrics.load}</dd>
-							</div>
-							<div>
-								<dt>Processus</dt>
-								<dd className='num'>{metrics.processes}</dd>
-							</div>
-							<div>
-								<dt>GPU</dt>
-								<dd>Aucun GPU détecté sur la VM</dd>
-							</div>
-						</dl>
-					</Panel>
-					{(showCpu || showRam) && (
-						<div className='grid-2'>
-							{showCpu && (
-								<Panel title='Historique CPU'>
-									<Sparkline
-										data={metrics.cpuHistory}
-										label='Historique CPU fictif'
-									/>
-									<p className='muted small'>
-										Trait de seuil à 85 % · dernière heure (fictif)
-									</p>
-								</Panel>
-							)}
-							{showRam && (
-								<Panel title='Historique RAM'>
-									<Sparkline
-										data={metrics.ramHistory}
-										label='Historique RAM fictif'
-									/>
-									<p className='muted small'>
-										Trait de seuil à 85 % · dernière heure (fictif)
-									</p>
-								</Panel>
-							)}
-						</div>
-					)}
-				</>
-			)}
+			<MonitoringCore query={query} setQuery={setQuery} />
 			<VmConsole theme={theme} />
 		</div>
 	);

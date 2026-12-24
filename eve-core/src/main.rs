@@ -1,0 +1,172 @@
+//! Binaire eve-core. Étape 1 : shadow lecture seule, aucun service installé (D1 cible,
+//! pas en étape 1), executor v5 intact. Rollback = arrêter ce processus + export v5 shadow.
+use eve_core::auth::{generate_token, hash_token, AuthStore, ClientRecord};
+use eve_core::config::Config;
+use eve_core::hub::Hub;
+use eve_core::store::JsonlStore;
+use eve_core::transport::{start, AppState};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+fn acl_restrict(path: &std::path::Path) {
+    // ACL fichiers (§8) : héritage coupé, utilisateur courant + SYSTEM seulement.
+    #[cfg(windows)]
+    {
+        if let Ok(user) = std::env::var("USERNAME") {
+            let _ = std::process::Command::new("icacls")
+                .arg(path)
+                .args([
+                    "/inheritance:r",
+                    "/grant:r",
+                    &format!("{user}:F"),
+                    "SYSTEM:F",
+                    "/remove:g",
+                    "Administrators",
+                    "Users",
+                    "Everyone",
+                    "Authenticated Users",
+                ])
+                .output();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+    }
+}
+
+fn init_client(cfg: &Config, client_id: &str, kind: &str, scopes: &str) -> Result<(), String> {
+    std::fs::create_dir_all(&cfg.data_dir).map_err(|e| format!("data dir: {e}"))?;
+    acl_restrict(&cfg.data_dir);
+    let mut clients: Vec<ClientRecord> = if cfg.clients_file.exists() {
+        let text = std::fs::read_to_string(&cfg.clients_file).map_err(|e| e.to_string())?;
+        serde_json::from_str(&text).map_err(|e| format!("clients.json invalide: {e}"))?
+    } else {
+        Vec::new()
+    };
+    let token = generate_token();
+    clients.retain(|c| c.client_id != client_id);
+    clients.push(ClientRecord {
+        client_id: client_id.into(),
+        kind: kind.into(),
+        token_sha256: hash_token(&token),
+        scopes: scopes
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        revoked: false,
+    });
+    // Écriture atomique du registre clients (hash seulement, jamais le jeton).
+    let tmp = cfg.clients_file.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&clients).unwrap())
+        .map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &cfg.clients_file).map_err(|e| e.to_string())?;
+    acl_restrict(&cfg.clients_file);
+    // Jeton en clair uniquement dans le fichier du client, ACL restreinte, jamais affiché.
+    let token_file: PathBuf = cfg.data_dir.join(format!("{client_id}.token"));
+    std::fs::write(&token_file, &token).map_err(|e| e.to_string())?;
+    acl_restrict(&token_file);
+    println!("client {client_id} ({kind}) scopes={scopes}");
+    println!(
+        "jeton écrit dans {} (ACL restreinte, non affiché)",
+        token_file.display()
+    );
+    println!("registre clients (hash) : {}", cfg.clients_file.display());
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cfg = match Config::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("config invalide: {e}");
+            std::process::exit(2);
+        }
+    };
+    if args.first().map(|s| s.as_str()) == Some("init-client") {
+        let (Some(client_id), Some(kind)) = (args.get(1), args.get(2)) else {
+            eprintln!("usage: eve-core init-client <client_id> <dashboard-pc|agent-vm|iphone> <scopes-csv>");
+            std::process::exit(2);
+        };
+        let scopes = args.get(3).map(|s| s.as_str()).unwrap_or("");
+        if let Err(e) = init_client(&cfg, client_id, kind, scopes) {
+            eprintln!("init-client échoué: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.first().map(|s| s.as_str()) == Some("agent") {
+        // Adapter CLI mince (loopback authentifié, compatible status-agent.sh).
+        match eve_core::cli::run_agent_cli(&args[1..]) {
+            Ok(value) => println!("{}", serde_json::to_string_pretty(&value).unwrap()),
+            Err(e) => {
+                eprintln!("agent CLI échoué: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if args.first().map(|s| s.as_str()) == Some("--help") {
+        println!(
+            "eve-core — étape 1 shadow + étape 2 registre/push (port {} configurable EVE_CORE_PORT)",
+            cfg.port
+        );
+        println!("  eve-core                                  sert HTTP /api/v1 + WS /ws");
+        println!("  eve-core init-client <id> <kind> <scopes> crée un jeton scopé (fichier ACL)");
+        println!("  eve-core agent upsert|set-status ...    inscription compatible status-agent (loopback)");
+        println!("  eve-core agent command <agents.*> '<json>' | export-v5 | memory <id> | list");
+        println!("Env: EVE_CORE_BIND (loopback/tailnet), EVE_CORE_DATA_DIR, EVE_CORE_ALLOW,");
+        println!("     EVE_CORE_ORIGINS, EVE_CORE_TLS_CERT/KEY, EVE_CORE_V5_STATUS/CHAT/COMMANDS,");
+        println!("     EVE_CORE_REGISTRY_SEED, EVE_CORE_V5_EXPORT_SHADOW, EVE_CORE_URL, EVE_CORE_TOKEN_FILE");
+        return;
+    }
+    if let Err(e) = std::fs::create_dir_all(&cfg.data_dir) {
+        eprintln!("data dir impossible: {e}");
+        std::process::exit(1);
+    }
+    acl_restrict(&cfg.data_dir);
+    let auth = match AuthStore::load(&cfg.clients_file) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+    if auth.is_empty() {
+        eprintln!("[eve-core] aucun client configuré : tout accès sera refusé (fail-closed). Voir init-client.");
+    }
+    let store = match JsonlStore::open(cfg.data_dir.clone()) {
+        Ok(s) => Arc::new(s),
+        Err(e) => {
+            eprintln!("store impossible: {e}");
+            std::process::exit(1);
+        }
+    };
+    let hub = Hub::new(store);
+    let state = AppState::new(cfg.clone(), auth, hub);
+    match state.refresh_shadow(false) {
+        Ok(()) => eprintln!("[eve-core] snapshot v5-shadow lu (lecture seule)"),
+        Err(e) => eprintln!("[eve-core] snapshot v5 indisponible: {e}"),
+    }
+    match start(state).await {
+        Ok(addrs) => {
+            for a in &addrs {
+                eprintln!(
+                    "[eve-core] ecoute {}:{} tls={} shadow=v5-lecture-seule registre=etape2",
+                    a.ip(),
+                    a.port(),
+                    cfg.tls_mode()
+                );
+            }
+        }
+        Err(e) => {
+            eprintln!("démarrage impossible: {e}");
+            std::process::exit(1);
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+    eprintln!("[eve-core] arrêt propre (rollback shadow : v5 inchangée)");
+}

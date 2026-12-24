@@ -1,0 +1,1536 @@
+//! Transport (§5.4, point 1.1) : un seul port, HTTP /api/v1 + WebSocket /ws.
+//! TLS rustls réel si cert/key fournis ; sinon shadow explicite (D2 bloqué :
+//! dashboard Tailscale HTTPS à activer par Mathieux) sur loopback+tailnet
+//! chiffré WireGuard, health `tls=pending_tailscale_dashboard`. Jamais LAN/public.
+use crate::auth::{AuthStore, Principal};
+use crate::config::Config;
+use crate::hub::Hub;
+use crate::monitor_pc::Collector;
+use crate::protocol::{
+    reserved_stage, ApiError, Envelope, Kind, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+};
+use crate::registry::Registry;
+use crate::v5::{read_shadow, ShadowSnapshot, V5Paths};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::Cursor;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, RwLock};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::Message;
+
+pub struct AppState {
+    pub cfg: Config,
+    pub auth: AuthStore,
+    pub hub: Arc<Hub>,
+    pub v5_paths: V5Paths,
+    pub started: Instant,
+    pub shadow: RwLock<Option<ShadowSnapshot>>,
+    pub shadow_error: RwLock<Option<String>>,
+    /// Registre permanent étape 2 (runtime Core, D5), persisté en projection.
+    pub registry: RwLock<Registry>,
+    /// Monitoring PC point 3.1 : collecteur + dernier push (cadence 2 s max).
+    pub monitor: Arc<Mutex<MonitorState>>,
+    /// Dernier snapshot monitoring VM (point 3.2), stale/offline calculés.
+    pub monitor_vm: crate::monitor_vm::VmMonitor,
+}
+
+/// État monitoring : deltas CPU du collecteur et cadence du push périodique.
+pub struct MonitorState {
+    collector: Collector,
+    last_push: Option<Instant>,
+}
+
+/// iPhone lecture seule : toute commande monitor refusée, lecture autorisée.
+fn iphone_monitor_error(principal: &Principal) -> ApiError {
+    ApiError::forbidden_scope("monitor:read").with_details(json!({
+        "reason": "iphone_read_only", "client_kind": principal.kind,
+        "required_scope": "monitor:read"
+    }))
+}
+
+/// Collecte un snapshot PC frais (FFI bloquant : spawn_blocking).
+async fn monitor_snapshot(state: &Arc<AppState>) -> Result<Value, ApiError> {
+    let monitor = state.monitor.clone();
+    tokio::task::spawn_blocking(move || monitor.lock().unwrap().collector.snapshot())
+        .await
+        .map_err(|e| {
+            ApiError::new("internal", "Collecte monitoring interrompue")
+                .with_details(json!({ "cause": e.to_string() }))
+        })?
+        .map_err(|e| {
+            ApiError::new("internal", "Collecte monitoring PC échouée")
+                .with_details(json!({ "cause": e }))
+        })
+}
+
+impl AppState {
+    pub fn new(cfg: Config, auth: AuthStore, hub: Arc<Hub>) -> Arc<Self> {
+        let v5_paths = V5Paths::resolve(
+            cfg.v5_status.clone(),
+            cfg.v5_chat.clone(),
+            cfg.v5_commands.clone(),
+        );
+        let mut registry: Registry = hub
+            .store()
+            .load_projection("registry")
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        if let Some(seed_path) = &cfg.registry_seed {
+            match std::fs::read_to_string(seed_path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()))
+                .and_then(|seed| registry.import_seed(&seed).map_err(|e| e.to_string()))
+            {
+                Ok(n) => log(&format!(
+                    "registre seed VM importé : {n} nouvelle(s) identité(s), {} au total, {} divergence(s) signalée(s)",
+                    registry.identities.len(),
+                    registry.divergences.len()
+                )),
+                Err(e) => log(&format!("registre seed illisible ({}): {e}", seed_path.display())),
+            }
+        }
+        let state = Arc::new(Self {
+            cfg,
+            auth,
+            hub,
+            v5_paths,
+            started: Instant::now(),
+            shadow: RwLock::new(None),
+            shadow_error: RwLock::new(None),
+            registry: RwLock::new(registry),
+            monitor: Arc::new(Mutex::new(MonitorState {
+                collector: Collector::default(),
+                last_push: None,
+            })),
+            monitor_vm: crate::monitor_vm::VmMonitor::new(),
+        });
+        // Échec initial journalisé par persist_registry, jamais silencieux.
+        let _ = state.persist_registry();
+        state
+    }
+    /// Persiste le registre (projection atomique) + export v5 shadow dédié.
+    /// Toute erreur est journalisée ET remontée à l'appelant.
+    pub fn persist_registry(&self) -> Result<(), String> {
+        let registry = self.registry.read().unwrap();
+        self.persist_registry_inner(&registry)
+    }
+    fn persist_registry_inner(&self, registry: &Registry) -> Result<(), String> {
+        let mut errors = Vec::new();
+        match serde_json::to_value(registry) {
+            Ok(value) => {
+                if let Err(e) = self.hub.store().save_projection("registry", &value) {
+                    errors.push(format!("projection registry: {e}"));
+                }
+            }
+            Err(e) => errors.push(format!("sérialisation registry: {e}")),
+        }
+        if let Err(e) = self.write_export_shadow(registry) {
+            errors.push(format!("export v5 shadow: {e}"));
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            let msg = errors.join("; ");
+            log(&format!("persist_registry échoué : {msg}"));
+            Err(msg)
+        }
+    }
+    fn write_export_shadow(&self, registry: &Registry) -> Result<(), String> {
+        // Fichier shadow dédié uniquement (config refuse les chemins prod v5).
+        let path = &self.cfg.v5_export_shadow;
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, registry.export_v5().to_string())
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+    /// Porte d'écriture étape 2 : authentifié + scope, loopback uniquement tant
+    /// que le certificat Tailscale est absent ; tailnet/iPhone lecture seule.
+    pub fn write_gate(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        typ: &str,
+    ) -> Result<(), ApiError> {
+        let admin_types = [
+            "agents.create",
+            "agents.rename",
+            "agents.set_role",
+            "agents.archive",
+            "agents.reactivate",
+        ];
+        if admin_types.contains(&typ) {
+            principal.require("admin")?;
+        } else {
+            principal.require("agents:write")?;
+        }
+        if principal.kind == "iphone" {
+            return Err(
+                ApiError::forbidden_scope("agents:write").with_details(json!({
+                    "reason": "iphone_read_only", "client_kind": principal.kind
+                })),
+            );
+        }
+        if self.cfg.tls_cert.is_none() && !peer.ip().is_loopback() {
+            return Err(
+                ApiError::forbidden_scope("agents:write").with_details(json!({
+                    "reason": "write_loopback_only_tls_pending",
+                    "tls": self.cfg.tls_mode(),
+                    "peer": peer.ip().to_string()
+                })),
+            );
+        }
+        Ok(())
+    }
+    /// Commande registre (WS ou API) : idempotence, persistance, push carte
+    /// complète, coalescing progression / statut immédiat via le hub.
+    pub fn apply_agent_command(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        typ: &str,
+        payload: &Value,
+        command_id: &str,
+    ) -> Result<Value, ApiError> {
+        self.write_gate(principal, peer, typ)?;
+        let (response, events) = {
+            let mut registry = self.registry.write().unwrap();
+            if !command_id.is_empty() {
+                if let Some(previous) = registry.processed.get(command_id) {
+                    let mut replayed = previous.clone();
+                    replayed["replayed"] = json!(true);
+                    return Ok(replayed);
+                }
+            }
+            let applied = registry.apply(typ, payload)?;
+            let mut events = Vec::new();
+            let mut main_card = Value::Null;
+            for (i, event) in applied.iter().enumerate() {
+                if let Some(card) = registry.card(event.agent_id) {
+                    if i == 0 {
+                        main_card = card.clone();
+                    }
+                    events.push((
+                        event.typ.clone(),
+                        event.coalesce,
+                        json!({"card": card, "coalesce_key": format!("agent-{}", event.agent_id)}),
+                    ));
+                }
+            }
+            let response = json!({
+                "ok": true, "type": typ, "card": main_card,
+                "identities_total": registry.identities.len(),
+            });
+            // Persistance AVANT idempotence et avant tout OK : si la
+            // projection ou l'export échoue, la commande répond en erreur
+            // typée (retryable), jamais ok, et n'est pas mémorisée.
+            self.persist_registry_inner(&registry).map_err(|e| {
+                ApiError::new("internal", "Persistance du registre échouée")
+                    .with_details(json!({"cause": e}))
+            })?;
+            registry.remember_command(command_id, response.clone());
+            (response, events)
+        };
+        for (event_typ, coalesce, payload) in events {
+            let env = self.hub.event(&event_typ, "agents", payload);
+            if coalesce {
+                self.hub.publish_coalesced(env);
+            } else if let Err(e) = self.hub.publish(env) {
+                log(&format!("publish {event_typ} échoué : {e}"));
+            }
+        }
+        let mut response = response;
+        response["seq_head"] = json!(self.hub.head_seq());
+        Ok(response)
+    }
+    /// Publish monitoring VM (point 3.2) : gate scope+kind dans monitor_vm,
+    /// stocke le dernier snapshot, pousse monitor.vm_snapshot coalescé
+    /// (hub 150 ms, dernier état gagne) aux abonnés monitor:read.
+    pub fn apply_monitor_vm_publish(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        payload: &Value,
+    ) -> Result<Value, ApiError> {
+        let view =
+            self.monitor_vm
+                .publish(principal, peer, self.cfg.tls_cert.is_some(), payload)?;
+        let env = self.hub.event(
+            crate::monitor_vm::SNAPSHOT_TYPE,
+            crate::monitor_vm::CHANNEL,
+            view.clone(),
+        );
+        self.hub.publish_coalesced(env);
+        Ok(json!({ "ok": true, "type": crate::monitor_vm::PUBLISH_TYPE, "snapshot": view }))
+    }
+    /// Relit la v5 (lecture seule), met à jour le cache, publie un delta coalescé si les compteurs changent.
+    pub fn refresh_shadow(&self, publish_delta: bool) -> Result<(), String> {
+        match read_shadow(&self.v5_paths) {
+            Ok(snap) => {
+                let changed = {
+                    let cache = self.shadow.read().unwrap();
+                    cache
+                        .as_ref()
+                        .map(|old| old.counters != snap.counters)
+                        .unwrap_or(true)
+                };
+                if changed && publish_delta {
+                    let env = self.hub.event(
+                        "sys.shadow_delta",
+                        "sys",
+                        json!({
+                            "source": "v5-shadow",
+                            "generated_at": snap.generated_at,
+                            "counters": snap.counters,
+                        }),
+                    );
+                    self.hub.publish_coalesced(env);
+                    let _ = self.hub.store().save_projection("shadow-overview", &json!({
+                        "source": "v5-shadow", "generated_at": snap.generated_at, "counters": snap.counters,
+                    }));
+                }
+                *self.shadow.write().unwrap() = Some(snap);
+                *self.shadow_error.write().unwrap() = None;
+                Ok(())
+            }
+            Err(e) => {
+                *self.shadow_error.write().unwrap() = Some(e.clone());
+                Err(e)
+            }
+        }
+    }
+    fn snapshot_value(&self) -> Result<Value, ApiError> {
+        let cache = self.shadow.read().unwrap();
+        match cache.as_ref() {
+            Some(snap) => Ok(serde_json::to_value(snap).unwrap_or(Value::Null)),
+            None => Err(ApiError::new("internal", "Snapshot shadow indisponible")
+                .with_details(json!({ "cause": self.shadow_error.read().unwrap().clone() }))),
+        }
+    }
+    fn health_value(&self) -> Value {
+        let shadow_ok = self.shadow.read().unwrap().is_some();
+        json!({
+            "status": if shadow_ok { "ok" } else { "degraded" },
+            "version": env!("CARGO_PKG_VERSION"),
+            "protocol": PROTOCOL_VERSION,
+            "seq_head": self.hub.head_seq(),
+            "uptime_s": self.started.elapsed().as_secs(),
+            "shadow": true,
+            "tls": self.cfg.tls_mode(),
+            "tls_warning": if self.cfg.tls_cert.is_none() {
+                Value::String("TLS en attente : activer HTTPS Certificates dans le dashboard Tailscale (D2), puis fournir EVE_CORE_TLS_CERT/KEY. Shadow loopback+tailnet WireGuard uniquement.".into())
+            } else { Value::Null },
+            "subscribers": self.hub.subscriber_count(),
+            "clients_configured": !self.auth.is_empty(),
+            "registry": match self.registry.try_read() {
+                Ok(r) => json!({
+                    "identities_total": r.identities.len(),
+                    "active_assignments": r.assignments.iter().filter(|a| a.ended_at.is_none()).count(),
+                    "divergences": r.divergences,
+                }),
+                Err(_) => json!({"identities_total": null, "active_assignments": null, "divergences": []}),
+            },
+            "write_policy": if self.cfg.tls_cert.is_none() { "loopback_only_tls_pending" } else { "tls_authenticated" },
+        })
+    }
+}
+
+fn log(msg: &str) {
+    eprintln!("[eve-core {}] {}", crate::protocol::now_iso(), msg);
+}
+
+/// Démarre les listeners (un par bind, même port). Retourne les adresses liées.
+pub async fn start(state: Arc<AppState>) -> Result<Vec<SocketAddr>, String> {
+    let tls_acceptor = build_tls(&state.cfg)?;
+    if state.cfg.tls_cert.is_none() {
+        log("ATTENTION shadow sans TLS applicatif (tls=pending_tailscale_dashboard) : loopback+tailnet WireGuard uniquement");
+    }
+    let mut addrs = Vec::new();
+    for ip in &state.cfg.binds {
+        let listener = TcpListener::bind((*ip, state.cfg.port))
+            .await
+            .map_err(|e| format!("bind {ip}:{} impossible: {e}", state.cfg.port))?;
+        addrs.push(listener.local_addr().map_err(|e| e.to_string())?);
+        let state = state.clone();
+        let tls = tls_acceptor.clone();
+        tokio::spawn(async move {
+            loop {
+                match listener.accept().await {
+                    Ok((stream, peer)) => {
+                        let state = state.clone();
+                        let tls = tls.clone();
+                        tokio::spawn(async move {
+                            handle_conn(state, stream, peer, tls).await;
+                        });
+                    }
+                    Err(e) => {
+                        log(&format!("accept erreur: {e}"));
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+            }
+        });
+    }
+    // Poller v5 lecture seule -> delta coalescé 150 ms.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(state.cfg.poll_ms.max(100)));
+            loop {
+                tick.tick().await;
+                let _ = state.refresh_shadow(true);
+            }
+        });
+    }
+    crate::hub::spawn_coalescer(state.hub.clone());
+    // Monitoring PC point 3.1 : collecte 2 s uniquement si un abonné monitor
+    // est présent, push éphémère coalescé 150 ms, jamais journalisé.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if !state.hub.has_channel_subscribers("monitor") {
+                    continue;
+                }
+                {
+                    let mut monitor = state.monitor.lock().unwrap();
+                    if monitor
+                        .last_push
+                        .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+                    {
+                        continue;
+                    }
+                    monitor.last_push = Some(Instant::now());
+                }
+                match monitor_snapshot(&state).await {
+                    Ok(snap) => state.hub.publish_coalesced_ephemeral(state.hub.event(
+                        "monitor.pc_snapshot",
+                        "monitor",
+                        snap,
+                    )),
+                    Err(e) => log(&format!("monitoring PC périodique échoué : {e}")),
+                }
+            }
+        });
+    }
+    Ok(addrs)
+}
+
+#[allow(deprecated)] // provider ring explicite (pas d'aws-lc en shadow)
+fn build_tls(cfg: &Config) -> Result<Option<tokio_rustls::TlsAcceptor>, String> {
+    let (Some(cert_path), Some(key_path)) = (&cfg.tls_cert, &cfg.tls_key) else {
+        return Ok(None);
+    };
+    let cert_file =
+        std::fs::File::open(cert_path).map_err(|e| format!("cert TLS illisible: {e}"))?;
+    let certs: Vec<_> = rustls_pemfile::certs(&mut std::io::BufReader::new(cert_file))
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("cert TLS invalide: {e}"))?;
+    if certs.is_empty() {
+        return Err("cert TLS vide".into());
+    }
+    let key_file = std::fs::File::open(key_path).map_err(|e| format!("clé TLS illisible: {e}"))?;
+    let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(key_file))
+        .map_err(|e| format!("clé TLS invalide: {e}"))?
+        .ok_or("clé TLS absente du fichier")?;
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| format!("TLS versions: {e}"))?
+    .with_no_client_auth()
+    .with_single_cert(certs, key)
+    .map_err(|e| format!("config TLS invalide: {e}"))?;
+    Ok(Some(tokio_rustls::TlsAcceptor::from(Arc::new(config))))
+}
+
+/// Flux préfixé par les octets déjà lus (en-tête HTTP) pour le handshake WS.
+struct Prefixed<S> {
+    prefix: Cursor<Vec<u8>>,
+    inner: S,
+}
+impl<S: AsyncRead + Unpin> AsyncRead for Prefixed<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        if self.prefix.position() < self.prefix.get_ref().len() as u64 {
+            let pos = self.prefix.position() as usize;
+            let data = &self.prefix.get_ref()[pos..];
+            let n = data.len().min(buf.remaining());
+            buf.put_slice(&data[..n]);
+            self.prefix.set_position((pos + n) as u64);
+            return Poll::Ready(Ok(()));
+        }
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+impl<S: AsyncWrite + Unpin> AsyncWrite for Prefixed<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+struct RequestHead {
+    method: String,
+    path: String,
+    headers: HashMap<String, String>,
+    raw: Vec<u8>,
+    body: Vec<u8>,
+}
+
+async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<RequestHead> {
+    let mut buf = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 1024];
+    let deadline = tokio::time::sleep(Duration::from_secs(10));
+    tokio::pin!(deadline);
+    loop {
+        if let Some(head_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            // Corps borné (commandes registre) : attendre content-length complet.
+            let head_text = String::from_utf8_lossy(&buf[..head_end]).to_lowercase();
+            let content_length: usize = head_text
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0);
+            if content_length > 256 * 1024 {
+                return None;
+            }
+            if buf.len() >= head_end + 4 + content_length {
+                break;
+            }
+        }
+        if buf.len() > 272 * 1024 {
+            break;
+        }
+        tokio::select! {
+            _ = &mut deadline => return None,
+            n = stream.read(&mut chunk) => {
+                match n {
+                    Ok(0) => break,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    Err(_) => return None,
+                }
+            }
+        }
+    }
+    let text = String::from_utf8_lossy(&buf).to_string();
+    let mut lines = text.lines();
+    let first = lines.next()?;
+    let mut parts = first.split_whitespace();
+    let method = parts.next()?.to_string();
+    let path = parts.next()?.to_string();
+    let mut headers = HashMap::new();
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_lowercase(), v.trim().to_string());
+        }
+    }
+    let body = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|pos| buf[pos + 4..].to_vec())
+        .unwrap_or_default();
+    Some(RequestHead {
+        method,
+        path,
+        headers,
+        raw: buf,
+        body,
+    })
+}
+
+async fn write_json<S: AsyncWrite + Unpin>(stream: &mut S, status: u16, body: &Value) {
+    let text = body.to_string();
+    let reason = match status {
+        200 => "OK",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        413 => "Payload Too Large",
+        426 => "Upgrade Required",
+        409 => "Conflict",
+        429 => "Too Many Requests",
+        501 => "Not Implemented",
+        422 => "Unprocessable Entity",
+        _ => "Internal Server Error",
+    };
+    let resp = format!(
+        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+        text.len()
+    );
+    let _ = stream.write_all(resp.as_bytes()).await;
+    let _ = stream.flush().await;
+}
+
+async fn write_error<S: AsyncWrite + Unpin>(stream: &mut S, err: &ApiError) {
+    write_json(
+        stream,
+        err.http_status(),
+        &serde_json::to_value(err).unwrap_or(Value::Null),
+    )
+    .await;
+}
+
+fn bearer(head: &RequestHead) -> Option<String> {
+    head.headers
+        .get("authorization")
+        .and_then(|v| v.strip_prefix("Bearer ").map(|s| s.trim().to_string()))
+}
+
+async fn handle_conn(
+    state: Arc<AppState>,
+    stream: TcpStream,
+    peer: SocketAddr,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+) {
+    match tls {
+        Some(acceptor) => match acceptor.accept(stream).await {
+            Ok(tls_stream) => handle_stream(state, tls_stream, peer).await,
+            Err(e) => log(&format!("TLS handshake refusé depuis {}: {e}", peer.ip())),
+        },
+        None => handle_stream(state, stream, peer).await,
+    }
+}
+
+async fn handle_stream<S>(state: Arc<AppState>, mut stream: S, peer: SocketAddr)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    if !state.cfg.peer_allowed(peer.ip()) {
+        log(&format!("refus hors allowlist: {}", peer.ip()));
+        write_error(&mut stream, &ApiError::unauthorized()).await;
+        return;
+    }
+    let Some(head) = read_head(&mut stream).await else {
+        return;
+    };
+    if !state
+        .cfg
+        .origin_allowed(head.headers.get("origin").map(|s| s.as_str()))
+    {
+        log(&format!("refus origine non autorisée depuis {}", peer.ip()));
+        write_error(
+            &mut stream,
+            &ApiError::new("forbidden_scope", "Origine non autorisée"),
+        )
+        .await;
+        return;
+    }
+    let path_only = head.path.split('?').next().unwrap_or("").to_string();
+    let is_ws = head
+        .headers
+        .get("upgrade")
+        .map(|v| v.eq_ignore_ascii_case("websocket"))
+        .unwrap_or(false);
+    if is_ws {
+        if path_only != "/ws" {
+            write_error(
+                &mut stream,
+                &ApiError::new("not_found", "Route WebSocket inconnue"),
+            )
+            .await;
+            return;
+        }
+        // Auth par en-tête si présent : invalide = refus avant upgrade.
+        let header_principal = match bearer(&head) {
+            Some(token) => match state.auth.authenticate(Some(&token), None) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    log(&format!(
+                        "refus WS auth en-tête depuis {}: {}",
+                        peer.ip(),
+                        e.code
+                    ));
+                    write_error(&mut stream, &e).await;
+                    return;
+                }
+            },
+            None => None,
+        };
+        let prefixed = Prefixed {
+            prefix: Cursor::new(head.raw.clone()),
+            inner: stream,
+        };
+        let mut config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
+        config.max_message_size = Some(MAX_FRAME_BYTES);
+        config.max_frame_size = Some(MAX_FRAME_BYTES);
+        match tokio_tungstenite::accept_async_with_config(prefixed, Some(config)).await {
+            Ok(ws) => ws_session(state, ws, peer, header_principal).await,
+            Err(e) => log(&format!("WS handshake échoué depuis {}: {e}", peer.ip())),
+        }
+        return;
+    }
+    handle_http(&state, &mut stream, &head, &path_only, peer).await;
+}
+
+fn query_param(path: &str, key: &str) -> String {
+    path.split('?')
+        .nth(1)
+        .unwrap_or("")
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v.replace("%20", " ").replace('+', " "))
+        .unwrap_or_default()
+}
+
+async fn handle_http<S: AsyncWrite + Unpin>(
+    state: &Arc<AppState>,
+    stream: &mut S,
+    head: &RequestHead,
+    path: &str,
+    peer: SocketAddr,
+) {
+    let token = bearer(head);
+    let principal = match state.auth.authenticate(token.as_deref(), None) {
+        Ok(p) => p,
+        Err(e) => {
+            log(&format!(
+                "refus HTTP {} depuis {}: {}",
+                path,
+                peer.ip(),
+                e.code
+            ));
+            write_error(stream, &e).await;
+            return;
+        }
+    };
+    if head.method == "POST" {
+        // Seule écriture API étape 2 : commandes registre, loopback authentifié
+        // tant que le certificat Tailscale est absent (write_gate).
+        let result: Result<Value, ApiError> = if path == "/api/v1/agents/commands" {
+            let body: Value = match serde_json::from_slice(&head.body) {
+                Ok(v) => v,
+                Err(_) => {
+                    write_error(
+                        stream,
+                        &ApiError::new("validation_failed", "Corps JSON illisible"),
+                    )
+                    .await;
+                    return;
+                }
+            };
+            let typ = body.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            let command_id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let payload = body.get("payload").cloned().unwrap_or(json!({}));
+            if typ.starts_with("monitor.") {
+                // Commande monitor point 3.1 : lecture déguisée, scope
+                // monitor:read, iPhone toujours refusé (lecture seule).
+                if typ == crate::monitor_vm::PUBLISH_TYPE {
+                    // Écriture VM : gate monitor:write + kind agent-vm (iPhone 403).
+                    state.apply_monitor_vm_publish(&principal, peer, &payload)
+                } else if principal.kind == "iphone" {
+                    Err(iphone_monitor_error(&principal))
+                } else if typ == "monitor.pc_snapshot" {
+                    match principal.require("monitor:read") {
+                        Ok(()) => monitor_snapshot(state).await,
+                        Err(e) => Err(e),
+                    }
+                } else if typ == crate::monitor_vm::SNAPSHOT_TYPE {
+                    match principal.require("monitor:read") {
+                        Ok(()) => Ok(state.monitor_vm.view()),
+                        Err(e) => Err(e),
+                    }
+                } else {
+                    Err(match reserved_stage(typ) {
+                        Some(stage) => ApiError::not_implemented(stage),
+                        None => ApiError::new("validation_failed", "Type de commande inconnu"),
+                    })
+                }
+            } else if !typ.starts_with("agents.") {
+                Err(match reserved_stage(typ) {
+                    Some(stage) => ApiError::not_implemented(stage),
+                    None => ApiError::new("validation_failed", "Type de commande inconnu"),
+                })
+            } else {
+                state.apply_agent_command(&principal, peer, typ, &payload, command_id)
+            }
+        } else if path == "/api/monitor/vm" || path == "/api/v1/monitor/vm" {
+            // Publish VM en HTTP : même gate monitor:write + kind agent-vm
+            // que le WS (iPhone lecture seule = 403).
+            let body: Value = match serde_json::from_slice(&head.body) {
+                Ok(v) => v,
+                Err(_) => {
+                    write_error(
+                        stream,
+                        &ApiError::new("validation_failed", "Corps JSON illisible"),
+                    )
+                    .await;
+                    return;
+                }
+            };
+            let payload = body.get("payload").cloned().unwrap_or(body);
+            state.apply_monitor_vm_publish(&principal, peer, &payload)
+        } else {
+            Err(ApiError::new("not_found", "Endpoint inconnu"))
+        };
+        match result {
+            Ok(body) => write_json(stream, 200, &body).await,
+            Err(e) => {
+                log(&format!(
+                    "refus HTTP POST {} client {} depuis {}: {}",
+                    path,
+                    principal.client_id,
+                    peer.ip(),
+                    e.code
+                ));
+                write_error(stream, &e).await;
+            }
+        }
+        return;
+    }
+    if head.method != "GET" {
+        write_error(
+            stream,
+            &ApiError::new("not_implemented", "Méthode non branchée")
+                .with_details(json!({"stage": 2})),
+        )
+        .await;
+        return;
+    }
+    if matches!(path, "/api/monitor/pc" | "/api/v1/monitor/pc") {
+        // Snapshot PC frais point 3.1, scope monitor:read (iPhone lecture OK).
+        let result = match principal.require("monitor:read") {
+            Ok(()) => monitor_snapshot(state).await,
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(body) => write_json(stream, 200, &body).await,
+            Err(e) => {
+                log(&format!(
+                    "refus HTTP {} client {}: {}",
+                    path, principal.client_id, e.code
+                ));
+                write_error(stream, &e).await;
+            }
+        }
+        return;
+    }
+    let result: Result<Value, ApiError> = {
+        let registry = state.registry.read().unwrap();
+        match path {
+        "/api/v1/health" => Ok(state.health_value()),
+        "/api/monitor/vm" | "/api/v1/monitor/vm" => principal
+            .require("monitor:read")
+            .map(|_| state.monitor_vm.view()),
+        "/api/v1/shadow/overview" => principal.require("agents:read").and_then(|_| {
+            let snap = state.snapshot_value()?;
+            Ok(json!({
+                "source": "v5-shadow",
+                "generated_at": snap["generated_at"],
+                "counters": snap["counters"],
+                "seq_head": state.hub.head_seq(),
+                "tls": state.cfg.tls_mode(),
+            }))
+        }),
+        "/api/v1/shadow/agents" => principal.require("agents:read").and_then(|_| {
+            let snap = state.snapshot_value()?;
+            Ok(json!({ "source": "v5-shadow", "generated_at": snap["generated_at"], "agents": snap["agents"] }))
+        }),
+        "/api/v1/shadow/snapshot" => principal.require("agents:read").and_then(|_| {
+            let mut snap = state.snapshot_value()?;
+            snap["seq_head"] = json!(state.hub.head_seq());
+            Ok(snap)
+        }),
+        "/api/v1/agents" => principal.require("agents:read").map(|_| {
+            let status = query_param(&head.path, "status");
+            let project = query_param(&head.path, "project_id");
+            let repo = query_param(&head.path, "repo_id");
+            let limit: usize = query_param(&head.path, "limit").parse().unwrap_or(200).min(500);
+            let cursor: i64 = query_param(&head.path, "cursor").parse().unwrap_or(-1);
+            let mut cards: Vec<Value> = registry
+                .cards()
+                .into_iter()
+                .filter(|c| c["agent_id"].as_i64().unwrap_or(0) > cursor)
+                .filter(|c| status.is_empty() || c["status"] == status)
+                .filter(|c| project.is_empty() || c["project_id"] == project)
+                .filter(|c| repo.is_empty() || c["repo_id"] == repo)
+                .collect();
+            let next_cursor = if cards.len() > limit {
+                cards.truncate(limit);
+                cards.last().and_then(|c| c["agent_id"].as_i64())
+            } else {
+                None
+            };
+            json!({"source": "eve-core-registry", "agents": cards, "next_cursor": next_cursor, "seq_head": state.hub.head_seq()})
+        }),
+        "/api/v1/registry/export-v5" => principal
+            .require("agents:read")
+            .map(|_| registry.export_v5()),
+        "/api/v1/registry/snapshot" => principal
+            .require("agents:read")
+            .map(|_| registry.snapshot()),
+        _ => {
+            // /api/v1/agents/{id}[/history|/memory|/memory/export]
+            // /api/v1/projects/{id}/agents
+            let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+            let routed = (|| -> Option<Result<Value, ApiError>> {
+                if parts.len() >= 4 && parts[0] == "api" && parts[2] == "agents" {
+                    let id: i64 = parts[3].parse().ok()?;
+                    return Some(principal.require("agents:read").and_then(|_| {
+                        match parts.get(4).copied() {
+                            None => registry
+                                .card(id)
+                                .ok_or_else(|| ApiError::new("not_found", "Agent inconnu")),
+                            Some("history") => Ok(registry.history(
+                                id,
+                                &query_param(&head.path, "project_id"),
+                                &query_param(&head.path, "repo_id"),
+                            )),
+                            Some("memory") if parts.get(5).copied() == Some("export") => registry
+                                .memory_export(id)
+                                .ok_or_else(|| ApiError::new("not_found", "Agent inconnu")),
+                            Some("memory") => registry
+                                .memory_value(id)
+                                .ok_or_else(|| ApiError::new("not_found", "Agent inconnu")),
+                            _ => Err(ApiError::new("not_found", "Endpoint inconnu")),
+                        }
+                    }));
+                }
+                if parts.len() == 5 && parts[0] == "api" && parts[2] == "projects" && parts[4] == "agents" {
+                    return Some(
+                        principal
+                            .require("agents:read")
+                            .map(|_| registry.project_agents(parts[3])),
+                    );
+                }
+                None
+            })();
+            routed.unwrap_or_else(|| Err(ApiError::new("not_found", "Endpoint inconnu")))
+        }
+        }
+    };
+    match result {
+        Ok(body) => write_json(stream, 200, &body).await,
+        Err(e) => {
+            log(&format!(
+                "refus HTTP {} client {}: {}",
+                path, principal.client_id, e.code
+            ));
+            write_error(stream, &e).await;
+        }
+    }
+}
+
+async fn ws_session<S>(
+    state: Arc<AppState>,
+    ws: tokio_tungstenite::WebSocketStream<Prefixed<S>>,
+    peer: SocketAddr,
+    header_principal: Option<Principal>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut sink, mut source) = ws.split();
+    // Hello obligatoire sous 5 s (§5.2).
+    let hello = tokio::time::timeout(Duration::from_secs(5), source.next()).await;
+    let hello_env: Envelope = match hello {
+        Ok(Some(Ok(Message::Text(text)))) => match serde_json::from_str::<Envelope>(&text) {
+            Ok(env) => env,
+            Err(_) => {
+                send_error(
+                    &mut sink,
+                    &ApiError::new("validation_failed", "Hello illisible"),
+                    None,
+                )
+                .await;
+                return;
+            }
+        },
+        _ => return,
+    };
+    if hello_env.typ != "sys.hello" || hello_env.kind != Kind::Control {
+        send_error(
+            &mut sink,
+            &ApiError::new("validation_failed", "Premier message: sys.hello attendu"),
+            Some(&hello_env),
+        )
+        .await;
+        return;
+    }
+    let versions: Vec<u64> = hello_env
+        .payload
+        .get("protocol_versions")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_u64()).collect())
+        .unwrap_or_default();
+    if !versions.contains(&(PROTOCOL_VERSION as u64)) {
+        send_error(
+            &mut sink,
+            &ApiError::new("protocol_unsupported", "Protocole v1 requis"),
+            Some(&hello_env),
+        )
+        .await;
+        return;
+    }
+    let client_id = hello_env
+        .payload
+        .get("client_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let principal = match header_principal {
+        Some(p) if p.client_id == client_id => p,
+        Some(_) => {
+            send_error(&mut sink, &ApiError::unauthorized(), Some(&hello_env)).await;
+            return;
+        }
+        None => {
+            let token = hello_env.payload.get("token").and_then(|v| v.as_str());
+            match state.auth.authenticate(token, Some(&client_id)) {
+                Ok(p) => p,
+                Err(e) => {
+                    log(&format!(
+                        "refus WS hello depuis {} client {}: {}",
+                        peer.ip(),
+                        client_id,
+                        e.code
+                    ));
+                    send_error(&mut sink, &e, Some(&hello_env)).await;
+                    return;
+                }
+            }
+        }
+    };
+    let requested: Vec<String> = hello_env
+        .payload
+        .get("channels")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_else(|| vec!["sys".into()]);
+    // Un client ne reçoit que les canaux de ses scopes (§5.3) :
+    // agents -> agents:read, monitor -> monitor:read (point 3.1).
+    let monitor_denied =
+        requested.iter().any(|c| c == "monitor") && principal.require("monitor:read").is_err();
+    let channels: Vec<String> = requested
+        .into_iter()
+        .filter(|c| {
+            c == "sys"
+                || (c == "agents" && principal.require("agents:read").is_ok())
+                || (c == "monitor" && principal.require("monitor:read").is_ok())
+        })
+        .collect();
+    let channels = if channels.is_empty() {
+        vec!["sys".to_string()]
+    } else {
+        channels
+    };
+
+    let mut sub = state.hub.subscribe(channels.clone());
+    let welcome = Envelope {
+        correlation_id: Some(hello_env.id.clone()),
+        ..Envelope::new(
+            Kind::Control,
+            "sys.welcome",
+            "sys",
+            "eve-core",
+            json!({
+                "protocol": PROTOCOL_VERSION,
+                "server_version": env!("CARGO_PKG_VERSION"),
+                "seq_head": state.hub.head_seq(),
+                "channels": channels,
+                "client_id": principal.client_id,
+                "tls": state.cfg.tls_mode(),
+                "shadow": true,
+                "registry_identities": state.registry.try_read().map(|r| r.identities.len()).unwrap_or(0),
+                "write_policy": if state.cfg.tls_cert.is_none() { "loopback_only_tls_pending" } else { "tls_authenticated" },
+            }),
+        )
+    };
+    if !send_env(&mut sink, &welcome).await {
+        state.hub.unsubscribe(sub.id);
+        return;
+    }
+    if monitor_denied {
+        send_error(
+            &mut sink,
+            &ApiError::forbidden_scope("monitor:read"),
+            Some(&hello_env),
+        )
+        .await;
+    }
+    if channels.iter().any(|c| c == "monitor") {
+        // Le snapshot initial ci-dessous compte pour la cadence 2 s :
+        // pas de push périodique collé juste derrière.
+        state.monitor.lock().unwrap().last_push = Some(Instant::now());
+    }
+    // Resync : replay si couvert, sinon resync_required + snapshot (§5.3).
+    let last_seq = hello_env
+        .payload
+        .get("last_seq")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    match state.hub.replay(last_seq) {
+        Some(events) if last_seq > 0 && !events.is_empty() => {
+            for env in events {
+                if !send_env(&mut sink, &env).await {
+                    break;
+                }
+            }
+        }
+        Some(_) if last_seq > 0 => {} // déjà à jour
+        _ => {
+            if last_seq > 0 {
+                let resync = Envelope::new(
+                    Kind::Control,
+                    "sys.resync_required",
+                    "sys",
+                    "eve-core",
+                    json!({ "channel": "sys", "reason": "hors fenêtre de replay", "seq_head": state.hub.head_seq() }),
+                );
+                let _ = send_env(&mut sink, &resync).await;
+            }
+            if principal.require("agents:read").is_ok() {
+                if let Ok(snap) = state.snapshot_value() {
+                    let mut env =
+                        Envelope::new(Kind::Event, "sys.snapshot", "sys", "eve-core", snap);
+                    env.seq = Some(state.hub.head_seq());
+                    let _ = send_env(&mut sink, &env).await;
+                }
+            }
+        }
+    }
+    // Snapshot registre (même source Liste/Pyramide) si canal agents abonné
+    // et pas de replay couvrant : snapshot + delta live ensuite (§5.3).
+    if channels.iter().any(|c| c == "agents") && last_seq == 0 {
+        let mut snap = state.registry.read().unwrap().snapshot();
+        snap["seq_head"] = json!(state.hub.head_seq());
+        let mut env = Envelope::new(Kind::Event, "agents.snapshot", "agents", "eve-core", snap);
+        env.seq = Some(state.hub.head_seq());
+        let _ = send_env(&mut sink, &env).await;
+    }
+    // Snapshot initial monitoring (point 3.1) puis push périodique serveur.
+    if channels.iter().any(|c| c == "monitor") {
+        match monitor_snapshot(&state).await {
+            Ok(snap) => {
+                let env = Envelope::new(
+                    Kind::Event,
+                    "monitor.pc_snapshot",
+                    "monitor",
+                    "eve-core",
+                    snap,
+                );
+                let _ = send_env(&mut sink, &env).await;
+            }
+            Err(e) => send_error(&mut sink, &e, None).await,
+        }
+    }
+    // Snapshot monitoring VM initial si canal monitor abonné (offline
+    // honnête si aucun publish), delta live ensuite (point 3.2).
+    if channels.iter().any(|c| c == "monitor") {
+        let mut env = Envelope::new(
+            Kind::Event,
+            crate::monitor_vm::SNAPSHOT_TYPE,
+            crate::monitor_vm::CHANNEL,
+            "eve-core",
+            state.monitor_vm.view(),
+        );
+        env.seq = Some(state.hub.head_seq());
+        let _ = send_env(&mut sink, &env).await;
+    }
+    let _ = state.hub.publish(state.hub.event(
+        "sys.presence_changed",
+        "sys",
+        json!({
+            "client_id": principal.client_id, "client_kind": principal.kind, "online": true,
+            "since": crate::protocol::now_iso(),
+        }),
+    ));
+
+    let heartbeat = Duration::from_millis(state.cfg.heartbeat_ms.max(100));
+    let mut tick = tokio::time::interval(heartbeat);
+    let mut last_seen = Instant::now();
+    let mut msg_window_start = Instant::now();
+    let mut msg_count: u32 = 0;
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                if last_seen.elapsed() > heartbeat * 2 + Duration::from_secs(1) {
+                    log(&format!("WS heartbeat manqué, fermeture client {}", principal.client_id));
+                    break;
+                }
+                let env = Envelope::new(Kind::Control, "sys.heartbeat", "sys", "eve-core",
+                    json!({ "ts": crate::protocol::now_iso() }));
+                if !send_env(&mut sink, &env).await { break; }
+            }
+            pushed = sub.rx.recv() => {
+                match pushed {
+                    Some(env) => {
+                        if !send_env(&mut sink, &env).await { break; }
+                    }
+                    None => {
+                        // File débordée ou désinscrit : slow_consumer puis fermeture (§5.3).
+                        let env = Envelope::new(Kind::Control, "sys.slow_consumer", "sys", "eve-core",
+                            json!({ "channel": "sys", "dropped": 1 }));
+                        let _ = send_env(&mut sink, &env).await;
+                        break;
+                    }
+                }
+            }
+            incoming = source.next() => {
+                let msg = match incoming {
+                    Some(Ok(m)) => m,
+                    _ => break,
+                };
+                last_seen = Instant::now();
+                if msg_window_start.elapsed() > Duration::from_secs(10) {
+                    msg_window_start = Instant::now();
+                    msg_count = 0;
+                }
+                msg_count += 1;
+                if msg_count > 120 {
+                    send_error(&mut sink, &ApiError::new("rate_limited", "Trop de messages")
+                        .with_details(json!({ "retry_after_ms": 1000 })), None).await;
+                    break;
+                }
+                match msg {
+                    Message::Text(text) => {
+                        if text.len() > MAX_FRAME_BYTES {
+                            send_error(&mut sink, &ApiError::new("frame_too_large", "Frame trop grande"), None).await;
+                            break;
+                        }
+                        let env: Envelope = match serde_json::from_str(&text) {
+                            Ok(e) => e,
+                            Err(_) => {
+                                send_error(&mut sink, &ApiError::new("validation_failed", "Enveloppe illisible"), None).await;
+                                continue;
+                            }
+                        };
+                        if env.typ == "sys.heartbeat" {
+                            continue;
+                        }
+                        if env.typ == "sys.resync" {
+                            // Resync explicite : replay si couvert, sinon snapshot registre.
+                            let since = env.payload.get("since_seq").and_then(|v| v.as_u64()).unwrap_or(0);
+                            match state.hub.replay(since) {
+                                Some(events) if since > 0 => {
+                                    for replayed in events {
+                                        if !send_env(&mut sink, &replayed).await { break; }
+                                    }
+                                }
+                                _ => {
+                                    if principal.require("agents:read").is_ok() {
+                                        let mut snap = state.registry.read().unwrap().snapshot();
+                                        snap["seq_head"] = json!(state.hub.head_seq());
+                                        let mut snap_env = Envelope::new(Kind::Event, "agents.snapshot", "agents", "eve-core", snap);
+                                        snap_env.seq = Some(state.hub.head_seq());
+                                        let _ = send_env(&mut sink, &snap_env).await;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        if env.typ == crate::monitor_vm::PUBLISH_TYPE
+                            && env.kind == Kind::Command
+                        {
+                            match state.apply_monitor_vm_publish(&principal, peer, &env.payload) {
+                                Ok(response) => {
+                                    let mut resp = Envelope::new(
+                                        Kind::Response,
+                                        "monitor.command_result",
+                                        crate::monitor_vm::CHANNEL,
+                                        "eve-core",
+                                        response,
+                                    );
+                                    resp.correlation_id = Some(env.id.clone());
+                                    if !send_env(&mut sink, &resp).await { break; }
+                                }
+                                Err(e) => {
+                                    log(&format!("refus WS {} client {} depuis {}: {}", env.typ, principal.client_id, peer.ip(), e.code));
+                                    send_error(&mut sink, &e, Some(&env)).await;
+                                }
+                            }
+                            continue;
+                        }
+                        if env.typ.starts_with("monitor.") && env.kind == Kind::Command {
+                            // Point 3.1 : iPhone lecture seule, sinon scope
+                            // monitor:read ; publish VM traité ci-dessus (monitor:write).
+                            if principal.kind == "iphone" {
+                                send_error(&mut sink, &iphone_monitor_error(&principal), Some(&env)).await;
+                            } else if env.typ == "monitor.pc_snapshot" {
+                                match principal.require("monitor:read") {
+                                    Ok(()) => {
+                                        state.monitor.lock().unwrap().last_push =
+                                            Some(Instant::now());
+                                        match monitor_snapshot(&state).await {
+                                            Ok(snap) => {
+                                                let mut resp = Envelope::new(
+                                                    Kind::Response,
+                                                    "monitor.pc_snapshot",
+                                                    "monitor",
+                                                    "eve-core",
+                                                    snap,
+                                                );
+                                                resp.correlation_id = Some(env.id.clone());
+                                                if !send_env(&mut sink, &resp).await { break; }
+                                            }
+                                            Err(e) => send_error(&mut sink, &e, Some(&env)).await,
+                                        }
+                                    }
+                                    Err(e) => send_error(&mut sink, &e, Some(&env)).await,
+                                }
+                            } else if env.typ == crate::monitor_vm::SNAPSHOT_TYPE {
+                                match principal.require("monitor:read") {
+                                    Ok(()) => {
+                                        let mut resp = Envelope::new(
+                                            Kind::Response,
+                                            crate::monitor_vm::SNAPSHOT_TYPE,
+                                            crate::monitor_vm::CHANNEL,
+                                            "eve-core",
+                                            state.monitor_vm.view(),
+                                        );
+                                        resp.correlation_id = Some(env.id.clone());
+                                        if !send_env(&mut sink, &resp).await { break; }
+                                    }
+                                    Err(e) => send_error(&mut sink, &e, Some(&env)).await,
+                                }
+                            } else {
+                                let err = match reserved_stage(&env.typ) {
+                                    Some(stage) => ApiError::not_implemented(stage),
+                                    None => ApiError::new("validation_failed", "Type inconnu"),
+                                };
+                                send_error(&mut sink, &err, Some(&env)).await;
+                            }
+                            continue;
+                        }
+                        if env.typ.starts_with("agents.") && env.kind == Kind::Command {
+                            match state.apply_agent_command(&principal, peer, &env.typ, &env.payload, &env.id) {
+                                Ok(response) => {
+                                    let mut resp = Envelope::new(
+                                        Kind::Response,
+                                        "agents.command_result",
+                                        "agents",
+                                        "eve-core",
+                                        response,
+                                    );
+                                    resp.correlation_id = Some(env.id.clone());
+                                    if !send_env(&mut sink, &resp).await { break; }
+                                }
+                                Err(e) => {
+                                    log(&format!("refus WS {} client {} depuis {}: {}", env.typ, principal.client_id, peer.ip(), e.code));
+                                    send_error(&mut sink, &e, Some(&env)).await;
+                                }
+                            }
+                            continue;
+                        }
+                        // Types réservés étapes 3-9 : refus typé, aucun branchement.
+                        let err = match reserved_stage(&env.typ) {
+                            Some(stage) => ApiError::not_implemented(stage),
+                            None => ApiError::new("validation_failed", "Type inconnu"),
+                        };
+                        log(&format!("refus WS {} client {}: {}", env.typ, principal.client_id, err.code));
+                        send_error(&mut sink, &err, Some(&env)).await;
+                    }
+                    Message::Ping(data) => {
+                        let _ = sink.send(Message::Pong(data)).await;
+                    }
+                    Message::Close(_) => break,
+                    _ => {
+                        send_error(&mut sink, &ApiError::new("validation_failed", "Binaire réservé étape 8"), None).await;
+                    }
+                }
+            }
+        }
+    }
+    state.hub.unsubscribe(sub.id);
+    // Snapshot registre (même source Liste/Pyramide) si canal agents abonné
+    // et pas de replay couvrant : snapshot + delta live ensuite (§5.3).
+    if channels.iter().any(|c| c == "agents") && last_seq == 0 {
+        let mut snap = state.registry.read().unwrap().snapshot();
+        snap["seq_head"] = json!(state.hub.head_seq());
+        let mut env = Envelope::new(Kind::Event, "agents.snapshot", "agents", "eve-core", snap);
+        env.seq = Some(state.hub.head_seq());
+        let _ = send_env(&mut sink, &env).await;
+    }
+    let _ = state.hub.publish(state.hub.event(
+        "sys.presence_changed",
+        "sys",
+        json!({
+            "client_id": principal.client_id, "client_kind": principal.kind, "online": false,
+            "since": crate::protocol::now_iso(),
+        }),
+    ));
+}
+
+async fn send_env<S>(
+    sink: &mut futures_util::stream::SplitSink<
+        tokio_tungstenite::WebSocketStream<Prefixed<S>>,
+        Message,
+    >,
+    env: &Envelope,
+) -> bool
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let text = serde_json::to_string(env).unwrap_or_default();
+    sink.send(Message::Text(text.into())).await.is_ok()
+}
+
+async fn send_error<S>(
+    sink: &mut futures_util::stream::SplitSink<
+        tokio_tungstenite::WebSocketStream<Prefixed<S>>,
+        Message,
+    >,
+    err: &ApiError,
+    cause: Option<&Envelope>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut env = Envelope::new(
+        Kind::Error,
+        "sys.error",
+        "sys",
+        "eve-core",
+        serde_json::to_value(err).unwrap_or(Value::Null),
+    );
+    if let Some(c) = cause {
+        env.correlation_id = Some(c.id.clone());
+    }
+    let _ = send_env(sink, &env).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{AuthStore, Principal};
+    use crate::hub::Hub;
+    use crate::protocol::Envelope;
+    use crate::store::{MemoryStore, Store};
+
+    struct FailingProjectionStore;
+    impl Store for FailingProjectionStore {
+        fn append(&self, env: &mut Envelope) -> Result<u64, String> {
+            env.seq = Some(1);
+            Ok(1)
+        }
+        fn head_seq(&self) -> u64 {
+            0
+        }
+        fn replay(&self, _since: u64, _limit: usize) -> Vec<Envelope> {
+            vec![]
+        }
+        fn oldest_seq(&self) -> u64 {
+            1
+        }
+        fn save_projection(&self, _name: &str, _value: &Value) -> Result<(), String> {
+            Err("disque plein (test)".into())
+        }
+        fn load_projection(&self, _name: &str) -> Option<Value> {
+            None
+        }
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "eve-core-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn state_with(
+        dir: &std::path::Path,
+        export: std::path::PathBuf,
+        store: Arc<dyn Store>,
+    ) -> Arc<AppState> {
+        let cfg = Config {
+            port: 0,
+            binds: vec!["127.0.0.1".parse().unwrap()],
+            data_dir: dir.to_path_buf(),
+            clients_file: dir.join("clients.json"),
+            allow: vec![],
+            origins: vec![],
+            tls_cert: None,
+            tls_key: None,
+            heartbeat_ms: 200,
+            v5_status: None,
+            v5_chat: None,
+            v5_commands: None,
+            poll_ms: 100,
+            registry_seed: None,
+            v5_export_shadow: export,
+        };
+        AppState::new(cfg, AuthStore::default(), Hub::new(store))
+    }
+
+    fn create_bob(state: &AppState) -> Result<Value, ApiError> {
+        let principal = Principal {
+            client_id: "agent-vm".into(),
+            kind: "agent-vm".into(),
+            scopes: vec!["admin".into()],
+        };
+        let peer: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+        state.apply_agent_command(
+            &principal,
+            peer,
+            "agents.create",
+            &json!({"agent_id": 1, "name": "Bob", "role": "superviseur"}),
+            "cmd-persist-1",
+        )
+    }
+
+    #[test]
+    fn commande_ne_repond_pas_ok_si_export_echoue() {
+        let dir = temp_dir("persist-export");
+        // Parent de l'export = un fichier : écriture impossible.
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, "x").unwrap();
+        let state = state_with(
+            &dir,
+            blocker.join("shadow.json"),
+            Arc::new(MemoryStore::default()),
+        );
+        assert!(state.persist_registry().is_err());
+        assert_eq!(create_bob(&state).unwrap_err().code, "internal");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn commande_ne_repond_pas_ok_si_projection_echoue() {
+        let dir = temp_dir("persist-projection");
+        let state = state_with(
+            &dir,
+            dir.join("status-source.core-shadow.json"),
+            Arc::new(FailingProjectionStore),
+        );
+        let e = state.persist_registry().unwrap_err();
+        assert!(e.contains("projection registry"), "{e}");
+        assert_eq!(create_bob(&state).unwrap_err().code, "internal");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

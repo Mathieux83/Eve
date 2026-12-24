@@ -1,0 +1,232 @@
+# Eve Core — étape 1 shadow + étape 2 registre et push
+
+Spec gelée : `eve/work/spec-eve-core-etape0-2026-12-24.md`
+(SHA256 `8E9332080E79E5E8503D3F78A8D16E549F074591FF51358788B5DC920C2A0BE5`).
+Points 1.1 (fondation), 1.2 (V5Adapter), 1.3 (client dashboard shadow), 2.1 (registre), 2.2 (CLI + export v5), 2.3 (cartes Dashboard Liste/Pyramide même source push).
+Production v5 intacte : aucun branchement, aucun service installé (D1 = cible,
+obligatoire avant étape 7), executor v5 seul maître. **Rollback : arrêter ce
+processus.** Aucune donnée de production à restaurer.
+
+## Surface
+
+Un seul port (2027 par défaut, `EVE_CORE_PORT`), écoute loopback + IP tailnet
+uniquement (`EVE_CORE_BIND=127.0.0.1,100.108.146.3`), jamais `0.0.0.0`/LAN/public
+(refusé à la config). Allowlist pairs `EVE_CORE_ALLOW` (défaut `100.120.96.104,100.81.239.8,100.108.146.3` iPhone/VM/PC en /32,
+loopback toujours), origines `EVE_CORE_ORIGINS`.
+
+- `GET /api/v1/health` — authentifié, `{status, version, protocol, seq_head, uptime_s, tls, shadow}`
+- `GET /api/v1/shadow/overview` — compteurs `source: "v5-shadow"` (scope `agents:read`)
+- `GET /api/v1/shadow/agents` — cartes lues par V5Adapter
+- `GET /api/v1/shadow/snapshot` — snapshot complet
+- `WS /ws` — enveloppe v1, `sys.hello`/`sys.welcome`, snapshot + delta poussés,
+  replay/resync par `seq`, heartbeat, coalescing 150 ms, `slow_consumer`.
+  Toute commande métier : erreur typée `not_implemented` + `details.stage`.
+
+## Auth (§8)
+
+Jeton scopé par appareil, hash SHA-256 dans `clients.json`, comparaison
+constant-time, jamais journalisé. Création (jeton écrit en fichier ACL
+restreinte utilisateur+SYSTEM, jamais affiché) :
+
+```powershell
+eve-core init-client dashboard-pc dashboard-pc agents:read
+eve-core init-client iphone iphone agents:read,plans:read,monitor:read
+eve-core init-client agent-vm agent-vm agents:read,agents:write
+```
+
+Refus prouvés par tests : sans jeton, mauvais jeton, client révoqué, mauvais
+`client_id`, scope absent (403), origine non autorisée, pair hors allowlist,
+frame > 64 Kio, type réservé.
+
+## TLS (D2 - actif depuis le 24/12/2026)
+
+Mathieux a activé « HTTPS Certificates » dans le dashboard Tailscale le
+24/12/2026. Certificat réel obtenu par `tailscale cert` pour
+`iwindows.tail542617.ts.net` (Let's Encrypt, SAN = ce seul nom, valide
+24/12/2026 -> 24/03/2027 au premier relevé), fichiers dans
+`eve/work/eve-core-shadow-data/tls/` (ACL restreinte : utilisateur + SYSTEM
+uniquement, clé privée jamais affichée/journalisée/commitée). TLS rustls
+partout, loopback compris, aucun mode insecure, nom épinglé dans les clients
+(CLI et sondes valident les racines publiques pour ce nom exact).
+
+```powershell
+$env:EVE_CORE_BIND = "127.0.0.1,100.108.146.3"
+$env:EVE_CORE_DATA_DIR = "C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data"
+$env:EVE_CORE_TLS_CERT = "$env:EVE_CORE_DATA_DIR\tls\iwindows.tail542617.ts.net.crt"
+$env:EVE_CORE_TLS_KEY  = "$env:EVE_CORE_DATA_DIR\tls\iwindows.tail542617.ts.net.key"
+$env:EVE_CORE_REGISTRY_SEED = "eve-core\registry-seed.json"
+eve-core
+```
+
+Lanceur détaché (fenêtre minimisée, survit à la session SSH) :
+`eve/work/eve-core-tls-launch.ps1`. Health : `tls="tls"`,
+`write_policy="tls_authenticated"`.
+
+Scopes (spec §8) : `agent-vm` = `agents:read,agents:write` (écriture tailnet
+authentifiée HTTPS/WSS), `dashboard-pc` = `agents:read,plans:read`,
+`iphone` = `agents:read,plans:read,monitor:read` **lecture seule** (jamais
+`run:execute`/`pty:write`/`panel:write`/`admin`, écriture refusée
+`forbidden_scope`). Allowlist pairs /32 (PC, VM, iPhone), origine navigateur
+`https://iwindows.tail542617.ts.net:2027` autorisée par défaut, toute autre
+refusée. CLI : `EVE_CORE_URL=https://iwindows.tail542617.ts.net:2027` (défaut)
+ou `https://127.0.0.1:2027` (même nom épinglé en vérification) ; HTTP clair
+hors loopback toujours refusé.
+
+Renouvellement (avant expiration, ~90 jours) :
+`eve/work/eve-core-tls-renew.ps1` relance `tailscale cert` vers les mêmes
+fichiers, réapplique l'ACL restreinte, affiche dates/SAN/émetteur (jamais la
+clé) et redémarre Eve Core. Aucun renouvellement automatique installé pour
+l'instant : le relancer manuellement ou le planifier sur décision de Mathieux.
+
+Rollback TLS : arrêter Eve Core (rollback étapes 1-2, v5 intacte), ou retirer
+`EVE_CORE_TLS_CERT/KEY` pour revenir au shadow
+`tls=pending_tailscale_dashboard` (écritures loopback uniquement). Supprimer
+les fichiers `tls/` révoque l'usage local de la clé ; le certificat public
+reste émis jusqu'à expiration côté Let's Encrypt/Tailscale.
+
+iPhone (D8) : peer en ligne au relevé du 24/12/2026 soir (ping Tailscale
+direct OK), endpoint `https://iwindows.tail542617.ts.net:2027` + WSS `/ws`
+prêts, scopes lecture ; preuve sur l'appareil réel (ouverture + snapshot)
+reste à faire par Mathieux sur son iPhone, jamais simulée.
+
+## Store — écart documenté
+
+Spec §9 vise SQLite WAL. Étape 1 : `rusqlite` n'est pas une dépendance déjà
+disponible dans le repo, donc journal JSONL append-only (`events.jsonl`,
+fsync par append) + projections atomiques tmp+rename, derrière l'interface
+`Store` (seam §4, second adapter mémoire pour tests). Le passage SQLite ne
+changera ni le protocole ni les appelants.
+
+## V5Adapter (lecture seule)
+
+Résolution identique au dashboard v5 : `status.json`/`chat.jsonl` via
+`EVE_DATA_DIR`, sinon `C:\ProgramData\Eve\data`, sinon
+`C:\Users\Public\eve-chat` ; `commands.jsonl` dans le dossier historique.
+Surcharge : `EVE_CORE_V5_STATUS/CHAT/COMMANDS`. Aucune écriture, aucun token lu,
+contenu chat/commandes jamais exposé (compteurs seuls). Poll 1 s
+(`EVE_CORE_POLL_MS`), delta coalescé 150 ms quand les compteurs changent.
+
+## Lancer le shadow (temporaire, visible)
+
+```powershell
+$env:EVE_CORE_BIND = "127.0.0.1,100.108.146.3"
+$env:EVE_CORE_DATA_DIR = "C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data"
+cargo run --release -- init-client dashboard-pc dashboard-pc agents:read
+cargo run --release
+```
+
+Données par défaut : `C:\ProgramData\Eve\core` (ACL restreinte au démarrage).
+Sonde latence push : `cargo run --example probe -- ws://127.0.0.1:2027/ws <token-file> dashboard-pc 3`.
+
+## Étape 2 — registre permanent et push (points 2.1-2.3)
+
+Seed : `registry-seed.json` (51 identités exportées du registre VM
+`~/workspace/agents/registry/registry.json`, sans secret : ID, nom, rôle,
+catégorie, dossier). ID/nom/rôle jamais réutilisés (même après archivage),
+une affectation active par identité, historique séparé projet/repo, mémoire
+de rôle (runs, tâches faites/déléguées, leçons) via API et export compatible
+dossiers VM (`PROFILE.md`/`HISTORY.md` générés, jamais source concurrente).
+Écart seed/Core : signalé dans health `registry.divergences`, jamais corrigé
+en silence (D5).
+
+```powershell
+$env:EVE_CORE_BIND = "127.0.0.1,100.108.146.3"
+$env:EVE_CORE_DATA_DIR = "C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data"
+$env:EVE_CORE_REGISTRY_SEED = "eve-core\registry-seed.json"
+cargo run --release -- init-client agent-vm agent-vm agents:read,agents:write
+cargo run --release -- init-client dashboard-pc dashboard-pc agents:read
+cargo run --release -- init-client iphone iphone agents:read
+cargo run --release
+```
+
+### Sécurité écriture (D2, certificat actif)
+
+Certificat Tailscale actif (voir section TLS) : **écriture authentifiée
+HTTPS/WSS sur le tailnet** pour les clients scopés (`agents:write`, `admin`
+pour create/rename/set_role/archive), **iPhone lecture seule scopée**
+(`agents:read,plans:read,monitor:read`), refus typé `forbidden_scope`
+(prouvé en live : iPhone et dashboard lecture refusés en écriture, agent-vm
+accepté par la porte). Sans certificat (rollback), retour automatique aux
+écritures loopback uniquement
+(`details.reason=write_loopback_only_tls_pending`) et la CLI refuse toute URL
+HTTP non-loopback dans tous les cas.
+
+### Commandes et API
+
+WS canal `agents` (carte complète à chaque événement) : `agents.create`,
+`rename`, `set_role`, `archive`, `reactivate`, `assign`, `set_job`,
+`define_points`, `declare_estimate`, `prove_point`, `validate`, `set_status`,
+`unassign`, `record_memory`. Événements `agents.snapshot`, `created`,
+`updated`, `assigned`, `progress_changed` (coalescé 150 ms, état final
+toujours émis), `status_changed` (immédiat, jamais perdu), `archived`,
+`unassigned`, `orphan_detected`. Resync : replay par `seq`, sinon snapshot.
+
+API : `GET /api/v1/agents?status=&project_id=&repo_id=&cursor=&limit=`,
+`GET /api/v1/agents/{id}`, `.../history?project_id=&repo_id=`,
+`.../memory`, `.../memory/export`, `GET /api/v1/projects/{id}/agents`,
+`GET /api/v1/registry/snapshot`, `GET /api/v1/registry/export-v5`,
+`POST /api/v1/agents/commands` (loopback, idempotence par `id`).
+
+Progression (§10) : officielle entière calculée depuis les points vérifiables
+pondérés prouvés, plafond 99 avant validation de l'étage supérieur, `null`
+sans point ; estimation déclarée séparée 0-99 jamais agrégée ; parents,
+plans et mini-cartes sur l'officielle uniquement ; blocked/failed figés.
+
+### Adapter CLI (compatible status-agent.sh)
+
+```powershell
+$env:EVE_CORE_TOKEN_FILE = "...\eve-core-shadow-data\agent-vm.token"
+eve-core agent upsert --name Bob --task "Supervision étape 2" --status running --started-at 2026-12-24T22:00:00+01:00 --progress "40 %" --parent Eve --project eve-core --repo Eve
+eve-core agent set-status --name Bob --status done --progress "99 %"
+eve-core agent command agents.prove_point '{"agent_id":1,"point_id":"2.1","evidence":"cargo test ok"}'
+eve-core agent export-v5
+eve-core agent memory 1
+```
+
+Nom inconnu du registre = refus `not_found` (aucun agent fantôme).
+
+### Export v5 et rollback
+
+Export compatibilité généré à chaque mutation dans le fichier shadow dédié
+`status-source.core-shadow.json` du data dir (surcharge
+`EVE_CORE_V5_EXPORT_SHADOW`, refusé si le nom est `status.json`/`status-source.json` ou si le chemin vise la production v5 (`ProgramData\Eve\data`, `Users\Public`), sous tout nom) :
+jamais d'écrasement de la production v5, ID conservés sans réattribution.
+Rollback étape 2 : arrêter Core, Dashboard rebascule sur v5, export shadow
+consultable, dossiers VM inchangés. Executor v5 intact, aucun autre
+branchement (étapes 3-9 réservées, `not_implemented` + `details.stage`).
+
+Store : même écart documenté qu'en étape 1 (journal JSONL + projections
+atomiques derrière le seam `Store`, SQLite WAL §9 pas encore branché) ; le
+registre runtime est persisté en projection `registry.json` du data dir et
+reconstruit au démarrage, seed VM réimporté sans écraser l'existant.
+
+## Étape 3 point 3.2 — agent VM monitoring
+
+- Canal `monitor` ; l'agent VM publie la commande `monitor.vm_publish`
+  (scope `monitor:write`, kind `agent-vm` uniquement, TLS requis hors
+  loopback), Core stocke le dernier snapshot et pousse l'événement
+  `monitor.vm_snapshot` coalescé (hub 150 ms) aux abonnés `monitor:read`.
+- `GET /api/monitor/vm` (alias `/api/v1/monitor/vm`), scope `monitor:read` ;
+  iPhone `monitor:read` seulement, toute écriture = 403. Publish HTTP POST
+  sur la même route, même gate que le WS.
+- Snapshot : `collected_at`, `source="vm"`, `cpu{percent,logical_cores,
+  load1/5/15}`, RAM segmentée sur le physique 8 Go, `psi{*_some_avg10}`,
+  `swap`, `disks[]`, `uptime_s`, `gpu{present:false,label:"GPU absent"}`
+  honnête. `stale`/`age_s`/`offline` calculés par Core depuis la réception
+  (>10 s sans publish = stale/offline, valeurs étiquetées, jamais inventées).
+- RAM : source balloon = ligne `Balloon:` de `/proc/meminfo`, logique
+  eve-bridge (`total_effective = MemTotal − Balloon`). Mesuré VM Eve :
+  MemTotal 8 189 768 kB inclut déjà le balloon, donc
+  `physical_total_bytes = MemTotal` (8 Go), segments working/available/
+  balloon somme 100 ; `envelope` secondaire étiquetée =
+  enveloppe effective MemTotal − Balloon. Pas MemTotal + Balloon
+  (double comptage, ~15 Go) — écart prouvé par /proc/meminfo + free.
+- Binaire agent Linux `eve-vm-agent` (`src/bin/eve-vm-agent.rs`, cfg unix) :
+  WSS sortant unique (tokio-tungstenite déjà dépendance du crate), token
+  `EVE_VM_AGENT_TOKEN_FILE`/`EVE_VM_AGENT_TOKEN` jamais loggé, publish
+  toutes les 2–5 s (`EVE_VM_AGENT_INTERVAL_S`, défaut 3), reconnexion
+  backoff 1→30 s. `--once` imprime un snapshot JSON (mesure).
+  Client Core à créer : kind `agent-vm`, scope `monitor:write` seul.
+- Intégration 3.1/3.3 : ne touche pas monitor PC ni dashboard ; les points
+  d'intégration partagés sont `AppState.monitor_vm`, le filtre canal
+  `monitor`, la branche commande WS et les routes `/api/monitor/vm`.
