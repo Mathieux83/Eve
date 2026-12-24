@@ -255,8 +255,9 @@ impl AppState {
         Ok(response)
     }
     /// Publish monitoring VM (point 3.2) : gate scope+kind dans monitor_vm,
-    /// stocke le dernier snapshot, pousse monitor.vm_snapshot coalescé
-    /// (hub 150 ms, dernier état gagne) aux abonnés monitor:read.
+    /// stocke le dernier snapshot, pousse monitor.vm_snapshot éphémère
+    /// coalescé (hub 150 ms, dernier état gagne, jamais journalisé ni
+    /// seq — comme monitor.pc_snapshot) aux abonnés monitor:read.
     pub fn apply_monitor_vm_publish(
         &self,
         principal: &Principal,
@@ -271,7 +272,7 @@ impl AppState {
             crate::monitor_vm::CHANNEL,
             view.clone(),
         );
-        self.hub.publish_coalesced(env);
+        self.hub.publish_coalesced_ephemeral(env);
         Ok(json!({ "ok": true, "type": crate::monitor_vm::PUBLISH_TYPE, "snapshot": view }))
     }
     /// Relit la v5 (lecture seule), met à jour le cache, publie un delta coalescé si les compteurs changent.
@@ -296,9 +297,11 @@ impl AppState {
                         }),
                     );
                     self.hub.publish_coalesced(env);
-                    let _ = self.hub.store().save_projection("shadow-overview", &json!({
+                    if let Err(e) = self.hub.store().save_projection("shadow-overview", &json!({
                         "source": "v5-shadow", "generated_at": snap.generated_at, "counters": snap.counters,
-                    }));
+                    })) {
+                        log(&format!("projection shadow-overview échouée : {e}"));
+                    }
                 }
                 *self.shadow.write().unwrap() = Some(snap);
                 *self.shadow_error.write().unwrap() = None;
@@ -1148,24 +1151,26 @@ async fn ws_session<S>(
     // Snapshot monitoring VM initial si canal monitor abonné (offline
     // honnête si aucun publish), delta live ensuite (point 3.2).
     if channels.iter().any(|c| c == "monitor") {
-        let mut env = Envelope::new(
+        // Éphémère comme le push live : aucun seq (jamais journalisé).
+        let env = Envelope::new(
             Kind::Event,
             crate::monitor_vm::SNAPSHOT_TYPE,
             crate::monitor_vm::CHANNEL,
             "eve-core",
             state.monitor_vm.view(),
         );
-        env.seq = Some(state.hub.head_seq());
         let _ = send_env(&mut sink, &env).await;
     }
-    let _ = state.hub.publish(state.hub.event(
+    if let Err(e) = state.hub.publish(state.hub.event(
         "sys.presence_changed",
         "sys",
         json!({
             "client_id": principal.client_id, "client_kind": principal.kind, "online": true,
             "since": crate::protocol::now_iso(),
         }),
-    ));
+    )) {
+        log(&format!("publish sys.presence_changed échoué : {e}"));
+    }
 
     let heartbeat = Duration::from_millis(state.cfg.heartbeat_ms.max(100));
     let mut tick = tokio::time::interval(heartbeat);
@@ -1372,14 +1377,16 @@ async fn ws_session<S>(
         env.seq = Some(state.hub.head_seq());
         let _ = send_env(&mut sink, &env).await;
     }
-    let _ = state.hub.publish(state.hub.event(
+    if let Err(e) = state.hub.publish(state.hub.event(
         "sys.presence_changed",
         "sys",
         json!({
             "client_id": principal.client_id, "client_kind": principal.kind, "online": false,
             "since": crate::protocol::now_iso(),
         }),
-    ));
+    )) {
+        log(&format!("publish sys.presence_changed échoué : {e}"));
+    }
 }
 
 async fn send_env<S>(

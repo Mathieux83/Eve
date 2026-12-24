@@ -14,7 +14,12 @@
 //!                            (VM Eve : tunnel tailnet, TLS bout-en-bout,
 //!                            SNI/certificat depuis l'URL wss)
 //!   EVE_VM_AGENT_TARGET      optionnel host:port cible du CONNECT
-//!                            (défaut : host:port de l'URL)
+//!                            (défaut : hôte URL + port explicite ou
+//!                            port du schéma 443/80)
+//! Sécurité : wss:// partout, ws:// uniquement hôte exactement
+//! loopback (localhost/127.0.0.1/::1, userinfo refusé) — le token ne
+//! part jamais en clair hors loopback exact. Connexion globale
+//! bornée à 10 s (directe et proxy). Backoff reset après welcome.
 //! `--once` : collecte un snapshot, l'imprime en JSON, sort (mesure/preuve).
 #[cfg(not(unix))]
 fn main() {
@@ -27,13 +32,13 @@ use eve_core::monitor_vm::{VmCollector, CHANNEL, PUBLISH_TYPE};
 #[cfg(unix)]
 use eve_core::protocol::{Envelope, Kind};
 #[cfg(unix)]
+use eve_core::vm_agent::{backoff_delay, connect_ws, parse_agent_url};
+#[cfg(unix)]
 use futures_util::{SinkExt, StreamExt};
 #[cfg(unix)]
 use serde_json::json;
 #[cfg(unix)]
 use std::time::Duration;
-#[cfg(unix)]
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[cfg(unix)]
 use tokio_tungstenite::tungstenite::Message;
 
@@ -100,8 +105,10 @@ async fn main() {
             std::process::exit(2);
         }
     };
-    if !url.starts_with("wss://") && !url.starts_with("ws://127.0.0.1") {
-        eprintln!("eve-vm-agent: URL refusée, wss:// requis (ws:// loopback toléré en test)");
+    // Validation AVANT lecture du token : hôte parsé exactement,
+    // ws:// refusé hors loopback exact (token jamais en clair).
+    if let Err(e) = parse_agent_url(&url) {
+        eprintln!("eve-vm-agent: URL refusée: {e}");
         std::process::exit(2);
     }
     let token = match load_token() {
@@ -113,83 +120,46 @@ async fn main() {
     };
     let client_id = env("EVE_VM_AGENT_CLIENT_ID").unwrap_or_else(|| "agent-vm".into());
     let every = interval();
+    let proxy = env("EVE_VM_AGENT_PROXY");
+    let target = env("EVE_VM_AGENT_TARGET");
     let mut backoff = Duration::from_secs(1);
     loop {
-        match run_session(&url, &client_id, &token, every, &mut collector).await {
+        let mut healthy = false;
+        match run_session(
+            &url,
+            proxy.as_deref(),
+            target.as_deref(),
+            &client_id,
+            &token,
+            every,
+            &mut collector,
+            &mut healthy,
+        )
+        .await
+        {
             Ok(()) => eprintln!("eve-vm-agent: session fermée, reconnexion…"),
             Err(e) => eprintln!("eve-vm-agent: session en échec ({e}), reconnexion…"),
         }
-        tokio::time::sleep(backoff).await;
-        backoff = (backoff * 2).min(Duration::from_secs(30));
+        // Session saine (welcome reçu) : backoff reset à 1 s.
+        let (delay, next) = backoff_delay(backoff, healthy);
+        tokio::time::sleep(delay).await;
+        backoff = next;
     }
-}
-
-/// Connexion WSS, directe ou via proxy HTTP CONNECT (opt-in env).
-/// Le TLS reste bout-en-bout : le proxy ne voit que le CONNECT,
-/// le certificat est validé pour le nom de l'URL wss.
-#[cfg(unix)]
-async fn connect_ws(
-    url: &str,
-) -> Result<
-    tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-    String,
-> {
-    let Some(proxy) = env("EVE_VM_AGENT_PROXY") else {
-        let (ws, _) = tokio_tungstenite::connect_async(url)
-            .await
-            .map_err(|e| format!("connexion WSS: {e}"))?;
-        return Ok(ws);
-    };
-    let target = env("EVE_VM_AGENT_TARGET").unwrap_or_else(|| {
-        url.trim_start_matches("wss://")
-            .trim_start_matches("ws://")
-            .split('/')
-            .next()
-            .unwrap_or_default()
-            .to_string()
-    });
-    let mut stream = tokio::net::TcpStream::connect(&proxy)
-        .await
-        .map_err(|e| format!("proxy CONNECT {proxy} injoignable: {e}"))?;
-    let req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
-    stream
-        .write_all(req.as_bytes())
-        .await
-        .map_err(|e| format!("proxy CONNECT écriture: {e}"))?;
-    let mut buf = Vec::new();
-    let mut byte = [0u8; 1];
-    while !buf.ends_with(b"\r\n\r\n") {
-        let n = stream
-            .read(&mut byte)
-            .await
-            .map_err(|e| format!("proxy CONNECT lecture: {e}"))?;
-        if n == 0 || buf.len() > 8192 {
-            return Err("proxy CONNECT: réponse tronquée ou trop longue".into());
-        }
-        buf.push(byte[0]);
-    }
-    let head = String::from_utf8_lossy(&buf);
-    if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
-        let status = head.lines().next().unwrap_or("?");
-        return Err(format!("proxy CONNECT refusé: {status}"));
-    }
-    let (ws, _) = tokio_tungstenite::client_async_tls(url, stream)
-        .await
-        .map_err(|e| format!("connexion WSS via proxy: {e}"))?;
-    Ok(ws)
 }
 
 #[cfg(unix)]
 async fn run_session(
     url: &str,
+    proxy: Option<&str>,
+    target: Option<&str>,
     client_id: &str,
     token: &str,
     every: Duration,
     collector: &mut VmCollector,
+    healthy: &mut bool,
 ) -> Result<(), String> {
-    let mut ws = connect_ws(url).await?;
+    // Timeout global 10 s dans vm_agent::connect_ws (direct + proxy).
+    let mut ws = connect_ws(url, proxy, target).await?;
     let hello = Envelope::new(
         Kind::Control,
         "sys.hello",
@@ -222,7 +192,7 @@ async fn run_session(
                         let env: Envelope = serde_json::from_str(&t)
                             .map_err(|_| "réponse hello illisible".to_string())?;
                         match env.typ.as_str() {
-                            "sys.welcome" => break,
+                            "sys.welcome" => { *healthy = true; break }
                             "sys.error" => {
                                 let code = env.payload.get("code")
                                     .and_then(|v| v.as_str()).unwrap_or("?");

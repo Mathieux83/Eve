@@ -205,7 +205,10 @@ reconstruit au démarrage, seed VM réimporté sans écraser l'existant.
 - Canal `monitor` ; l'agent VM publie la commande `monitor.vm_publish`
   (scope `monitor:write`, kind `agent-vm` uniquement, TLS requis hors
   loopback), Core stocke le dernier snapshot et pousse l'événement
-  `monitor.vm_snapshot` coalescé (hub 150 ms) aux abonnés `monitor:read`.
+  `monitor.vm_snapshot` éphémère coalescé (hub 150 ms, jamais journalisé
+  ni seq — comme `monitor.pc_snapshot`) aux abonnés `monitor:read`.
+  Erreur d'append journal (événements journalisés) : loggée par le hub,
+  jamais avalée silencieusement, événement non poussé compté honnêtement.
 - `GET /api/monitor/vm` (alias `/api/v1/monitor/vm`), scope `monitor:read` ;
   iPhone `monitor:read` seulement, toute écriture = 403. Publish HTTP POST
   sur la même route, même gate que le WS.
@@ -225,7 +228,16 @@ reconstruit au démarrage, seed VM réimporté sans écraser l'existant.
   WSS sortant unique (tokio-tungstenite déjà dépendance du crate), token
   `EVE_VM_AGENT_TOKEN_FILE`/`EVE_VM_AGENT_TOKEN` jamais loggé, publish
   toutes les 2–5 s (`EVE_VM_AGENT_INTERVAL_S`, défaut 3), reconnexion
-  backoff 1→30 s. `--once` imprime un snapshot JSON (mesure).
+  backoff 1→30 s (reset à 1 s après session saine/welcome). `--once`
+  imprime un snapshot JSON (mesure). Sécurité URL : `wss://` partout,
+  `ws://` uniquement si l'hôte parsé est exactement loopback
+  (`localhost`, `127.0.0.1`, `::1`) — userinfo, `127.0.0.1.domaine` et
+  formes IP ambiguës refusés avant lecture du token, qui ne part donc
+  jamais en clair hors loopback exact. Connexion globale bornée à
+  10 s, directe comme via proxy CONNECT (statut 2xx parsé, lecture
+  sans sur-lecture des octets TLS). Cible CONNECT par défaut : hôte de
+  l'URL + port explicite ou port du schéma (443/80) ; `EVE_VM_AGENT_TARGET`
+  et `EVE_VM_AGENT_PROXY` validés `hôte:port` stricts (anti-CRLF).
   Client Core à créer : kind `agent-vm`, scope `monitor:write` seul.
   Depuis la VM Eve (pas de route directe tailnet), proxy CONNECT opt-in :
   `EVE_VM_AGENT_PROXY=hatch-egress-proxy:3130`,
@@ -235,3 +247,32 @@ reconstruit au démarrage, seed VM réimporté sans écraser l'existant.
 - Intégration 3.1/3.3 : ne touche pas monitor PC ni dashboard ; les points
   d'intégration partagés sont `AppState.monitor_vm`, le filtre canal
   `monitor`, la branche commande WS et les routes `/api/monitor/vm`.
+
+### Rollback étape 3 (agent VM + monitoring)
+
+Ordre sûr, sans toucher la prod v5 (Eve Console/executor) :
+
+1. **Arrêter l'agent VM** (processus `eve-vm-agent` sur la VM). Preuve :
+   `GET /api/monitor/vm` passe `stale=true`, `offline=true`, `age_s`
+   croissant (>10 s), dernières valeurs étiquetées — jamais inventées.
+   C'est le rollback minimal : Core et dashboard continuent, seule la
+   source VM devient honnêtement périmée.
+2. **Arrêter le shadow Eve Core** seulement si le rollback complet est
+   décidé : identifier le processus par son exe
+   (`worktrees\eve-core\eve-core\target\release\eve-core.exe`, port
+   2027) avant tout arrêt — ne jamais arrêter un `eve-core.exe` ou
+   `eve-console.exe` non identifié. Le dashboard rebascule sur v5,
+   executor v5 intact, data dir shadow conservé tel quel (journal,
+   projections, clients) pour reprise ou audit.
+3. **Restaurer l'exe backup** si un déploiement shadow doit être annulé :
+   avant chaque remplacement de l'exe shadow, copier l'exe courant en
+   `eve-core.exe.bak-<yyyymmdd-hhmmss>` à côté (jamais écraser un backup
+   existant) ; restauration = shadow arrêté, backup recopié sur
+   `target\release\eve-core.exe`, relance par le script de lancement
+   TLS habituel, preuve `GET /api/v1/health` + port 2027. Aucune
+   rotation de token dans un rollback ; les tokens clients restent
+   ceux du data dir.
+4. **Code** : revenir au commit précédent sur `feat/eve-core` (et
+   re-fusionner dans `feat/mix-tauri-console`) ; aucun merge vers main
+   sans le go de Mathieux. Le binaire agent VM précédent se restaure
+   de la même façon (backup daté avant remplacement).
