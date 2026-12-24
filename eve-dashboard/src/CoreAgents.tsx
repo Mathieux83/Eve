@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Panel, ProgressBar, StatusBadge, ToneBadge } from "./components";
+import { consumeNavTarget, peekNavTarget, revealNavTarget } from "./lib/nav-target";
 import {
 	buildCoreTree,
 	connectCoreAgents,
@@ -17,7 +18,7 @@ import {
 	type CoreTreeNode,
 } from "./lib/eve-core-agents";
 
-function coreConfig(): { url: string; clientId: string; token: string } {
+export function coreConfig(): { url: string; clientId: string; token: string } {
 	const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 	const stored = (key: string) => {
 		try {
@@ -107,16 +108,24 @@ function CoreTreeNodeView({
 	node,
 	expanded,
 	toggle,
+	highlight,
 }: {
 	node: CoreTreeNode;
 	expanded: Set<number>;
 	toggle: (id: number) => void;
+	highlight: string | null;
 }) {
 	const hasChildren = node.children.length > 0;
 	const open = expanded.has(node.card.agent_id);
 	return (
 		<li className='pyramid-node'>
-			<div className='pyramid-row' role='group' aria-label={`${node.card.name} — ${node.card.job ?? ""}`}>
+						<div
+				className={`pyramid-row${highlight === String(node.card.agent_id) ? " nav-highlight" : ""}`}
+				role='group'
+				aria-label={`${node.card.name} - ${node.card.job ?? ""}`}
+				data-nav-target={`core-agent:${node.card.agent_id}`}
+				tabIndex={-1}
+			>
 				{hasChildren ? (
 					<button
 						type='button'
@@ -136,7 +145,7 @@ function CoreTreeNodeView({
 			{hasChildren && open && (
 				<ul className='pyramid-children' id={`core-children-${node.card.agent_id}`}>
 					{node.children.map((child) => (
-						<CoreTreeNodeView key={child.card.agent_id} node={child} expanded={expanded} toggle={toggle} />
+						<CoreTreeNodeView key={child.card.agent_id} node={child} expanded={expanded} toggle={toggle} highlight={highlight} />
 					))}
 				</ul>
 			)}
@@ -147,6 +156,7 @@ function CoreTreeNodeView({
 export function CoreAgents() {
 	const [state, setState] = useState<CoreAgentsState>(initialCoreAgentsState);
 	const [view, setView] = useState<"pyramid" | "list">("pyramid");
+	const [highlight, setHighlight] = useState<string | null>(null);
 	const [expanded, setExpanded] = useState<Set<number>>(new Set());
 	const configRef = useRef(coreConfig());
 	const config = configRef.current;
@@ -158,6 +168,35 @@ export function CoreAgents() {
 	}, [config]);
 
 	const tree = useMemo(() => buildCoreTree(state.cards), [state.cards]);
+	// Navigation ciblée depuis la Vue d'ensemble : vue Pyramide, ancêtres
+	// dépliés, scroll, surbrillance, focus (cartes arrivées en push).
+	useEffect(() => {
+		const id = peekNavTarget("core-agent");
+		if (!id || !state.cards.length) return;
+		const target = state.cards.find((c) => String(c.agent_id) === id);
+		if (!target) return;
+		setView("pyramid");
+		const ancestors = new Set<number>([target.agent_id]);
+		let parentId = target.parent?.agent_id;
+		while (parentId !== undefined && parentId !== null) {
+			ancestors.add(parentId);
+			parentId = state.cards.find((c) => c.agent_id === parentId)?.parent?.agent_id;
+		}
+		setExpanded((prev) => new Set([...prev, ...ancestors]));
+		setHighlight(id);
+		let raf2 = 0;
+		const raf1 = requestAnimationFrame(() => {
+			raf2 = requestAnimationFrame(() => {
+				if (revealNavTarget("core-agent", id)) consumeNavTarget("core-agent", id);
+			});
+		});
+		const timer = window.setTimeout(() => setHighlight(null), 2800);
+		return () => {
+			cancelAnimationFrame(raf1);
+			cancelAnimationFrame(raf2);
+			window.clearTimeout(timer);
+		};
+	}, [state.cards]);
 	const active = state.cards.filter((c) => c.status !== "idle");
 	const toggle = (id: number) =>
 		setExpanded((prev) => {
@@ -237,11 +276,12 @@ export function CoreAgents() {
 							<ul className='pyramid-tree'>
 								{tree.map((node) => (
 									<CoreTreeNodeView
-										key={node.card.agent_id}
-										node={node}
-										expanded={expanded}
-										toggle={toggle}
-									/>
+								key={node.card.agent_id}
+								node={node}
+								expanded={expanded}
+								toggle={toggle}
+								highlight={highlight}
+							/>
 								))}
 							</ul>
 						) : (
@@ -250,7 +290,12 @@ export function CoreAgents() {
 					) : (
 						<ul className='rows'>
 							{state.cards.map((card) => (
-								<li key={card.agent_id} className='agent-item core-agent-item'>
+														<li
+							key={card.agent_id}
+							className={`agent-item core-agent-item${highlight === String(card.agent_id) ? " nav-highlight" : ""}`}
+							data-nav-target={`core-agent:${card.agent_id}`}
+							tabIndex={-1}
+						>
 									<CoreAgentCardView card={card} />
 								</li>
 							))}
