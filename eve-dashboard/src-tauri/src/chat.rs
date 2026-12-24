@@ -340,7 +340,7 @@ pub(crate) fn run_chat(app: &ChatEmit, generation: u64, rx: Receiver<ChatCmd>) {
             }
         }
         drop(token);
-        let (mut socket, host) = match connected {
+        let (mut socket, _host) = match connected {
             Some(pair) => pair,
             None => {
                 emit(
@@ -376,7 +376,7 @@ pub(crate) fn run_chat(app: &ChatEmit, generation: u64, rx: Receiver<ChatCmd>) {
             status_event(
                 generation,
                 "connected",
-                format!("Chat connecté au serveur Eve Chat ({host}, token géré par l'app)."),
+                "Chat connecté (token géré par l'app).".into(),
             ),
         );
         'connected: loop {

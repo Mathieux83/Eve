@@ -71,3 +71,25 @@ cargo test --manifest-path src-tauri/Cargo.toml batterie -- --ignored --nocaptur
 Exe produit : `src-tauri/target/release/eve-dashboard.exe`, copié en
 portable dans `eve\Eve Dashboard\Eve Dashboard.exe` (non-signé, coexiste
 avec la v5). Voir `JOURNAL.md` pour les installations.
+
+## Point 1.5 — validation fidélité et mesures (24 déc. 2026)
+
+- Captures paires template/exe : 6 sections, sombre et clair,
+  1440x900 et 1100x700 (48 captures), chat ouvert à 1440 et fermé à
+  1100 comme le défaut du template. Aucun overflow horizontal ;
+  écarts = données réelles (Sous-Agents, chat, historique Eve Run du
+  lanceur), ajouts étiquetés (lanceur Eve Run réel, source
+  Sous-Agents, token géré par l'app), scrollbars classiques WebView2
+  contre headless Playwright, et outline de focus UIA sur les
+  captures exe.
+- Correctif fidélité : en-tête du chat tronqué en ellipsis avec
+  detail raccourci (avant : chevauchement « Chat avec Eve »),
+  étiquettes Eve Run/Panneau honnêtes en exe.
+- Mesures sans seuil : exe portable 9,08 Mio ; démarrage médiane
+  581 ms jusqu'à UI (5 lancements) ; RAM arbre complet au repos
+  minimisé après environ 6 min idle chat connecté : 142,3 Mio
+  WorkingSet / 246,5 Mio Private, 7 processus (1 exe + 6 WebView2).
+- Tests rejoués : npm test 6/6, npm run build, cargo test
+  18 passés + 4 batterie ignorés, cargo fmt --check, clippy
+  -D warnings. Tokens absents de dist/ et de l'exe (scan par valeur,
+  0 hit, valeurs jamais affichées).

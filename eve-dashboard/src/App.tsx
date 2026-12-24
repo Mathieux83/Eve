@@ -207,7 +207,7 @@ export default function App() {
           <Icon size={18} aria-hidden="true" /><span className="nav-label">{s.label}</span>{(s.id === 'agents' ? runningCount : s.count) !== undefined && <span className="nav-count num" aria-hidden="true">{s.id === 'agents' ? runningCount : s.count}</span>}
         </button></li>; })}</ul>
       <div className="sidebar-foot">
-        <p><span className="dot dot-success" aria-hidden="true" /> Eve Run <span className="muted">prêt (fictif)</span></p>
+        <p><span className="dot dot-success" aria-hidden="true" /> Eve Run <span className="muted">{isTauri() ? 'prêt (executor v5)' : 'prêt (fictif)'}</span></p>
         <p><Activity size={14} aria-hidden="true" /> VM <span className="muted">CPU {gauges[0].value} % (fictif)</span></p>
       </div>
     </nav>
@@ -279,7 +279,7 @@ function Chat({ messages, setMessages, onClose, asideRef, detail, presence, eveT
     ? `Eve ${presence.eve ? 'en ligne' : 'hors ligne'} · client ${presence.client ? 'connecté' : 'absent'}`
     : null;
   return <aside id="chat-eve" ref={asideRef} className="chat" aria-label="Chat avec Eve">
-    <div className="chat-head"><strong>Chat avec Eve</strong><span className="muted small">{detail}{presenceLabel ? ` · ${presenceLabel}` : ''}</span>
+    <div className="chat-head"><strong>Chat avec Eve</strong><span className="muted small" title={presenceLabel ? `${detail} · ${presenceLabel}` : detail}>{detail}{presenceLabel ? ` · ${presenceLabel}` : ''}</span>
       <button type="button" className="btn btn-ghost" aria-label="Fermer le chat" onClick={onClose}><X size={18} aria-hidden="true" /></button></div>
     <div className="chat-list" role="log" aria-live="polite" aria-label="Messages du chat" ref={listRef}>{messages.map(m => <div key={m.id} className={`msg msg-${m.author === 'Eve' ? 'eve' : 'user'}`}>
       <p className="msg-meta"><strong>{m.author}</strong> <span className="muted num">{m.time}</span>{m.pending ? <span className="muted small"> · envoi…</span> : null}{m.failed ? <span className="muted small"> · échec d'envoi (non renvoyé automatiquement)</span> : null}</p><p>{m.text}</p></div>)}

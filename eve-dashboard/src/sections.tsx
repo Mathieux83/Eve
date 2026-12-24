@@ -418,7 +418,7 @@ export function PanelSection({ query, setQuery, toast, alerts, setAlerts, dense,
   const nothing = !shownEntries.length && !shownFiles.length && !shownSkills.length && !shownTools.length;
   const skillTone = (status: string): Tone => status === 'Actif' ? 'success' : 'neutral';
   return <div className="stack">
-    <p className="alert alert-info">Template en lecture seule : valeurs fictives, aucun fichier réel lu ni modifié. Les réglages ci-dessous agissent sur l’interface du template.</p>
+    <p className="alert alert-info">{isTauri() ? 'Panneau en lecture seule : valeurs fictives du template, aucun fichier de configuration lu ni modifié. Sous-Agents, Eve Run et chat sont réels (voir leurs sections).' : 'Template en lecture seule : valeurs fictives, aucun fichier réel lu ni modifié. Les réglages ci-dessous agissent sur l’interface du template.'}</p>
     {nothing && <Panel title="Panneau Eve"><EmptyState title="Aucun élément ne correspond" detail="Essayez un autre terme de recherche." onReset={() => setQuery('')} /></Panel>}
     <div className="grid-2">
       <Panel title="Configuration (lecture)">
