@@ -1,0 +1,1 @@
+{"$schema":"../gen/schemas/desktop-schema.json","description":"Capabilities minimales du prototype : core par défaut uniquement, aucun plugin shell/fs/http. La commande applicative get_agents est exposée par l'invoke handler Rust.","identifier":"default","permissions":["core:default"],"windows":["main"]}
