@@ -37,7 +37,7 @@ async fn fixture() -> Fixture {
     .unwrap();
     std::fs::write(dir.join("chat.jsonl"), "").unwrap();
     std::fs::write(dir.join("commands.jsonl"), "").unwrap();
-    // Seed 51 identités généré comme le registre VM (plages D5).
+    // Seed 61 identités généré comme le registre VM (plages D5).
     let mut identities = vec![
         json!({"id":0,"name":"Eve","role":"coordinatrice générale","category":"direction","directory":"direction/id-000-eve"}),
         json!({"id":1,"name":"Bob","role":"superviseur","category":"superviseurs","directory":"superviseurs/id-001-bob"}),
@@ -54,10 +54,14 @@ async fn fixture() -> Fixture {
         } else {
             format!("Worker{id}")
         };
-        identities.push(json!({"id":id,"name":name,"role":"worker","category":"workers","directory":format!("workers/id-{id:03}")}));
+        identities.push(json!({"id":id,"name":name,"role":"worker","family":"workers","subcategory":"backend/jobs-integrations","specialty":"jobs et intégrations","tags":["jobs"],"path":format!("workers/backend/jobs-integrations/id-{id:03}"),"skills":{"model_invoked":["mp-tdd"],"manual_named":[],"user_invoked_on_mathieux_demand":[]}}));
     }
     for id in 41..=50 {
-        identities.push(json!({"id":id,"name":format!("Reviewer{id}"),"role":"reviewer","category":"reviewers","directory":format!("reviewers/id-{id:03}")}));
+        identities.push(json!({"id":id,"name":format!("Reviewer{id}"),"role":"reviewer","family":"reviewers","subcategory":"standards","specialty":"revue standards","tags":["revue"],"path":format!("reviewers/standards/id-{id:03}"),"skills":{"model_invoked":["mp-code-review"]}}));
+    }
+    for id in 51..=60 {
+        let role = if id % 2 == 1 { "testeur" } else { "testeuse" };
+        identities.push(json!({"id":id,"name":format!("Testeur{id}"),"role":role,"family":"testeurs","subcategory":"fonctionnel-regression","specialty":"tests fonctionnels et régression","tags":["régression"],"path":format!("testeurs/fonctionnel-regression/id-{id:03}"),"skills":{"model_invoked":["mp-tdd"],"manual_named":["security-audit"],"user_invoked_on_mathieux_demand":[]}}));
     }
     std::fs::write(
         dir.join("seed.json"),
@@ -150,16 +154,26 @@ async fn cmd(f: &Fixture, token: &str, typ: &str, payload: Value) -> (u16, Value
 }
 
 #[tokio::test]
-async fn registre_51_affectations_progression_refus_export() {
+async fn registre_61_affectations_progression_refus_export() {
     let f = fixture().await;
-    // Import 51.
+    // Import 61 (51 historiques + 10 testeurs/testeuses).
     let (s, b) = http(&f, "GET", "/api/v1/health", Some("tok-read"), None).await;
     assert_eq!(s, 200);
-    assert_eq!(b["registry"]["identities_total"], 51);
+    assert_eq!(b["registry"]["identities_total"], 61);
+    assert!(b["registry"]["divergences"].as_array().unwrap().is_empty());
     assert_eq!(b["write_policy"], "loopback_only_tls_pending");
     let (s, b) = http(&f, "GET", "/api/v1/agents", Some("tok-read"), None).await;
     assert_eq!(s, 200);
-    assert_eq!(b["agents"].as_array().unwrap().len(), 51);
+    assert_eq!(b["agents"].as_array().unwrap().len(), 61);
+    // Carte 61 : famille/sous-catégorie/spécialité/tags/skills exposés.
+    let (_, b) = http(&f, "GET", "/api/v1/agents/51", Some("tok-read"), None).await;
+    assert_eq!(b["role"], "testeur");
+    assert_eq!(b["family"], "testeurs");
+    assert_eq!(b["subcategory"], "fonctionnel-regression");
+    assert_eq!(b["tags"], json!(["régression"]));
+    assert_eq!(b["skills"]["manual_named"], json!(["security-audit"]));
+    let (_, b) = http(&f, "GET", "/api/v1/agents/52", Some("tok-read"), None).await;
+    assert_eq!(b["role"], "testeuse");
     // Auth refus + scope lecture seule + iPhone écriture refusée.
     let (s, _) = http(&f, "GET", "/api/v1/agents", None, None).await;
     assert_eq!(s, 401);
@@ -317,7 +331,7 @@ async fn ws_snapshot_push_commande_et_resync() {
         }
     }
     let snapshot = snapshot.expect("agents.snapshot push");
-    assert_eq!(snapshot.payload["agents"].as_array().unwrap().len(), 51);
+    assert_eq!(snapshot.payload["agents"].as_array().unwrap().len(), 61);
     // Commande d'écriture via WS lecture seule : refus scope.
     let command = Envelope::new(
         Kind::Command,

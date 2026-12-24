@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildAgentsHello,
   buildCoreTree,
+  coreAgentMetaLine,
   initialCoreAgentsState,
   reduceCoreAgents,
   type CoreAgentCard,
@@ -62,4 +63,20 @@ test('hello agents + resync/erreur dans le reducer', () => {
   assert.match(s.lastError ?? '', /resync/);
   s = reduceCoreAgents(s, { ...env('sys.error', { code: 'forbidden_scope' }), kind: 'error' });
   assert.equal(s.lastError, 'forbidden_scope');
+});
+
+test('carte 61 : rôle · famille/sous-catégorie, spécialité, tags, skills résumé', () => {
+  const iris = card({
+    agent_id: 37, name: 'Iris', role: 'worker', category: 'workers',
+    family: 'workers', subcategory: 'backend/jobs-integrations',
+    specialty: 'jobs et intégrations', tags: ['jobs', 'intégrations', 'files'],
+    skills: { model_invoked: ['mp-tdd', 'ponytail'], manual_named: ['security-audit'], user_invoked_on_mathieux_demand: [] },
+  });
+  const line = coreAgentMetaLine(iris);
+  assert.match(line, /worker · workers\/backend\/jobs-integrations/);
+  assert.match(line, /jobs et intégrations/);
+  assert.match(line, /jobs, intégrations, files/);
+  assert.match(line, /skills 2 model · 1 manuel/);
+  // Carte héritée sans métadonnées 61 : rôle seul, aucun crash.
+  assert.equal(coreAgentMetaLine(card({})), 'superviseur');
 });

@@ -10,11 +10,28 @@ import type { CoreEnvelope } from './eve-core-shadow';
 
 export type CoreAgentStatus = 'running' | 'blocked' | 'failed' | 'done' | 'idle';
 
+export interface CoreAgentSkills {
+  model_invoked?: string[];
+  manual_named?: string[];
+  user_invoked_on_mathieux_demand?: string[];
+  /** Socle Eve ID 0 + accès transversal selon chantier (registre 61). */
+  core_socle?: string[];
+  transversal_access?: string;
+  user_invoked_condition?: string;
+}
+
 export interface CoreAgentCard {
   agent_id: number;
   name: string;
   role: string;
   category: string;
+  /** Registre final 61 (optionnels : cartes héritées 51 sans métadonnées). */
+  family?: string;
+  subcategory?: string;
+  specialty?: string;
+  tags?: string[];
+  skills?: CoreAgentSkills;
+  directory?: string;
   archived: boolean;
   parent: { agent_id: number; name: string; kind: string } | null;
   job: string | null;
@@ -37,6 +54,33 @@ export interface CoreAgentCard {
   repo_id: string | null;
   sub_workers: Array<{ agent_id: number; name: string; status: string }>;
   sub_worker_count: number;
+}
+
+/**
+ * Ligne métadonnées 61 : rôle · famille/sous-catégorie · spécialité ·
+ * tags · skills résumé (comptes par mode d'invocation). Carte héritée
+ * sans métadonnées : rôle seul.
+ */
+export function coreAgentMetaLine(card: CoreAgentCard): string {
+  const parts: string[] = [card.role];
+  const family = card.family?.trim();
+  const sub = card.subcategory?.trim();
+  if (family) parts.push(sub && sub !== family ? `${family}/${sub}` : family);
+  else if (sub) parts.push(sub);
+  if (card.specialty?.trim()) parts.push(card.specialty.trim());
+  if (card.tags?.length) parts.push(card.tags.join(', '));
+  const sk = card.skills;
+  if (sk) {
+    const bits: string[] = [];
+    if (sk.core_socle?.length) bits.push(`socle ${sk.core_socle.length}`);
+    if (sk.model_invoked?.length) bits.push(`${sk.model_invoked.length} model`);
+    if (sk.manual_named?.length) bits.push(`${sk.manual_named.length} manuel${sk.manual_named.length > 1 ? 's' : ''}`);
+    if (sk.user_invoked_on_mathieux_demand?.length) {
+      bits.push(`${sk.user_invoked_on_mathieux_demand.length} Mathieux`);
+    }
+    if (bits.length) parts.push(`skills ${bits.join(' · ')}`);
+  }
+  return parts.join(' · ');
 }
 
 export interface CoreAgentsState {
