@@ -1,0 +1,25 @@
+[package]
+name = "eve-pty"
+version = "0.1.0"
+edition = "2021"
+description = "Relay PTY Eve : shell VM dans le dashboard (crate autonome, hors production Eve Chat)"
+license = "MIT"
+
+[[bin]]
+name = "eve-pty-relay"
+path = "src/bin/eve-pty-relay.rs"
+
+[[bin]]
+name = "eve-pty-agent"
+path = "src/bin/eve-pty-agent.rs"
+
+[dependencies]
+tungstenite = "0.26"
+serde_json = "1"
+base64 = "0.22"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tungstenite = "0.26"
