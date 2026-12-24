@@ -124,6 +124,21 @@ impl PtySession {
                     libc::setenv(k.as_ptr(), v.as_ptr(), 1);
                 }
                 libc::chdir(c_cwd.as_ptr());
+                // Agent lancé en arrière-plan : SIGINT/SIGQUIT ignorés, hérités
+                // par fork/exec puis transmis par bash à ses enfants (Ctrl+C
+                // sans effet). Restaurer SIG_DFL pour les signaux de terminal
+                // et de job control, plus SIGPIPE (ignoré par le runtime Rust).
+                for sig in [
+                    libc::SIGINT,
+                    libc::SIGQUIT,
+                    libc::SIGHUP,
+                    libc::SIGTSTP,
+                    libc::SIGTTIN,
+                    libc::SIGTTOU,
+                    libc::SIGPIPE,
+                ] {
+                    libc::signal(sig, libc::SIG_DFL);
+                }
                 let argv = [c_arg0.as_ptr(), c_arg1.as_ptr(), std::ptr::null()];
                 libc::execv(c_bash.as_ptr(), argv.as_ptr());
                 libc::_exit(127);

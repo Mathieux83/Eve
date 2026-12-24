@@ -54,3 +54,21 @@ fn terminate_tue_le_groupe() {
     assert!(code == 129 || code == 137, "code inattendu: {code}");
     assert_eq!(pty.try_wait(), Some(code));
 }
+
+#[test]
+fn ctrl_c_interrompt_malgre_sigint_ignore_herite() {
+    // Régression : agent lancé en arrière-plan => SIGINT ignoré, hérité par
+    // fork/exec jusqu'à bash puis transmis à ses enfants ; Ctrl+C doit
+    // quand même interrompre la commande au premier plan.
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
+    let mut pty = PtySession::spawn(80, 24).expect("spawn PTY");
+    // Restaurer dès le fork fait : ne pas polluer les autres tests du binaire.
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+    pty.write_input(b"echo pret-$((40+2)); sleep 60\n").unwrap();
+    read_until(&mut pty, "pret-42", Duration::from_secs(10));
+    std::thread::sleep(Duration::from_millis(300));
+    pty.write_input(&[0x03]).unwrap(); // Ctrl+C
+    pty.write_input(b"echo apres-$?\n").unwrap();
+    read_until(&mut pty, "apres-130", Duration::from_secs(10));
+    pty.write_input(b"exit\n").unwrap();
+}

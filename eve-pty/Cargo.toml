@@ -23,3 +23,6 @@ libc = "0.2"
 
 [dev-dependencies]
 tungstenite = "0.26"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
