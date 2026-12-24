@@ -5,7 +5,6 @@
 use eve_core::protocol::{Envelope, Kind};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
-use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -24,26 +23,15 @@ fn post_command(
     typ: &str,
     payload: serde_json::Value,
 ) -> Result<(), String> {
-    let host_port = http_base.strip_prefix("http://").unwrap_or(http_base);
-    let mut stream = std::net::TcpStream::connect(host_port).map_err(|e| e.to_string())?;
-    let body =
-        json!({"type": typ, "id": eve_core::protocol::new_ulid(), "payload": payload}).to_string();
-    let req = format!(
-        "POST /api/v1/agents/commands HTTP/1.1\r\nhost: {host_port}\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let mut resp = String::new();
-    stream
-        .read_to_string(&mut resp)
-        .map_err(|e| e.to_string())?;
-    if resp.starts_with("HTTP/1.1 200") {
-        Ok(())
-    } else {
-        Err(resp.chars().take(300).collect())
-    }
+    // HTTPS validé nom épinglé (ou HTTP loopback shadow) via le helper CLI.
+    eve_core::cli::request_with_token(
+        http_base,
+        token,
+        "POST",
+        "/api/v1/agents/commands",
+        Some(&json!({"type": typ, "id": eve_core::protocol::new_ulid(), "payload": payload})),
+    )
+    .map(|_| ())
 }
 
 #[tokio::main]
@@ -53,7 +41,7 @@ async fn main() {
         (args.first(), args.get(1), args.get(2), args.get(3))
     else {
         eprintln!(
-            "usage: registry-probe <ws-url> <http-base> <read-token-file> <write-token-file> [n]"
+            "usage: registry-probe <wss-url> <https-base> <read-token-file> <write-token-file> [n]"
         );
         std::process::exit(2);
     };

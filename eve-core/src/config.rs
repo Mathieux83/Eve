@@ -165,7 +165,7 @@ impl Config {
         }
         let origins = get("EVE_CORE_ORIGINS")
             .unwrap_or_else(|| {
-                "tauri://localhost,http://localhost:5173,http://127.0.0.1:5173".into()
+                "tauri://localhost,http://localhost:5173,http://127.0.0.1:5173,https://iwindows.tail542617.ts.net:2027".into()
             })
             .split(',')
             .map(|s| s.trim().to_string())

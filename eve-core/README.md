@@ -30,7 +30,7 @@ restreinte utilisateur+SYSTEM, jamais affiché) :
 
 ```powershell
 eve-core init-client dashboard-pc dashboard-pc agents:read
-eve-core init-client iphone iphone agents:read,plans:read
+eve-core init-client iphone iphone agents:read,plans:read,monitor:read
 eve-core init-client agent-vm agent-vm agents:read,agents:write
 ```
 
@@ -38,23 +38,56 @@ Refus prouvés par tests : sans jeton, mauvais jeton, client révoqué, mauvais
 `client_id`, scope absent (403), origine non autorisée, pair hors allowlist,
 frame > 64 Kio, type réservé.
 
-## TLS (D2 — bloqué dashboard, honnête)
+## TLS (D2 - actif depuis le 24/12/2026)
 
-`tailscale cert` a échoué (500, compte sans certificats TLS) : l'activation
-« HTTPS Certificates » du dashboard Tailscale reste à faire par Mathieux,
-aucune modification dashboard n'a été tentée. En attendant, mode shadow
-explicite : loopback + tailnet chiffré WireGuard, health
-`tls=pending_tailscale_dashboard` avec avertissement. Dès que le certificat
-existe, TLS réel rustls (aucun mode insecure) :
+Mathieux a activé « HTTPS Certificates » dans le dashboard Tailscale le
+24/12/2026. Certificat réel obtenu par `tailscale cert` pour
+`iwindows.tail542617.ts.net` (Let's Encrypt, SAN = ce seul nom, valide
+24/12/2026 -> 24/03/2027 au premier relevé), fichiers dans
+`eve/work/eve-core-shadow-data/tls/` (ACL restreinte : utilisateur + SYSTEM
+uniquement, clé privée jamais affichée/journalisée/commitée). TLS rustls
+partout, loopback compris, aucun mode insecure, nom épinglé dans les clients
+(CLI et sondes valident les racines publiques pour ce nom exact).
 
 ```powershell
-$env:EVE_CORE_TLS_CERT = "...\iwindows.tail542617.ts.net.crt"
-$env:EVE_CORE_TLS_KEY  = "...\iwindows.tail542617.ts.net.key"
+$env:EVE_CORE_BIND = "127.0.0.1,100.108.146.3"
+$env:EVE_CORE_DATA_DIR = "C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data"
+$env:EVE_CORE_TLS_CERT = "$env:EVE_CORE_DATA_DIR\tls\iwindows.tail542617.ts.net.crt"
+$env:EVE_CORE_TLS_KEY  = "$env:EVE_CORE_DATA_DIR\tls\iwindows.tail542617.ts.net.key"
+$env:EVE_CORE_REGISTRY_SEED = "eve-core\registry-seed.json"
 eve-core
 ```
 
-iPhone (D8) : endpoint tailnet prêt, scopes lecture ; preuve sur appareil réel
-en attente (peer offline au relevé), jamais simulée.
+Lanceur détaché (fenêtre minimisée, survit à la session SSH) :
+`eve/work/eve-core-tls-launch.ps1`. Health : `tls="tls"`,
+`write_policy="tls_authenticated"`.
+
+Scopes (spec §8) : `agent-vm` = `agents:read,agents:write` (écriture tailnet
+authentifiée HTTPS/WSS), `dashboard-pc` = `agents:read,plans:read`,
+`iphone` = `agents:read,plans:read,monitor:read` **lecture seule** (jamais
+`run:execute`/`pty:write`/`panel:write`/`admin`, écriture refusée
+`forbidden_scope`). Allowlist pairs /32 (PC, VM, iPhone), origine navigateur
+`https://iwindows.tail542617.ts.net:2027` autorisée par défaut, toute autre
+refusée. CLI : `EVE_CORE_URL=https://iwindows.tail542617.ts.net:2027` (défaut)
+ou `https://127.0.0.1:2027` (même nom épinglé en vérification) ; HTTP clair
+hors loopback toujours refusé.
+
+Renouvellement (avant expiration, ~90 jours) :
+`eve/work/eve-core-tls-renew.ps1` relance `tailscale cert` vers les mêmes
+fichiers, réapplique l'ACL restreinte, affiche dates/SAN/émetteur (jamais la
+clé) et redémarre Eve Core. Aucun renouvellement automatique installé pour
+l'instant : le relancer manuellement ou le planifier sur décision de Mathieux.
+
+Rollback TLS : arrêter Eve Core (rollback étapes 1-2, v5 intacte), ou retirer
+`EVE_CORE_TLS_CERT/KEY` pour revenir au shadow
+`tls=pending_tailscale_dashboard` (écritures loopback uniquement). Supprimer
+les fichiers `tls/` révoque l'usage local de la clé ; le certificat public
+reste émis jusqu'à expiration côté Let's Encrypt/Tailscale.
+
+iPhone (D8) : peer en ligne au relevé du 24/12/2026 soir (ping Tailscale
+direct OK), endpoint `https://iwindows.tail542617.ts.net:2027` + WSS `/ws`
+prêts, scopes lecture ; preuve sur l'appareil réel (ouverture + snapshot)
+reste à faire par Mathieux sur son iPhone, jamais simulée.
 
 ## Store — écart documenté
 
@@ -106,19 +139,17 @@ cargo run --release -- init-client iphone iphone agents:read
 cargo run --release
 ```
 
-### Sécurité écriture (D2, certificat absent)
+### Sécurité écriture (D2, certificat actif)
 
-Tant que le certificat Tailscale est absent (`tls=pending_tailscale_dashboard`,
-activation « HTTPS Certificates » du dashboard à faire par Mathieux) :
-**écritures API/CLI uniquement loopback authentifié** (scope `agents:write`,
-`admin` pour create/rename/set_role/archive) ; **tailnet et iPhone en lecture
-seule scopée** (`agents:read`), aucune écriture en clair applicatif sur le
-tailnet. Refus typé `forbidden_scope` avec
-`details.reason=write_loopback_only_tls_pending` (ou `iphone_read_only`),
-prouvé par tests et en live via l'IP tailnet. La CLI refuse aussi toute URL
-non-loopback. Dès que `EVE_CORE_TLS_CERT/KEY` existent, TLS rustls réel et
-écriture authentifiée possible sur le tailnet (iPhone reste lecture seule).
-Preuve iPhone sur appareil réel : en attente (peer offline), jamais simulée.
+Certificat Tailscale actif (voir section TLS) : **écriture authentifiée
+HTTPS/WSS sur le tailnet** pour les clients scopés (`agents:write`, `admin`
+pour create/rename/set_role/archive), **iPhone lecture seule scopée**
+(`agents:read,plans:read,monitor:read`), refus typé `forbidden_scope`
+(prouvé en live : iPhone et dashboard lecture refusés en écriture, agent-vm
+accepté par la porte). Sans certificat (rollback), retour automatique aux
+écritures loopback uniquement
+(`details.reason=write_loopback_only_tls_pending`) et la CLI refuse toute URL
+HTTP non-loopback dans tous les cas.
 
 ### Commandes et API
 

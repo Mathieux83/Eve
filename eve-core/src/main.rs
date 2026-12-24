@@ -20,6 +20,11 @@ fn acl_restrict(path: &std::path::Path) {
                     "/grant:r",
                     &format!("{user}:F"),
                     "SYSTEM:F",
+                    "/remove:g",
+                    "Administrators",
+                    "Users",
+                    "Everyone",
+                    "Authenticated Users",
                 ])
                 .output();
         }
