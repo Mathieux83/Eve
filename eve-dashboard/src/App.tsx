@@ -3,7 +3,8 @@ import type { MouseEvent, RefObject } from 'react';
 import { Activity, Bot, ClipboardList, Gauge, LayoutDashboard, Menu, MessageSquare, Moon, Search, Send, Settings2, Sun, TerminalSquare, X } from 'lucide-react';
 import { agents as mockAgents, commands, gauges, initialMessages, plans } from './data';
 import type { Agent, ChatMessage, SectionId } from './data';
-import { eveClient } from './lib/eve-client';
+import { eveClient, isTauri, mapChatMessage } from './lib/eve-client';
+import type { ChatEvent } from './lib/eve-client';
 import { Agents, EveRun, Monitoring, Overview, PanelSection, Plans } from './sections';
 import type { AgentFilter } from './sections';
 
@@ -68,6 +69,9 @@ export default function App() {
   const [agentFilter, setAgentFilter] = useState<AgentFilter>('all');
   const [openAgent, setOpenAgent] = useState<string | null>('a1');
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
+  const [chatDetail, setChatDetail] = useState(isTauri() ? 'connexion au serveur Eve Chat…' : 'données fictives');
+  const [chatPresence, setChatPresence] = useState<{ eve: boolean; client: boolean } | null>(null);
+  const [eveTyping, setEveTyping] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const burgerRef = useRef<HTMLButtonElement>(null);
   const chatBtnRef = useRef<HTMLButtonElement>(null);
@@ -109,6 +113,62 @@ export default function App() {
     load();
     const id = window.setInterval(load, 2000);
     return () => { alive = false; window.clearInterval(id); };
+  }, []);
+  // Chat réel (prototype 1.4) : client Rust rôle client, token côté Rust,
+  // historique + présence + typing + reconnexion auto. Hors exe : mock.
+  useEffect(() => {
+    if (!isTauri()) return;
+    let alive = true;
+    let typingTimer = 0;
+    const onChatEvent = (event: ChatEvent) => {
+      if (!alive) return;
+      switch (event.kind) {
+        case 'status':
+          if (event.detail) setChatDetail(event.detail);
+          break;
+        case 'history':
+          if (event.messages) setMessages(event.messages.slice(-50).map(mapChatMessage));
+          break;
+        case 'msg':
+          if (event.message) {
+            const incoming = mapChatMessage(event.message);
+            setMessages(list => list.some(m => m.id === incoming.id)
+              ? list.map(m => m.id === incoming.id ? incoming : m)
+              : [...list, incoming].slice(-100));
+            if (incoming.author === 'Eve') setEveTyping(false);
+          }
+          break;
+        case 'presence':
+          if (event.eve !== null && event.client !== null) {
+            setChatPresence({ eve: event.eve, client: event.client });
+          }
+          break;
+        case 'typing':
+          setEveTyping(true);
+          window.clearTimeout(typingTimer);
+          typingTimer = window.setTimeout(() => setEveTyping(false), 4000);
+          break;
+        case 'send_ok':
+          if (event.id) {
+            setMessages(list => list.map(m => m.id === event.id ? { ...m, pending: false } : m));
+          }
+          break;
+        case 'send_failed':
+          if (event.id) {
+            setMessages(list => list.map(m => m.id === event.id
+              ? { ...m, pending: false, failed: true } : m));
+          }
+          break;
+      }
+    };
+    eveClient.chatConnect(onChatEvent).catch((e: unknown) => {
+      if (alive) setChatDetail(`Chat réel indisponible (${String(e instanceof Error ? e.message : e)}) : données fictives affichées.`);
+    });
+    return () => {
+      alive = false;
+      window.clearTimeout(typingTimer);
+      eveClient.chatDisconnect().catch(() => { /* déjà déconnecté */ });
+    };
   }, []);
   const toggleTheme = () => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark';
@@ -181,33 +241,53 @@ export default function App() {
         {section === 'panel' && <PanelSection {...props} />}
       </main>
     </div>
-    {chatOpen && <><button type="button" className="scrim chat-scrim" aria-label="Fermer le chat" onClick={() => closeChat('always')} /><Chat messages={messages} setMessages={setMessages} onClose={() => closeChat('always')} asideRef={chatRef} /></>}
+    {chatOpen && <><button type="button" className="scrim chat-scrim" aria-label="Fermer le chat" onClick={() => closeChat('always')} /><Chat messages={messages} setMessages={setMessages} onClose={() => closeChat('always')} asideRef={chatRef} detail={chatDetail} presence={chatPresence} eveTyping={eveTyping} /></>}
     <div className="toast" role="status" aria-live="polite">{toastMsg}</div>
   </div>;
 }
-function Chat({ messages, setMessages, onClose, asideRef }: {
+function Chat({ messages, setMessages, onClose, asideRef, detail, presence, eveTyping }: {
   messages: ChatMessage[];
   setMessages: (fn: (m: ChatMessage[]) => ChatMessage[]) => void;
   onClose: () => void;
   asideRef: RefObject<HTMLElement | null>;
+  detail: string;
+  presence: { eve: boolean; client: boolean } | null;
+  eveTyping: boolean;
 }) {
   const [draft, setDraft] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }); }, [messages]);
+  useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }); }, [messages, eveTyping]);
   const send = () => {
     const text = draft.trim(); if (!text) return;
     const now = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-    setMessages(m => [...m, { id: Date.now(), author: 'Mathieux', text, time: now }]); setDraft('');
-    window.setTimeout(() => setMessages(m => [...m, { id: Date.now() + 1, author: 'Eve', text: 'Bien reçu. Réponse simulée du template : aucune donnée réelle n’est consultée ici.', time: now }]), 700);
+    setDraft('');
+    if (!isTauri()) {
+      // Mock du template, étiqueté fictif dans l'en-tête.
+      setMessages(m => [...m, { id: `mock-${Date.now()}`, author: 'Mathieux', text, time: now }]);
+      window.setTimeout(() => setMessages(m => [...m, { id: `mock-${Date.now() + 1}`, author: 'Eve', text: 'Bien reçu. Réponse simulée du template : aucune donnée réelle n\'est consultée ici.', time: now }]), 700);
+      return;
+    }
+    // Réel : écho local en attente, confirmé par send_ok (le serveur ne
+    // rediffuse pas l'écho à l'émetteur) ou marqué en échec. Aucun renvoi auto.
+    eveClient.chatSend(text).then(id => {
+      setMessages(m => [...m, { id, author: 'Mathieux', text, time: now, pending: true }]);
+    }).catch(() => {
+      setMessages(m => [...m, { id: `echec-${Date.now()}`, author: 'Mathieux', text, time: now, failed: true }]);
+    });
   };
+  const presenceLabel = presence
+    ? `Eve ${presence.eve ? 'en ligne' : 'hors ligne'} · client ${presence.client ? 'connecté' : 'absent'}`
+    : null;
   return <aside id="chat-eve" ref={asideRef} className="chat" aria-label="Chat avec Eve">
-    <div className="chat-head"><strong>Chat avec Eve</strong><span className="muted small">données fictives</span>
+    <div className="chat-head"><strong>Chat avec Eve</strong><span className="muted small">{detail}{presenceLabel ? ` · ${presenceLabel}` : ''}</span>
       <button type="button" className="btn btn-ghost" aria-label="Fermer le chat" onClick={onClose}><X size={18} aria-hidden="true" /></button></div>
     <div className="chat-list" role="log" aria-live="polite" aria-label="Messages du chat" ref={listRef}>{messages.map(m => <div key={m.id} className={`msg msg-${m.author === 'Eve' ? 'eve' : 'user'}`}>
-      <p className="msg-meta"><strong>{m.author}</strong> <span className="muted num">{m.time}</span></p><p>{m.text}</p></div>)}</div>
+      <p className="msg-meta"><strong>{m.author}</strong> <span className="muted num">{m.time}</span>{m.pending ? <span className="muted small"> · envoi…</span> : null}{m.failed ? <span className="muted small"> · échec d'envoi (non renvoyé automatiquement)</span> : null}</p><p>{m.text}</p></div>)}
+      {eveTyping && <p className="muted small" role="status">Eve écrit…</p>}
+    </div>
     <form className="chat-form" onSubmit={e => { e.preventDefault(); send(); }}>
       <label className="sr-only" htmlFor="chat-input">Écrire un message à Eve</label>
-      <input id="chat-input" value={draft} onChange={e => setDraft(e.target.value)} placeholder="Écrire à Eve…" autoComplete="off" />
+      <input id="chat-input" value={draft} onChange={e => { setDraft(e.target.value); if (isTauri()) eveClient.chatTyping().catch(() => { /* frappe non critique */ }); }} placeholder="Écrire à Eve…" autoComplete="off" />
       <button type="submit" className="btn btn-accent" aria-label="Envoyer le message"><Send size={16} aria-hidden="true" /> Envoyer</button>
     </form>
   </aside>;

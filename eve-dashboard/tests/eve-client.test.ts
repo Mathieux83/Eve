@@ -57,3 +57,31 @@ test('agent terminé sans pourcentage : progression 100', () => {
   assert.equal(a.progress, 100);
   assert.equal(a.durationSec, 90);
 });
+
+import { formatPickup, mapChatMessage, mockClient } from '../src/lib/eve-client.ts';
+
+test('mappe un message chat réel vers le type du template', () => {
+  const eve = mapChatMessage({
+    id: 'm1', from_eve: true, from: 'agent',
+    ts: '2026-12-24T16:05:00+01:00', text: 'reçu café',
+  });
+  assert.equal(eve.id, 'm1');
+  assert.equal(eve.author, 'Eve');
+  assert.equal(eve.text, 'reçu café');
+  const user = mapChatMessage({ id: 'm2', from_eve: false, from: 'user', ts: null, text: 'yo' });
+  assert.equal(user.author, 'Mathieux');
+  assert.equal(user.time, '-');
+});
+
+test('pickup Eve Run formaté honnêtement', () => {
+  assert.equal(formatPickup(null), 'pickup non mesuré');
+  assert.equal(formatPickup(250), 'pickup 250 ms');
+  assert.equal(formatPickup(1500), 'pickup 1,5 s');
+});
+
+test('mock PTY/Eve Run/chat : refus explicite, aucun faux réel', async () => {
+  await assert.rejects(() => mockClient.ptyConnect(80, 24, () => {}), /Indisponible/);
+  await assert.rejects(() => mockClient.eveRunEnqueue('hostname'), /Indisponible/);
+  await assert.rejects(() => mockClient.chatConnect(() => {}), /Indisponible/);
+  await assert.rejects(() => mockClient.chatSend('yo'), /Indisponible/);
+});

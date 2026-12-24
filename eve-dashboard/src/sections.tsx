@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { ChevronDown, Copy, Play, Search, Square, TriangleAlert } from 'lucide-react';
 import { commands, configEntries, configFiles, gauges, lanes, metrics, nextSteps, plans, skills, tools } from './data';
@@ -6,6 +6,8 @@ import type { Agent, AgentStatus, PlanNode, PlanStatus } from './data';
 import { EmptyState, Gauge, Kpi, Panel, ProgressBar, Sparkline, StatusBadge, Toggle, ToneBadge, formatDuration } from './components';
 import type { Tone } from './components';
 import { PtyTerminal } from './PtyTerminal';
+import { eveClient, formatPickup, isTauri } from './lib/eve-client';
+import type { EveRunHistoryEntry } from './lib/eve-client';
 
 export type AgentFilter = AgentStatus | 'all';
 type Props = {
@@ -109,6 +111,125 @@ export function Agents({ query, setQuery, toast, agentFilter, setAgentFilter, op
     </Panel>
   </div>;
 }
+type RealRun = {
+  id: string; command: string; state: 'pending' | 'done' | 'error';
+  exitCode: number | null; output: string; pickupMs: number | null;
+  time: string; durationMs: number | null; detail?: string;
+};
+
+const RUN_PRESETS = ['hostname', 'whoami', 'Write-Output "café prototype"', 'Write-Output "échec prototype"; exit 7'];
+
+/**
+ * Lanceur Eve Run réel (point 1.4) : enqueue dans la file-queue existante
+ * via le seam, l'executor v5 seul claim et exécute (aucun second executor).
+ * Plusieurs envois simultanés sont acceptés : la sérialisation est celle
+ * de l'executor unique, visible dans les pickups mesurés.
+ */
+function EveRunReal({ toast }: { toast: Props['toast'] }) {
+  const [input, setInput] = useState('hostname');
+  const [runs, setRuns] = useState<RealRun[]>([]);
+  const [history, setHistory] = useState<EveRunHistoryEntry[]>([]);
+  const [detail, setDetail] = useState(isTauri()
+    ? 'Lanceur réel : la commande part dans la file Eve Run de ton PC (lane eve-dashboard), exécutée par l\'executor Eve Console v5.'
+    : 'Lanceur réel disponible uniquement dans l\'exe Eve Dashboard ; dans le navigateur, rien n\'est exécuté.');
+  const timers = useRef<number[]>([]);
+  useEffect(() => () => { timers.current.forEach(t => window.clearInterval(t)); }, []);
+
+  const loadHistory = useCallback(() => {
+    if (!isTauri()) return;
+    eveClient.eveRunHistory(8).then(setHistory).catch(() => { /* détail porté par le lanceur */ });
+  }, []);
+  useEffect(loadHistory, [loadHistory]);
+
+  const poll = useCallback((id: string, startedAt: number) => {
+    const timer = window.setInterval(() => {
+      eveClient.eveRunResult(id).then(result => {
+        if (result.state !== 'done') return;
+        window.clearInterval(timer);
+        setRuns(list => list.map(r => r.id === id ? {
+          ...r, state: 'done', exitCode: result.exit_code,
+          output: result.output + (result.output_truncated ? '\n[sortie tronquée à 64 Kio]' : ''),
+          pickupMs: result.pickup_ms, durationMs: performance.now() - startedAt,
+        } : r));
+        loadHistory();
+      }).catch((e: unknown) => {
+        window.clearInterval(timer);
+        setRuns(list => list.map(r => r.id === id
+          ? { ...r, state: 'error', detail: String(e instanceof Error ? e.message : e) } : r));
+      });
+    }, 500);
+    timers.current.push(timer);
+    window.setTimeout(() => window.clearInterval(timer), 180_000);
+  }, [loadHistory]);
+
+  const execute = (raw: string) => {
+    const command = raw.trim();
+    if (!command) return;
+    setInput(command);
+    const startedAt = performance.now();
+    eveClient.eveRunEnqueue(command).then(enqueued => {
+      setRuns(list => [{
+        id: enqueued.id, command, state: 'pending' as const, exitCode: null, output: '',
+        pickupMs: null, time: nowTime(), durationMs: null,
+      }, ...list].slice(0, 8));
+      setDetail(`Commande enqueue (${enqueued.id}, lane ${enqueued.lane}) : en attente de l\'executor v5.`);
+      poll(enqueued.id, startedAt);
+    }).catch((e: unknown) => {
+      const message = String(e instanceof Error ? e.message : e);
+      setDetail(message);
+      toast(message);
+    });
+  };
+
+  const pending = runs.filter(r => r.state === 'pending').length;
+  return <Panel title="Lanceur Eve Run (réel)" action={isTauri()
+    ? <ToneBadge tone="success">Executor v5</ToneBadge>
+    : <ToneBadge tone="warning">Exe uniquement</ToneBadge>}>
+    <p className="muted small vm-note">{detail}</p>
+    <div className="vm-presets" role="group" aria-label="Exemples de commandes réelles">
+      {RUN_PRESETS.map(preset => <button key={preset} type="button" className="chip mono vm-preset" onClick={() => execute(preset)}>{preset}</button>)}
+    </div>
+    <form className="vm-form" onSubmit={e => { e.preventDefault(); execute(input); }}>
+      <label className="vm-label" htmlFor="eve-run-input">Commande PowerShell à exécuter sur ton PC (réel)</label>
+      <div className="vm-form-row">
+        <input id="eve-run-input" className="vm-input mono" value={input} onChange={e => setInput(e.target.value)} autoComplete="off" spellCheck={false} placeholder="hostname" />
+        <button type="submit" className="btn btn-accent vm-btn" disabled={!input.trim()}><Play size={16} aria-hidden="true" />Exécuter</button>
+      </div>
+    </form>
+    <p className="muted small vm-status" aria-live="polite">
+      {pending > 0 ? `${pending} commande${pending > 1 ? 's' : ''} en attente ou en cours d'exécution (executor unique v5).` : 'Aucune commande réelle en cours.'}
+    </p>
+    {runs.length > 0 && <>
+      <h3>Commandes réelles de cette session</h3>
+      <ul className="rows">{runs.map(r => <li key={r.id} className="agent-item">
+        <div className="row">
+          <span className="row-main">
+            <span className="mono ellipsis" title={r.command}>{r.command}</span>
+            <span className="muted num">{r.time} · {formatPickup(r.pickupMs)}{r.durationMs !== null ? ` · total ${formatSimDuration(r.durationMs)}` : ''} · {r.id}</span>
+          </span>
+          {r.state === 'pending' && <ToneBadge tone="info">en cours</ToneBadge>}
+          {r.state === 'done' && <ToneBadge tone={r.exitCode === 0 ? 'success' : 'error'}>code {r.exitCode}</ToneBadge>}
+          {r.state === 'error' && <ToneBadge tone="error">erreur</ToneBadge>}
+        </div>
+        {r.state === 'done' && <pre className={`output${r.exitCode ? ' output-error' : ''}`}>{r.output || '(aucune sortie)'}</pre>}
+        {r.state === 'error' && <p className="muted small">{r.detail}</p>}
+      </li>)}</ul>
+    </>}
+    {history.length > 0 && <>
+      <h3>Historique réel du prototype (file Eve Run)</h3>
+      <ul className="rows">{history.map(h => <li key={h.id} className="row">
+        <span className="row-main">
+          <span className="mono ellipsis" title={h.cmd}>{h.cmd}</span>
+          <span className="muted num">{h.ts ? new Date(h.ts).toLocaleTimeString('fr-FR') : '-'} · {formatPickup(h.pickup_ms)} · {h.id}</span>
+        </span>
+        {h.state === 'done'
+          ? <ToneBadge tone={h.exit_code === 0 ? 'success' : 'error'}>code {h.exit_code}</ToneBadge>
+          : <ToneBadge tone="info">en cours</ToneBadge>}
+      </li>)}</ul>
+    </>}
+  </Panel>;
+}
+
 export function EveRun({ query, setQuery, toast }: Props) {
   const [open, setOpen] = useState<string | null>('c3');
   const [copied, setCopied] = useState<string | null>(null);
@@ -118,7 +239,8 @@ export function EveRun({ query, setQuery, toast }: Props) {
     catch { toast('Copie impossible ici : sélectionnez la commande manuellement.'); }
     window.setTimeout(() => setCopied(null), 2000);
   };
-  return <Panel title="Historique des commandes" action={<span className="muted small num">{list.length} commande{list.length > 1 ? 's' : ''}</span>}>
+  return <div className="stack"><EveRunReal toast={toast} /><Panel title="Historique des commandes (fictif)" action={<span className="muted small num">{list.length} commande{list.length > 1 ? 's' : ''}</span>}>
+    <p className="muted small">Historique fictif du template Mix, conservé pour la fidélité : seules les commandes du lanceur ci-dessus sont réelles.</p>
     {list.length ? <ul className="rows">{list.map(c => <li key={c.id} className="agent-item">
       <div className="row">
         <button type="button" className="row-main row-btn-inline" aria-expanded={open === c.id} aria-controls={`command-output-${c.id}`} onClick={() => setOpen(open === c.id ? null : c.id)}>
@@ -130,7 +252,7 @@ export function EveRun({ query, setQuery, toast }: Props) {
       </div>
       {open === c.id && <pre className={`output${c.exitCode ? ' output-error' : ''}`} id={`command-output-${c.id}`}>{c.output}</pre>}
     </li>)}</ul> : <EmptyState title="Aucune commande ne correspond" detail="Essayez un autre terme de recherche." onReset={() => setQuery('')} />}
-  </Panel>;
+  </Panel></div>;
 }
 
 type VmRun = { id: number; command: string; exitCode: number; duration: string; time: string; stopped?: boolean };

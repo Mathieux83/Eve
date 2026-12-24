@@ -2,36 +2,70 @@
 
 Transposition du dashboard Mix (template `eve\Eve`, Vite React TS) dans un
 exe Tauri v2, étape Prototype du plan du 24 décembre 2026
-(points 1.1 shell + 1.2 seam et Sous-Agents réel).
+(points 1.1 shell, 1.2 seam et Sous-Agents réel, 1.3 PTY proxifié,
+1.4 Eve Run et chat réels).
 
 - Frontend : template Mix copié tel quel (`src/`, `index.html`, `public/`).
   Seul écart : le script anti-flash d'`index.html` est externalisé en
   `public/theme-init.js` pour la CSP stricte (`script-src 'self'`), et le
   titre devient « Eve Dashboard ».
 - Seam : `src/lib/eve-client.ts` — interface `EveClient`, adapter mock
-  (données du template) et adapter Tauri IPC, détection `__TAURI_INTERNALS__`.
-- Réel au prototype : Sous-Agents uniquement. La commande Rust
-  `get_agents` lit en lecture seule le `status.json` consommé par Eve
-  Console v5 (résolution identique : `EVE_DATA_DIR`, sinon
-  `C:\ProgramData\Eve\data\status.json` s'il existe, sinon
-  `C:\Users\Public\eve-chat\status.json` / `EVE_CHAT_DIR`).
+  (données du template, PTY/Eve Run/chat refusés honnêtement hors exe) et
+  adapter Tauri IPC, détection `__TAURI_INTERNALS__`.
+- Sous-Agents réel : la commande Rust `get_agents` lit en lecture seule le
+  `status.json` consommé par Eve Console v5 (résolution identique :
+  `EVE_DATA_DIR`, sinon `C:\ProgramData\Eve\data\status.json` s'il existe,
+  sinon `C:\Users\Public\eve-chat\status.json` / `EVE_CHAT_DIR`).
   Rafraîchissement frontend toutes les 2 s. Fichier absent/illisible :
   repli mock étiqueté avec la cause, jamais de faux réel.
-- Autres sections (Eve Run, Monitoring, Plans, Panneau, chat) : mock du
-  template derrière le seam, étiquetage fictif existant conservé.
-  Le Shell PTY du template garde son relay local `ws://127.0.0.1:8767`
-  (seule connexion loopback autorisée par la CSP ; aucun contenu distant).
-- Sécurité : CSP stricte, capabilities minimales (`core:default`),
-  aucun plugin shell/fs/http, aucun token côté frontend.
+- Shell PTY réel (1.3) : proxy Rust (`src-tauri/src/pty.rs`). Le frontend
+  xterm ne connaît ni le token ni l'adresse WebSocket : Rust lit
+  `pty-token.txt` (`EVE_PTY_TOKEN_FILE` ou
+  `C:\Users\Public\eve-chat\pty-token.txt`), se connecte en rôle `browser`
+  au relay local `ws://127.0.0.1:8767` (aucun header Origin), et relaie
+  saisie/sortie/resize par commandes `pty_connect/pty_write/pty_resize/
+  pty_disconnect` et événements `pty-event`. Le champ token de l'UI est
+  désactivé (« token géré par l'app »). Slot mono-browser du relay : si une
+  session existe déjà, refus `duplicate` signalé sans la toucher.
+  Prérequis : relay sur le PC et agent PTY sur la VM en marche.
+- Eve Run réel (1.4) : enqueue uniquement (`src-tauri/src/eve_run.rs`).
+  Le prototype append une ligne `{id, ts, cmd, lane: "eve-dashboard"}`
+  dans `commands.jsonl` et lit `results/<id>.txt/.exit/.meta`
+  (pickup mesuré `start_ts - enqueue_ts`). Aucun second executor : seul
+  l'executor de la v5 claim et exécute, donc aucun double claim en
+  coexistence. Lanceur + historique réel dans la section Eve Run ;
+  l'historique du template reste affiché, étiqueté fictif.
+- Chat réel (1.4) : client WebSocket Rust (`src-tauri/src/chat.rs`), même
+  protocole que la v5 (rôle `client`, token lu dans le `token.txt` migrant
+  ProgramData/Public, jamais exposé ni journalisé). Historique, présence,
+  typing, envoi confirmé par `send_ok` (le serveur ne rediffuse pas
+  l'écho à l'émetteur), reconnexion automatique backoff 1 s → 10 s,
+  aucun renvoi automatique. Cible : `EVE_CONSOLE_WS_HOST` si posé, sinon
+  `127.0.0.1:8765` puis l'IP tailnet du PC (bind production).
+- Sections encore mock derrière le seam : Monitoring, Plans, Panneau et
+  l'historique Eve Run du template, étiquetage fictif conservé.
+- Sécurité : CSP stricte sans aucune connexion WebSocket depuis la
+  webview (`connect-src 'self' ipc: http://ipc.localhost`, PTY/chat
+  proxifiés côté Rust), capabilities minimales (`core:default`), aucun
+  plugin shell/fs/http, aucun token côté frontend ni dans les logs.
 
 ## Commandes
 
 ```powershell
 npm install
-npm test            # mapping statut réel -> Agent (node --test)
+npm test            # seam/mappings (node --test)
 npm run build       # tsc + vite build
 cargo test --manifest-path src-tauri/Cargo.toml
 npx tauri build --no-bundle   # exe portable seul, sans installeur
+```
+
+Batterie réelle 1.3+1.4 (relay + agent PTY, executor v5, serveur Eve
+Chat ; envoi chat unique étiqueté, ou `EVE_DASHBOARD_CHAT_MARKER` pour
+rejouer sans renvoyer) :
+
+```powershell
+$env:EVE_DASHBOARD_BATTERY = "1"
+cargo test --manifest-path src-tauri/Cargo.toml batterie -- --ignored --nocapture
 ```
 
 Exe produit : `src-tauri/target/release/eve-dashboard.exe`, copié en

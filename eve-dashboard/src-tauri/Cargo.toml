@@ -15,6 +15,12 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Mêmes versions que la v5 / eve-pty : client WebSocket synchrone (PTY + chat)
+# et base64 des frames PTY. Aucun plugin Tauri shell/fs/http.
+tungstenite = "0.26"
+base64 = "0.22"
+# Id de message chat au format UUID attendu par le serveur (comme la v5).
+uuid = { version = "1", features = ["v4"] }
 
 # Même profil release que la v5 : taille contenue, exe portable seul.
 [profile.release]

@@ -2,7 +2,7 @@ export type AgentStatus = 'running' | 'done' | 'failed' | 'blocked';
 export type SectionId = 'overview' | 'agents' | 'run' | 'monitoring' | 'plans' | 'panel';
 export interface Agent { id: string; name: string; task: string; status: AgentStatus; progress: number; durationSec: number; worktree: string; branch: string; parent: string; lastStep: string; started: string; }
 export interface CommandRun { id: string; command: string; lane: string; worker: string; duration: string; exitCode: number; time: string; output: string; }
-export interface ChatMessage { id: number; author: 'Eve' | 'Mathieux'; text: string; time: string; }
+export interface ChatMessage { id: string; author: 'Eve' | 'Mathieux'; text: string; time: string; pending?: boolean; failed?: boolean; }
 export interface GaugeData { label: string; value: number; detail: string; }
 export const agents: Agent[] = [
   { id: 'a1', name: 'Audit interface', task: 'Vérifier les contrastes et les états de focus du dashboard', status: 'running', progress: 68, durationSec: 252, worktree: 'dashboard-w1', branch: 'feat/dashboard', parent: 'Coordinateur Étape 2', lastStep: 'Contraste des badges vérifié', started: '10:14' },
@@ -49,9 +49,9 @@ export const skills = [
 ];
 export const tools = [{name:'Node.js',version:'v22.x (fictif)'},{name:'npm',version:'12.x (fictif)'},{name:'Vite',version:'6.x (fictif)'},{name:'TypeScript',version:'5.x (fictif)'},{name:'React',version:'19.x (fictif)'}];
 export const initialMessages: ChatMessage[] = [
-  { id: 1, author: 'Eve', text: 'Bonjour Mathieux, le template est prêt : variante Mix retenue et validée, mêmes données fictives.', time: '10:12' },
-  { id: 2, author: 'Mathieux', text: 'Montre-moi les agents en cours et ce qui bloque.', time: '10:13' },
-  { id: 3, author: 'Eve', text: 'Deux agents en cours, un bloqué en attente du format de données. Détail dans Sous-Agents, filtre « Bloqués ».', time: '10:13' },
+  { id: 'mock-1', author: 'Eve', text: 'Bonjour Mathieux, le template est prêt : variante Mix retenue et validée, mêmes données fictives.', time: '10:12' },
+  { id: 'mock-2', author: 'Mathieux', text: 'Montre-moi les agents en cours et ce qui bloque.', time: '10:13' },
+  { id: 'mock-3', author: 'Eve', text: 'Deux agents en cours, un bloqué en attente du format de données. Détail dans Sous-Agents, filtre « Bloqués ».', time: '10:13' },
 ];
 export type PlanStatus = 'actif' | 'en_cours' | 'a_faire' | 'parque' | 'termine' | 'a_trancher' | 'en_attente_decision';
 export interface PlanNode {
