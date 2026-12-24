@@ -227,6 +227,11 @@ reconstruit au démarrage, seed VM réimporté sans écraser l'existant.
   toutes les 2–5 s (`EVE_VM_AGENT_INTERVAL_S`, défaut 3), reconnexion
   backoff 1→30 s. `--once` imprime un snapshot JSON (mesure).
   Client Core à créer : kind `agent-vm`, scope `monitor:write` seul.
+  Depuis la VM Eve (pas de route directe tailnet), proxy CONNECT opt-in :
+  `EVE_VM_AGENT_PROXY=hatch-egress-proxy:3130`,
+  `EVE_VM_AGENT_TARGET=100.108.146.3:2027`, URL
+  `wss://iwindows.tail542617.ts.net:2027/ws` (TLS bout-en-bout, certificat
+  validé pour ce nom, le proxy ne voit que le CONNECT).
 - Intégration 3.1/3.3 : ne touche pas monitor PC ni dashboard ; les points
   d'intégration partagés sont `AppState.monitor_vm`, le filtre canal
   `monitor`, la branche commande WS et les routes `/api/monitor/vm`.
