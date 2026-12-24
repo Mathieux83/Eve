@@ -1,6 +1,46 @@
 //! Configuration Eve Core (D3 : port 2027 configurable, jamais 0.0.0.0, jamais LAN/public).
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Allowlist par défaut resserrée aux pairs documentés (iPhone spec D8, VM, PC),
+/// en /32. Surchargeable par EVE_CORE_ALLOW si un pair change d'IP tailnet.
+pub const DEFAULT_ALLOW: &str = "100.120.96.104,100.81.239.8,100.108.146.3";
+
+/// Refuse tout export shadow visant la production v5, sous tout nom :
+/// fichier status.json/status-source.json (partout), ou chemin sous les
+/// dossiers prod connus ProgramData\Eve\data et Users\Public (casse et
+/// `..` normalisés). Le défaut ProgramData\Eve\core reste accepté.
+pub fn validate_v5_export_shadow(path: &Path) -> Result<(), String> {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let mut comps: Vec<String> = Vec::new();
+    for part in raw.split('/') {
+        match part.trim().to_ascii_lowercase().as_str() {
+            "" | "." => {}
+            ".." => {
+                comps.pop();
+            }
+            p => comps.push(p.to_string()),
+        }
+    }
+    let file = comps.last().map(|s| s.as_str()).unwrap_or("");
+    let has_seq = |seq: &[&str]| {
+        comps
+            .windows(seq.len())
+            .any(|w| w.iter().map(|s| s.as_str()).eq(seq.iter().copied()))
+    };
+    if file == "status.json"
+        || file == "status-source.json"
+        || has_seq(&["programdata", "eve", "data"])
+        || has_seq(&["users", "public"])
+        || has_seq(&["public", "eve-chat"])
+    {
+        return Err(
+            "EVE_CORE_V5_EXPORT_SHADOW refusé : fichier shadow dédié requis, jamais un chemin de production v5 (status.json/status-source.json, ProgramData\\Eve\\data, Users\\Public)"
+                .into(),
+        );
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -118,7 +158,7 @@ impl Config {
         let clients_file = get("EVE_CORE_CLIENTS_FILE")
             .map(PathBuf::from)
             .unwrap_or_else(|| data_dir.join("clients.json"));
-        let allow_raw = get("EVE_CORE_ALLOW").unwrap_or_else(|| "100.64.0.0/10".into());
+        let allow_raw = get("EVE_CORE_ALLOW").unwrap_or_else(|| DEFAULT_ALLOW.into());
         let mut allow = Vec::new();
         for part in allow_raw.split(',').filter(|p| !p.trim().is_empty()) {
             allow.push(Cidr::parse(part.trim())?);
@@ -161,13 +201,7 @@ impl Config {
                 let path = get("EVE_CORE_V5_EXPORT_SHADOW")
                     .map(PathBuf::from)
                     .unwrap_or_else(|| data_dir.join("status-source.core-shadow.json"));
-                if path
-                    .file_name()
-                    .map(|n| n == "status-source.json")
-                    .unwrap_or(false)
-                {
-                    return Err("EVE_CORE_V5_EXPORT_SHADOW refusé : fichier shadow dédié requis, jamais le status-source.json de production".into());
-                }
+                validate_v5_export_shadow(&path)?;
                 path
             },
         })
@@ -215,5 +249,47 @@ mod tests {
         assert_eq!(cfg.port, 2027);
         assert_eq!(cfg.binds.len(), 2);
         std::env::remove_var("EVE_CORE_BIND");
+    }
+    #[test]
+    fn export_shadow_refuse_prod_sous_tout_nom() {
+        use std::path::Path;
+        for p in [
+            r"C:\tmp\status.json",
+            r"C:\tmp\STATUS-SOURCE.JSON",
+            "status.json",
+            r"C:\ProgramData\Eve\data\autre.json",
+            "c:/programdata/eve/data/autre.json",
+            r"C:\ProgramData\Eve\core\..\data\autre.json",
+            r"C:\Users\Public\eve-chat\autre.json",
+            r"C:\Users\Public\autre.json",
+        ] {
+            assert!(
+                validate_v5_export_shadow(Path::new(p)).is_err(),
+                "doit refuser {p}"
+            );
+        }
+        for p in [
+            r"C:\ProgramData\Eve\core\status-source.core-shadow.json",
+            r"C:\tmp\status-source.core-shadow.json",
+            "shadow.json",
+        ] {
+            assert!(
+                validate_v5_export_shadow(Path::new(p)).is_ok(),
+                "doit accepter {p}"
+            );
+        }
+    }
+    #[test]
+    fn allowlist_defaut_resserree_aux_pairs_documentes() {
+        let allow: Vec<Cidr> = DEFAULT_ALLOW
+            .split(',')
+            .map(|p| Cidr::parse(p.trim()).unwrap())
+            .collect();
+        let ok = |ip: &str| allow.iter().any(|c| c.contains(ip.parse().unwrap()));
+        assert!(ok("100.120.96.104")); // iPhone (spec D8)
+        assert!(ok("100.81.239.8")); // VM
+        assert!(ok("100.108.146.3")); // PC
+        assert!(!ok("100.99.0.1")); // autre pair tailnet : refusé par défaut
+        assert!(!ok("192.168.1.10"));
     }
 }

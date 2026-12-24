@@ -11,7 +11,7 @@ processus.** Aucune donnée de production à restaurer.
 
 Un seul port (2027 par défaut, `EVE_CORE_PORT`), écoute loopback + IP tailnet
 uniquement (`EVE_CORE_BIND=127.0.0.1,100.108.146.3`), jamais `0.0.0.0`/LAN/public
-(refusé à la config). Allowlist pairs `EVE_CORE_ALLOW` (défaut `100.64.0.0/10`,
+(refusé à la config). Allowlist pairs `EVE_CORE_ALLOW` (défaut `100.120.96.104,100.81.239.8,100.108.146.3` iPhone/VM/PC en /32,
 loopback toujours), origines `EVE_CORE_ORIGINS`.
 
 - `GET /api/v1/health` — authentifié, `{status, version, protocol, seq_head, uptime_s, tls, shadow}`
@@ -158,7 +158,7 @@ Nom inconnu du registre = refus `not_found` (aucun agent fantôme).
 
 Export compatibilité généré à chaque mutation dans le fichier shadow dédié
 `status-source.core-shadow.json` du data dir (surcharge
-`EVE_CORE_V5_EXPORT_SHADOW`, refusé si le nom est `status-source.json`) :
+`EVE_CORE_V5_EXPORT_SHADOW`, refusé si le nom est `status.json`/`status-source.json` ou si le chemin vise la production v5 (`ProgramData\Eve\data`, `Users\Public`), sous tout nom) :
 jamais d'écrasement de la production v5, ID conservés sans réattribution.
 Rollback étape 2 : arrêter Core, Dashboard rebascule sur v5, export shadow
 consultable, dossiers VM inchangés. Executor v5 intact, aucun autre

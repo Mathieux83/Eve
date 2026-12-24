@@ -10,6 +10,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
+/// Poids maximal d'un point vérifiable (revue étapes 0-2, Should 1).
+pub const MAX_POINT_WEIGHT: u64 = 1_000_000;
+
+/// Pourcentage exact sans overflow, même pour des poids hérités extrêmes.
+fn pct_of(proven: u128, total: u128) -> u64 {
+    if total == 0 {
+        return 0;
+    }
+    let pct = (proven / total) * 100 + (proven % total) * 100 / total;
+    pct.min(u64::MAX as u128) as u64
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Identity {
     pub agent_id: i64,
@@ -339,7 +351,7 @@ impl Registry {
 
     /// Officielle d'une affectation seule (points propres), plafond 99 avant validation.
     fn own_official(a: &Assignment) -> Option<u64> {
-        let total: u64 = a.points.iter().map(|p| p.weight).sum();
+        let total: u128 = a.points.iter().map(|p| p.weight as u128).sum();
         if total == 0 {
             return None;
         }
@@ -348,8 +360,13 @@ impl Registry {
                 return Some(f);
             }
         }
-        let proven: u64 = a.points.iter().filter(|p| p.proven).map(|p| p.weight).sum();
-        let pct = 100 * proven / total;
+        let proven: u128 = a
+            .points
+            .iter()
+            .filter(|p| p.proven)
+            .map(|p| p.weight as u128)
+            .sum();
+        let pct = pct_of(proven, total);
         Some(if pct >= 100 && !(a.validated && proven == total) {
             99
         } else {
@@ -360,18 +377,18 @@ impl Registry {
     /// affectations actives descendantes (estimation jamais incluse, §10.4).
     /// 100 seulement si tout est prouvé ET validé à chaque étage porteur de points.
     pub fn aggregate(&self, id: i64) -> (Option<u64>, u64, u64) {
-        let (mut proven, mut total, mut all_validated) = (0u64, 0u64, true);
+        let (mut proven, mut total, mut all_validated) = (0u128, 0u128, true);
         for node in self.subtree(id) {
             if let Some(a) = self.active(node) {
-                let t: u64 = a.points.iter().map(|p| p.weight).sum();
+                let t: u128 = a.points.iter().map(|p| p.weight as u128).sum();
                 if t > 0 {
                     total += t;
                     proven += a
                         .points
                         .iter()
                         .filter(|p| p.proven)
-                        .map(|p| p.weight)
-                        .sum::<u64>();
+                        .map(|p| p.weight as u128)
+                        .sum::<u128>();
                     if !a.validated {
                         all_validated = false;
                     }
@@ -381,13 +398,18 @@ impl Registry {
         if total == 0 {
             return (None, 0, 0);
         }
-        let pct = 100 * proven / total;
+        let pct = pct_of(proven, total);
         let pct = if pct >= 100 && !(all_validated && proven == total) {
             99
         } else {
             pct
         };
-        (Some(pct), proven, total)
+        // Poids exposés saturés à u64::MAX : jamais de wrap.
+        (
+            Some(pct),
+            proven.min(u64::MAX as u128) as u64,
+            total.min(u64::MAX as u128) as u64,
+        )
     }
 
     /// Carte complète §6.3 (jamais un diff partiel).
@@ -469,10 +491,14 @@ impl Registry {
             for p in list {
                 let point_id = s(p, "point_id");
                 let weight = p.get("weight").and_then(|v| v.as_u64()).unwrap_or(0);
-                if point_id.is_empty() || weight == 0 || !seen.insert(point_id.clone()) {
+                if point_id.is_empty()
+                    || weight == 0
+                    || weight > MAX_POINT_WEIGHT
+                    || !seen.insert(point_id.clone())
+                {
                     return Err(err(
                         "validation_failed",
-                        "Point vérifiable invalide (point_id unique, poids > 0)",
+                        "Point vérifiable invalide (point_id unique, 1 <= poids <= 1000000)",
                     ));
                 }
                 out.push(Point {
@@ -1324,6 +1350,42 @@ mod tests {
             .code,
             "name_taken"
         );
+    }
+    #[test]
+    fn poids_borne_et_progression_sans_overflow() {
+        let mut r = seeded();
+        // Borne haute : 1_000_001 refusé, 1_000_000 accepté.
+        let e = r
+            .apply(
+                "agents.assign",
+                &json!({"agent_id": 1, "job": "Trop lourd",
+                        "points": [{"point_id": "p1", "weight": 1_000_001}]}),
+            )
+            .unwrap_err();
+        assert_eq!(e.code, "validation_failed");
+        r.apply(
+            "agents.assign",
+            &json!({"agent_id": 1, "job": "Borne haute",
+                    "points": [{"point_id": "p1", "weight": 1_000_000}]}),
+        )
+        .unwrap();
+        // Registre hérité/persisté avec poids extrêmes : le calcul ne doit
+        // ni paniquer (overflow debug) ni boucler (wrap release).
+        let a = r.assignments.iter_mut().find(|a| a.agent_id == 1).unwrap();
+        let mk = |id: &str, proven: bool| Point {
+            point_id: id.into(),
+            title: id.into(),
+            weight: u64::MAX,
+            proven,
+            evidence: None,
+            proven_at: None,
+        };
+        a.points = vec![mk("p1", true), mk("p2", false)];
+        let card = r.card(1).unwrap();
+        assert_eq!(card["progress_official_pct"], 50);
+        assert_eq!(card["progress_own_pct"], 50);
+        assert_eq!(card["points_proven_weight"], u64::MAX);
+        assert_eq!(card["points_total_weight"], u64::MAX); // saturé, jamais wrap
     }
     #[test]
     fn export_v5_id_conserve() {

@@ -71,27 +71,50 @@ impl AppState {
             shadow_error: RwLock::new(None),
             registry: RwLock::new(registry),
         });
-        state.persist_registry();
+        // Échec initial journalisé par persist_registry, jamais silencieux.
+        let _ = state.persist_registry();
         state
     }
     /// Persiste le registre (projection atomique) + export v5 shadow dédié.
-    pub fn persist_registry(&self) {
+    /// Toute erreur est journalisée ET remontée à l'appelant.
+    pub fn persist_registry(&self) -> Result<(), String> {
         let registry = self.registry.read().unwrap();
-        if let Ok(value) = serde_json::to_value(&*registry) {
-            let _ = self.hub.store().save_projection("registry", &value);
-        }
-        self.write_export_shadow(&registry);
+        self.persist_registry_inner(&registry)
     }
-    fn write_export_shadow(&self, registry: &Registry) {
-        // Fichier shadow dédié uniquement (config refuse status-source.json prod).
+    fn persist_registry_inner(&self, registry: &Registry) -> Result<(), String> {
+        let mut errors = Vec::new();
+        match serde_json::to_value(registry) {
+            Ok(value) => {
+                if let Err(e) = self.hub.store().save_projection("registry", &value) {
+                    errors.push(format!("projection registry: {e}"));
+                }
+            }
+            Err(e) => errors.push(format!("sérialisation registry: {e}")),
+        }
+        if let Err(e) = self.write_export_shadow(registry) {
+            errors.push(format!("export v5 shadow: {e}"));
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            let msg = errors.join("; ");
+            log(&format!("persist_registry échoué : {msg}"));
+            Err(msg)
+        }
+    }
+    fn write_export_shadow(&self, registry: &Registry) -> Result<(), String> {
+        // Fichier shadow dédié uniquement (config refuse les chemins prod v5).
         let path = &self.cfg.v5_export_shadow;
         if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
         }
         let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, registry.export_v5().to_string()).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
+        std::fs::write(&tmp, registry.export_v5().to_string())
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
     }
     /// Porte d'écriture étape 2 : authentifié + scope, loopback uniquement tant
     /// que le certificat Tailscale est absent ; tailnet/iPhone lecture seule.
@@ -170,10 +193,16 @@ impl AppState {
                 "ok": true, "type": typ, "card": main_card,
                 "identities_total": registry.identities.len(),
             });
+            // Persistance AVANT idempotence et avant tout OK : si la
+            // projection ou l'export échoue, la commande répond en erreur
+            // typée (retryable), jamais ok, et n'est pas mémorisée.
+            self.persist_registry_inner(&registry).map_err(|e| {
+                ApiError::new("internal", "Persistance du registre échouée")
+                    .with_details(json!({"cause": e}))
+            })?;
             registry.remember_command(command_id, response.clone());
             (response, events)
         };
-        self.persist_registry();
         for (event_typ, coalesce, payload) in events {
             let env = self.hub.event(&event_typ, "agents", payload);
             if coalesce {
@@ -1115,4 +1144,120 @@ async fn send_error<S>(
         env.correlation_id = Some(c.id.clone());
     }
     let _ = send_env(sink, &env).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{AuthStore, Principal};
+    use crate::hub::Hub;
+    use crate::protocol::Envelope;
+    use crate::store::{MemoryStore, Store};
+
+    struct FailingProjectionStore;
+    impl Store for FailingProjectionStore {
+        fn append(&self, env: &mut Envelope) -> Result<u64, String> {
+            env.seq = Some(1);
+            Ok(1)
+        }
+        fn head_seq(&self) -> u64 {
+            0
+        }
+        fn replay(&self, _since: u64, _limit: usize) -> Vec<Envelope> {
+            vec![]
+        }
+        fn oldest_seq(&self) -> u64 {
+            1
+        }
+        fn save_projection(&self, _name: &str, _value: &Value) -> Result<(), String> {
+            Err("disque plein (test)".into())
+        }
+        fn load_projection(&self, _name: &str) -> Option<Value> {
+            None
+        }
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "eve-core-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn state_with(
+        dir: &std::path::Path,
+        export: std::path::PathBuf,
+        store: Arc<dyn Store>,
+    ) -> Arc<AppState> {
+        let cfg = Config {
+            port: 0,
+            binds: vec!["127.0.0.1".parse().unwrap()],
+            data_dir: dir.to_path_buf(),
+            clients_file: dir.join("clients.json"),
+            allow: vec![],
+            origins: vec![],
+            tls_cert: None,
+            tls_key: None,
+            heartbeat_ms: 200,
+            v5_status: None,
+            v5_chat: None,
+            v5_commands: None,
+            poll_ms: 100,
+            registry_seed: None,
+            v5_export_shadow: export,
+        };
+        AppState::new(cfg, AuthStore::default(), Hub::new(store))
+    }
+
+    fn create_bob(state: &AppState) -> Result<Value, ApiError> {
+        let principal = Principal {
+            client_id: "agent-vm".into(),
+            kind: "agent-vm".into(),
+            scopes: vec!["admin".into()],
+        };
+        let peer: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+        state.apply_agent_command(
+            &principal,
+            peer,
+            "agents.create",
+            &json!({"agent_id": 1, "name": "Bob", "role": "superviseur"}),
+            "cmd-persist-1",
+        )
+    }
+
+    #[test]
+    fn commande_ne_repond_pas_ok_si_export_echoue() {
+        let dir = temp_dir("persist-export");
+        // Parent de l'export = un fichier : écriture impossible.
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, "x").unwrap();
+        let state = state_with(
+            &dir,
+            blocker.join("shadow.json"),
+            Arc::new(MemoryStore::default()),
+        );
+        assert!(state.persist_registry().is_err());
+        assert_eq!(create_bob(&state).unwrap_err().code, "internal");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn commande_ne_repond_pas_ok_si_projection_echoue() {
+        let dir = temp_dir("persist-projection");
+        let state = state_with(
+            &dir,
+            dir.join("status-source.core-shadow.json"),
+            Arc::new(FailingProjectionStore),
+        );
+        let e = state.persist_registry().unwrap_err();
+        assert!(e.contains("projection registry"), "{e}");
+        assert_eq!(create_bob(&state).unwrap_err().code, "internal");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
