@@ -1,0 +1,201 @@
+//! Configuration Eve Core (D3 : port 2027 configurable, jamais 0.0.0.0, jamais LAN/public).
+use std::net::IpAddr;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub port: u16,
+    /// Adresses d'écoute : loopback et/ou IP tailnet uniquement (validées).
+    pub binds: Vec<IpAddr>,
+    pub data_dir: PathBuf,
+    pub clients_file: PathBuf,
+    /// CIDR/IP autorisés en entrée (loopback toujours autorisé).
+    pub allow: Vec<Cidr>,
+    /// Origines navigateur/WebView autorisées (si en-tête Origin présent).
+    pub origins: Vec<String>,
+    pub tls_cert: Option<PathBuf>,
+    pub tls_key: Option<PathBuf>,
+    pub heartbeat_ms: u64,
+    pub v5_status: Option<PathBuf>,
+    pub v5_chat: Option<PathBuf>,
+    pub v5_commands: Option<PathBuf>,
+    pub poll_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cidr {
+    pub base: IpAddr,
+    pub prefix: u8,
+}
+impl Cidr {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        let (ip, prefix) = match s.split_once('/') {
+            Some((ip, p)) => (
+                ip,
+                p.parse::<u8>().map_err(|_| format!("CIDR invalide: {s}"))?,
+            ),
+            None => (s, 128),
+        };
+        let base: IpAddr = ip.trim().parse().map_err(|_| format!("IP invalide: {s}"))?;
+        let max = if base.is_ipv4() { 32 } else { 128 };
+        let prefix = if s.contains('/') { prefix } else { max };
+        if prefix > max {
+            return Err(format!("préfixe CIDR invalide: {s}"));
+        }
+        Ok(Self { base, prefix })
+    }
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        match (self.base, ip) {
+            (IpAddr::V4(b), IpAddr::V4(i)) => {
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - self.prefix)
+                };
+                (u32::from(b) & mask) == (u32::from(i) & mask)
+            }
+            (IpAddr::V6(b), IpAddr::V6(i)) => {
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - self.prefix)
+                };
+                (u128::from(b) & mask) == (u128::from(i) & mask)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// IP tailnet Tailscale : CGNAT 100.64.0.0/10 (ou IPv6 ULA fd7a:115c:a1e0::/48).
+pub fn is_tailnet_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 100 && (64..=127).contains(&o[1])
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0
+        }
+    }
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, String> {
+        let get = |k: &str| {
+            std::env::var(k)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let port: u16 = get("EVE_CORE_PORT")
+            .map(|v| v.parse().map_err(|_| "EVE_CORE_PORT invalide".to_string()))
+            .transpose()?
+            .unwrap_or(2027);
+        let binds_raw = get("EVE_CORE_BIND").unwrap_or_else(|| "127.0.0.1".into());
+        let mut binds = Vec::new();
+        for part in binds_raw.split(',') {
+            let ip: IpAddr = part
+                .trim()
+                .parse()
+                .map_err(|_| format!("EVE_CORE_BIND invalide: {part}"))?;
+            if !(ip.is_loopback() || is_tailnet_ip(ip)) {
+                return Err(format!("bind refusé {ip} : loopback ou IP tailnet uniquement, jamais LAN/public/0.0.0.0"));
+            }
+            binds.push(ip);
+        }
+        if binds.is_empty() {
+            return Err("EVE_CORE_BIND vide".into());
+        }
+        let data_dir = get("EVE_CORE_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData\Eve\core"));
+        let clients_file = get("EVE_CORE_CLIENTS_FILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data_dir.join("clients.json"));
+        let allow_raw = get("EVE_CORE_ALLOW").unwrap_or_else(|| "100.64.0.0/10".into());
+        let mut allow = Vec::new();
+        for part in allow_raw.split(',').filter(|p| !p.trim().is_empty()) {
+            allow.push(Cidr::parse(part.trim())?);
+        }
+        let origins = get("EVE_CORE_ORIGINS")
+            .unwrap_or_else(|| {
+                "tauri://localhost,http://localhost:5173,http://127.0.0.1:5173".into()
+            })
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let tls_cert = get("EVE_CORE_TLS_CERT").map(PathBuf::from);
+        let tls_key = get("EVE_CORE_TLS_KEY").map(PathBuf::from);
+        if tls_cert.is_some() != tls_key.is_some() {
+            return Err(
+                "EVE_CORE_TLS_CERT et EVE_CORE_TLS_KEY doivent être fournis ensemble".into(),
+            );
+        }
+        Ok(Self {
+            port,
+            binds,
+            data_dir,
+            clients_file,
+            allow,
+            origins,
+            tls_cert,
+            tls_key,
+            heartbeat_ms: get("EVE_CORE_HEARTBEAT_MS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(15_000),
+            v5_status: get("EVE_CORE_V5_STATUS").map(PathBuf::from),
+            v5_chat: get("EVE_CORE_V5_CHAT").map(PathBuf::from),
+            v5_commands: get("EVE_CORE_V5_COMMANDS").map(PathBuf::from),
+            poll_ms: get("EVE_CORE_POLL_MS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1_000),
+        })
+    }
+
+    pub fn peer_allowed(&self, ip: IpAddr) -> bool {
+        ip.is_loopback() || self.allow.iter().any(|c| c.contains(ip))
+    }
+    pub fn origin_allowed(&self, origin: Option<&str>) -> bool {
+        match origin {
+            None => true, // client non-navigateur : le token reste exigé
+            Some(o) => self.origins.iter().any(|a| a == o),
+        }
+    }
+    pub fn tls_mode(&self) -> &'static str {
+        if self.tls_cert.is_some() {
+            "tls"
+        } else {
+            "pending_tailscale_dashboard"
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cidr_tailnet_et_refus_lan() {
+        let c = Cidr::parse("100.64.0.0/10").unwrap();
+        assert!(c.contains("100.120.96.104".parse().unwrap())); // iPhone (spec D8)
+        assert!(c.contains("100.81.239.8".parse().unwrap())); // VM
+        assert!(!c.contains("192.168.1.10".parse().unwrap()));
+        assert!(is_tailnet_ip("100.108.146.3".parse().unwrap()));
+        assert!(!is_tailnet_ip("192.168.1.10".parse().unwrap()));
+        assert!(!is_tailnet_ip("8.8.8.8".parse().unwrap()));
+    }
+    #[test]
+    fn bind_public_refuse() {
+        std::env::set_var("EVE_CORE_BIND", "0.0.0.0");
+        assert!(Config::from_env().is_err());
+        std::env::set_var("EVE_CORE_BIND", "192.168.1.10");
+        assert!(Config::from_env().is_err());
+        std::env::set_var("EVE_CORE_BIND", "127.0.0.1,100.108.146.3");
+        let cfg = Config::from_env().unwrap();
+        assert_eq!(cfg.port, 2027);
+        assert_eq!(cfg.binds.len(), 2);
+        std::env::remove_var("EVE_CORE_BIND");
+    }
+}

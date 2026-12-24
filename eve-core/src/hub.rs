@@ -1,0 +1,190 @@
+//! Hub (§4, §5.3) : séquençage global, journal, replay, backpressure,
+//! coalescing 150 ms dernier-état-gagne (état final et statuts jamais perdus :
+//! un événement non coalescé flush d'abord le pending de sa clé).
+use crate::protocol::{Envelope, Kind};
+use crate::store::Store;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
+
+pub const COALESCE_MS: u64 = 150;
+const CLIENT_QUEUE: usize = 256;
+
+pub struct Subscription {
+    pub id: u64,
+    pub rx: mpsc::Receiver<Envelope>,
+}
+
+struct Sub {
+    channels: Vec<String>,
+    tx: mpsc::Sender<Envelope>,
+}
+
+pub struct Hub {
+    store: Arc<dyn Store>,
+    subs: Mutex<HashMap<u64, Sub>>,
+    next_sub: Mutex<u64>,
+    pending: Mutex<HashMap<String, Envelope>>,
+}
+
+impl Hub {
+    pub fn new(store: Arc<dyn Store>) -> Arc<Self> {
+        Arc::new(Self {
+            store,
+            subs: Mutex::new(HashMap::new()),
+            next_sub: Mutex::new(1),
+            pending: Mutex::new(HashMap::new()),
+        })
+    }
+    pub fn head_seq(&self) -> u64 {
+        self.store.head_seq()
+    }
+    pub fn oldest_seq(&self) -> u64 {
+        self.store.oldest_seq()
+    }
+    pub fn store(&self) -> &Arc<dyn Store> {
+        &self.store
+    }
+
+    pub fn subscribe(&self, channels: Vec<String>) -> Subscription {
+        let (tx, rx) = mpsc::channel(CLIENT_QUEUE);
+        let mut next = self.next_sub.lock().unwrap();
+        let id = *next;
+        *next += 1;
+        self.subs.lock().unwrap().insert(id, Sub { channels, tx });
+        Subscription { id, rx }
+    }
+    pub fn unsubscribe(&self, id: u64) {
+        self.subs.lock().unwrap().remove(&id);
+    }
+    pub fn subscriber_count(&self) -> usize {
+        self.subs.lock().unwrap().len()
+    }
+
+    fn fanout(&self, env: &Envelope) {
+        let mut subs = self.subs.lock().unwrap();
+        // File pleine = slow_consumer : on retire l'abonné, il resynchronisera (§5.3).
+        subs.retain(|_, sub| {
+            if !sub.channels.iter().any(|c| c == &env.channel) {
+                return true;
+            }
+            sub.tx.try_send(env.clone()).is_ok()
+        });
+    }
+
+    /// Publie un événement : journal d'abord (seq), puis push immédiat.
+    pub fn publish(&self, mut env: Envelope) -> Result<u64, String> {
+        // Un état final/statut ne doit jamais être doublé par un pending plus vieux.
+        self.pending.lock().unwrap().remove(&coalesce_key(&env));
+        let seq = self.store.append(&mut env)?;
+        self.fanout(&env);
+        Ok(seq)
+    }
+
+    /// Publie en coalescing 150 ms : dernier état gagne par clé, flush périodique.
+    pub fn publish_coalesced(&self, env: Envelope) {
+        self.pending.lock().unwrap().insert(coalesce_key(&env), env);
+    }
+
+    /// Flush des pending (appelé par la tâche coalescer toutes les 150 ms).
+    pub fn flush_coalesced(&self) -> usize {
+        let pending: Vec<Envelope> = self
+            .pending
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, v)| v)
+            .collect();
+        let n = pending.len();
+        for mut env in pending {
+            if self.store.append(&mut env).is_ok() {
+                self.fanout(&env);
+            }
+        }
+        n
+    }
+
+    /// Replay depuis last_seq ; `None` si hors fenêtre -> snapshot imposé (§5.3).
+    pub fn replay(&self, since: u64) -> Option<Vec<Envelope>> {
+        if since == 0 || since >= self.head_seq() {
+            return Some(Vec::new());
+        }
+        if since + 1 < self.oldest_seq() {
+            return None;
+        }
+        Some(self.store.replay(since, 1000))
+    }
+
+    pub fn event(&self, typ: &str, channel: &str, payload: Value) -> Envelope {
+        Envelope::new(Kind::Event, typ, channel, "eve-core", payload)
+    }
+}
+
+fn coalesce_key(env: &Envelope) -> String {
+    // Clé par type+canal ; payload.key affine si présent (ex. agent_id plus tard).
+    let k = env
+        .payload
+        .get("coalesce_key")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    format!("{}:{}:{}", env.channel, env.typ, k)
+}
+
+/// Tâche coalescer : flush toutes les 150 ms (§10.4).
+pub fn spawn_coalescer(hub: Arc<Hub>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(COALESCE_MS));
+        loop {
+            tick.tick().await;
+            hub.flush_coalesced();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::MemoryStore;
+    #[tokio::test]
+    async fn publish_seq_push_et_canal() {
+        let hub = Hub::new(Arc::new(MemoryStore::default()));
+        let mut sub = hub.subscribe(vec!["sys".into()]);
+        let seq = hub
+            .publish(hub.event("sys.presence_changed", "sys", serde_json::json!({})))
+            .unwrap();
+        assert_eq!(seq, 1);
+        let got = sub.rx.recv().await.unwrap();
+        assert_eq!(got.seq, Some(1));
+        // Canal non abonné : rien reçu.
+        hub.publish(hub.event("agents.updated", "agents", serde_json::json!({})))
+            .unwrap();
+        assert!(sub.rx.try_recv().is_err());
+    }
+    #[tokio::test]
+    async fn coalescing_dernier_etat_gagne() {
+        let hub = Hub::new(Arc::new(MemoryStore::default()));
+        let mut sub = hub.subscribe(vec!["sys".into()]);
+        for n in 1..=5 {
+            hub.publish_coalesced(hub.event(
+                "sys.shadow_delta",
+                "sys",
+                serde_json::json!({"n": n}),
+            ));
+        }
+        assert_eq!(hub.flush_coalesced(), 1);
+        let got = sub.rx.recv().await.unwrap();
+        assert_eq!(got.payload["n"], 5);
+        assert!(sub.rx.try_recv().is_err());
+    }
+    #[tokio::test]
+    async fn replay_et_hors_fenetre() {
+        let hub = Hub::new(Arc::new(MemoryStore::default()));
+        for _ in 0..3 {
+            hub.publish(hub.event("sys.shadow_delta", "sys", serde_json::json!({})))
+                .unwrap();
+        }
+        assert_eq!(hub.replay(1).unwrap().len(), 2);
+        assert_eq!(hub.replay(3).unwrap().len(), 0);
+    }
+}

@@ -1,0 +1,27 @@
+[package]
+name = "eve-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Eve Core etape 1 : fondation shadow lecture seule (spec gelee 24/12/2026)"
+
+[[bin]]
+name = "eve-core"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.26"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rand = "0.9"
+sha2 = "0.10"
+# TLS reel si cert/key fournis (D2) : rustls, aucun mode insecure.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pemfile = "2"
+
+[dev-dependencies]
+tokio-tungstenite = "0.26"
