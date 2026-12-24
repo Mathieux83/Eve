@@ -17,6 +17,15 @@ eve-pty-agent   (VM Linux)       PTY réel (openpty/fork/setsid), bash -i
 ```
 
 - Un agent et un browser maximum ; les doublons sont refusés (fermeture 1008).
+- Anti-slowloris/backpressure : thread par connexion, deadline totale de
+  handshake 5 s, plafond 16 connexions / 60 auth par minute, canal de relais
+  borné (64 frames/direction, fermeture si plein), teardown notifié au seul
+  pair de la même génération d'appariement.
+- Agent : drain de sortie borné par tour (Ctrl+C jamais affamé par un flot
+  continu), file d'entrée bornée 64 Kio en écriture non bloquante (octets de
+  contrôle préservés en débordement), terminate SIGHUP→SIGKILL sur les
+  groupes shell + foreground même si le shell est déjà sorti (limite : job
+  d'arrière-plan dans son propre groupe ignorant SIGHUP/`setsid` — voir spec).
 - Browser sans agent : `{"type":"error","error":"agent_offline"}` puis fermeture propre.
 - Une session PTY par connexion agent ; après `exit` ou `close`, l'agent se
   reconnecte (backoff 1 s → 30 s) prêt pour la session suivante.
@@ -33,7 +42,9 @@ eve-pty-agent   (VM Linux)       PTY réel (openpty/fork/setsid), bash -i
   comparaison en temps constant, rôle obligatoirement celui du listener,
   sinon fermeture 1008.
 - Origin navigateur, si présent : uniquement `http://127.0.0.1:5173` ou
-  `http://localhost:5173`.
+  `http://localhost:5173` ; header non-UTF8 refusé.
+- Binds restreints même en override : browser loopback uniquement, agent
+  loopback ou tailnet (100.64.0.0/10) ; hors plage = refus de démarrer.
 - Frames texte JSON ≤ 65 536 octets (limite WebSocket + validation),
   types bornés par direction, base64 validé, dimensions 20–300 × 5–100.
 - Le shell agent tourne avec un environnement nettoyé (HOME, USER, LOGNAME,
@@ -51,6 +62,7 @@ eve-pty-agent   (VM Linux)       PTY réel (openpty/fork/setsid), bash -i
 | `EVE_PTY_AGENT_BIND` | `100.108.146.3:8768` | écoute agent (relay) |
 | `EVE_PTY_RELAY_ADDR` | `100.108.146.3:8768` | cible relay (agent) |
 | `EVE_PTY_IDLE_TIMEOUT_SECS` | `900` | idle timeout (tests) |
+| `EVE_PTY_HANDSHAKE_TIMEOUT_MS` | `5000` | deadline handshake+auth relay (tests) |
 | `EVE_PTY_DIRECT` | — | `1` = sans proxy (tests locaux agent) |
 | `EVE_PTY_PROXY_PORT` | `3130` | port du proxy Tailscale (agent) |
 

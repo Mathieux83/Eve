@@ -23,7 +23,7 @@ mod unix {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use eve_pty::config;
     use eve_pty::protocol::{self, BrowserFrame, MAX_FRAME};
-    use eve_pty::pty::PtySession;
+    use eve_pty::pty::{InputQueue, PtySession};
     use tungstenite::client::client_with_config;
     use tungstenite::protocol::WebSocketConfig;
     use tungstenite::{Message, WebSocket};
@@ -154,32 +154,58 @@ mod unix {
         ws.send(Message::text(text)).is_ok() && ws.flush().is_ok()
     }
 
+    /// Chunks de sortie max par tour de boucle avant de relire le WS :
+    /// borne la famine — une sortie PTY continue (yes, build verbeux) ne
+    /// doit jamais empêcher de traiter Ctrl+C / resize / close.
+    const DRAIN_CHUNKS_PER_TURN: usize = 16;
+    /// Drain final après exit du shell, borné aussi (un petit-fils qui
+    /// tient le slave et écrit sans fin ne bloque pas la fermeture).
+    const FINAL_DRAIN_CHUNKS: usize = 64;
+
+    /// Vide la file d'entrée vers le PTY sans bloquer ; false si PTY mort.
+    fn flush_input(pty: &mut PtySession, queue: &mut InputQueue) -> bool {
+        while !queue.is_empty() {
+            match pty.try_write_input(queue.pending()) {
+                Ok(0) => return true, // buffer plein : réessayer au tour suivant
+                Ok(n) => queue.consume(n),
+                Err(_) => {
+                    queue.clear();
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// Une connexion = au plus une session PTY. Retourne quand la connexion
     /// se termine (exit envoyé, close reçu, ou WS coupé).
     fn run_session(ws: &mut Ws) {
-        let _ = ws
-            .get_ref()
-            .set_read_timeout(Some(Duration::from_millis(20)));
+        // Écriture bornée : un browser/relay qui ne lit plus ne bloque pas
+        // l'agent indéfiniment sur send/flush.
+        let _ = ws.get_ref().set_write_timeout(Some(Duration::from_secs(5)));
         let mut session: Option<PtySession> = None;
+        let mut input_queue = InputQueue::new();
         let mut buf = [0u8; 8192];
-        loop {
-            // Sortie PTY -> browser.
+        let mut ws_timeout = Duration::from_millis(20);
+        let _ = ws.get_ref().set_read_timeout(Some(ws_timeout));
+        'outer: loop {
+            // Sortie PTY -> browser, drain borné par tour (équité WS).
+            let mut drained = 0usize;
             if let Some(pty) = session.as_mut() {
-                if pty.readable(0) {
+                while drained < DRAIN_CHUNKS_PER_TURN && pty.readable(0) {
                     match pty.read_available(&mut buf) {
                         Ok(n) if n > 0 => {
+                            drained += 1;
                             if !send(ws, protocol::output_frame(&buf[..n])) {
-                                break;
+                                break 'outer;
                             }
-                            continue;
                         }
-                        Ok(_) => {}
-                        Err(_) => {}
+                        _ => break,
                     }
                 }
                 if let Some(code) = pty.try_wait() {
-                    // Drainer la sortie restante avant exit.
-                    loop {
+                    // Drainer la sortie restante (borné) avant exit.
+                    for _ in 0..FINAL_DRAIN_CHUNKS {
                         match pty.read_available(&mut buf) {
                             Ok(n) if n > 0 => {
                                 if !send(ws, protocol::output_frame(&buf[..n])) {
@@ -193,6 +219,20 @@ mod unix {
                     eprintln!("eve-pty-agent: session terminée (exit {code})");
                     return;
                 }
+                // Entrée en attente vers le PTY, non bloquante.
+                flush_input(pty, &mut input_queue);
+            }
+            // Si le drain a saturé son quota, il reste de la sortie : ne
+            // bloquer que brièvement sur le WS pour garder le débit, tout
+            // en relisant l'entrée entre chaque salve de chunks.
+            let want_timeout = if drained >= DRAIN_CHUNKS_PER_TURN {
+                Duration::from_millis(1)
+            } else {
+                Duration::from_millis(20)
+            };
+            if want_timeout != ws_timeout {
+                ws_timeout = want_timeout;
+                let _ = ws.get_ref().set_read_timeout(Some(ws_timeout));
             }
             // Browser -> PTY.
             match ws.read() {
@@ -207,6 +247,7 @@ mod unix {
                                     Ok(pty) => {
                                         eprintln!("eve-pty-agent: session ouverte ({cols}x{rows})");
                                         session = Some(pty);
+                                        input_queue.clear();
                                     }
                                     Err(e) => {
                                         eprintln!("eve-pty-agent: spawn PTY impossible: {e}");
@@ -217,7 +258,16 @@ mod unix {
                         }
                         Ok(BrowserFrame::Input(data)) => {
                             if let Some(pty) = session.as_mut() {
-                                let _ = pty.write_input(&data);
+                                // File bornée, écriture non bloquante : un
+                                // PTY qui ne lit plus ne bloque ni Ctrl+C
+                                // (préservé en débordement) ni close.
+                                let dropped = input_queue.enqueue(&data);
+                                if dropped > 0 {
+                                    eprintln!(
+                                        "eve-pty-agent: entrée PTY saturée, {dropped} octets jetés (contrôle préservé)"
+                                    );
+                                }
+                                flush_input(pty, &mut input_queue);
                             }
                         }
                         Ok(BrowserFrame::Resize { cols, rows }) => {

@@ -98,6 +98,14 @@ impl PtySession {
         if rc != 0 {
             return Err(io::Error::last_os_error());
         }
+        // FD_CLOEXEC avant fork : ni master ni slave ne fuient dans le shell
+        // (dup2 vers 0/1/2 efface le flag sur les descripteurs standards).
+        unsafe {
+            libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
+            libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
+            let flags = libc::fcntl(master, libc::F_GETFL);
+            libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
 
         let pid = unsafe { libc::fork() };
         if pid < 0 {
@@ -144,12 +152,7 @@ impl PtySession {
                 libc::_exit(127);
             }
         }
-        unsafe {
-            libc::close(slave);
-            let flags = libc::fcntl(master, libc::F_GETFL);
-            libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK);
-            libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
-        }
+        unsafe { libc::close(slave) };
         Ok(Self {
             master,
             pid,
@@ -187,37 +190,22 @@ impl PtySession {
         rc > 0 && (pfd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
     }
 
-    pub fn write_input(&mut self, data: &[u8]) -> io::Result<()> {
-        let mut off = 0;
-        while off < data.len() {
-            let n = unsafe {
-                libc::write(
-                    self.master,
-                    data[off..].as_ptr() as *const _,
-                    data.len() - off,
-                )
-            };
-            if n > 0 {
-                off += n as usize;
-                continue;
-            }
-            let e = io::Error::last_os_error();
-            match e.raw_os_error() {
-                Some(libc::EINTR) => continue,
-                Some(libc::EAGAIN) => {
-                    // Buffer plein : attendre brièvement plutôt que perdre.
-                    let mut pfd = libc::pollfd {
-                        fd: self.master,
-                        events: libc::POLLOUT,
-                        revents: 0,
-                    };
-                    unsafe { libc::poll(&mut pfd, 1, 100) };
-                }
-                Some(libc::EIO) => return Ok(()), // shell parti
-                _ => return Err(e),
-            }
+    /// Écriture non bloquante : retourne le nombre d'octets acceptés
+    /// (0 si le buffer du PTY est plein). Ne bloque jamais l'appelant :
+    /// à lui de mettre le reste en file bornée (InputQueue).
+    pub fn try_write_input(&mut self, data: &[u8]) -> io::Result<usize> {
+        if data.is_empty() {
+            return Ok(0);
         }
-        Ok(())
+        let n = unsafe { libc::write(self.master, data.as_ptr() as *const _, data.len()) };
+        if n >= 0 {
+            return Ok(n as usize);
+        }
+        let e = io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::EAGAIN) | Some(libc::EINTR) => Ok(0),
+            _ => Err(e),
+        }
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
@@ -247,43 +235,214 @@ impl PtySession {
         }
     }
 
-    /// SIGHUP au groupe, délai de grâce, puis SIGKILL au groupe. Bloquant borné.
-    pub fn terminate(&mut self, grace: Duration) -> i32 {
-        if let Some(code) = self.try_wait() {
-            return code;
+    /// Groupes à signaler : groupe du shell + groupe au premier plan du
+    /// terminal (job control : chaque job foreground a son propre pgrp,
+    /// distinct de celui du shell). tcgetpgrp sur le master donne le
+    /// foreground du slave sous Linux ; inaccessible = shell seul.
+    fn process_groups(&self) -> Vec<libc::pid_t> {
+        let mut groups = vec![self.pid];
+        let fg = unsafe { libc::tcgetpgrp(self.master) };
+        if fg > 0 && fg != self.pid {
+            groups.push(fg);
         }
-        unsafe { libc::kill(-self.pid, libc::SIGHUP) };
+        groups
+    }
+
+    fn signal_groups(groups: &[libc::pid_t], sig: libc::c_int) {
+        for g in groups {
+            unsafe { libc::kill(-*g, sig) };
+        }
+    }
+
+    fn groups_alive(groups: &[libc::pid_t]) -> bool {
+        groups.iter().any(|g| {
+            let rc = unsafe { libc::kill(-*g, 0) };
+            rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        })
+    }
+
+    /// SIGHUP puis SIGKILL aux groupes shell + foreground, même si le shell
+    /// est déjà sorti (jobs restants dans son groupe ou au premier plan).
+    /// Limite honnête : un job d'arrière-plan dans son propre pgrp, ni
+    /// foreground ni groupe du shell, qui ignore SIGHUP ou a fait setsid,
+    /// peut survivre — voir spec. Bloquant borné (grâce + reap).
+    pub fn terminate(&mut self, grace: Duration) -> i32 {
+        let mut groups = self.process_groups();
+        Self::signal_groups(&groups, libc::SIGHUP);
         let deadline = Instant::now() + grace;
-        while Instant::now() < deadline {
-            if let Some(code) = self.try_wait() {
-                return code;
+        loop {
+            // Le foreground peut changer pendant la grâce (job qui sort,
+            // shell qui reprend la main) : suivre les nouveaux groupes.
+            for g in self.process_groups() {
+                if !groups.contains(&g) {
+                    groups.push(g);
+                    Self::signal_groups(&[g], libc::SIGHUP);
+                }
+            }
+            if self.try_wait().is_some() && !Self::groups_alive(&groups) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        unsafe { libc::kill(-self.pid, libc::SIGKILL) };
-        let mut status: libc::c_int = 0;
-        unsafe { libc::waitpid(self.pid, &mut status, 0) };
-        let code = if libc::WIFEXITED(status) {
-            libc::WEXITSTATUS(status)
-        } else if libc::WIFSIGNALED(status) {
-            128 + libc::WTERMSIG(status)
-        } else {
-            1
+        if self.exit_code.is_none() || Self::groups_alive(&groups) {
+            for g in self.process_groups() {
+                if !groups.contains(&g) {
+                    groups.push(g);
+                }
+            }
+            Self::signal_groups(&groups, libc::SIGKILL);
+        }
+        let code = match self.exit_code {
+            Some(code) => code,
+            None => {
+                let mut status: libc::c_int = 0;
+                let rc = unsafe { libc::waitpid(self.pid, &mut status, 0) };
+                let code = if rc == self.pid && libc::WIFEXITED(status) {
+                    libc::WEXITSTATUS(status)
+                } else if rc == self.pid && libc::WIFSIGNALED(status) {
+                    128 + libc::WTERMSIG(status)
+                } else {
+                    1
+                };
+                self.exit_code = Some(code);
+                code
+            }
         };
-        self.exit_code = Some(code);
+        // Laisser SIGKILL faire effet (borné) pour ne pas rendre la main
+        // avec des groupes encore vivants.
+        let kill_deadline = Instant::now() + Duration::from_secs(1);
+        while Self::groups_alive(&groups) && Instant::now() < kill_deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         code
     }
 }
 
 impl Drop for PtySession {
     fn drop(&mut self) {
+        // Même shell déjà sorti : tuer les groupes restants, puis reaper.
+        let groups = self.process_groups();
+        Self::signal_groups(&groups, libc::SIGKILL);
         if self.exit_code.is_none() {
-            unsafe {
-                libc::kill(-self.pid, libc::SIGKILL);
-                let mut status: libc::c_int = 0;
-                libc::waitpid(self.pid, &mut status, 0);
-            }
+            let mut status: libc::c_int = 0;
+            unsafe { libc::waitpid(self.pid, &mut status, 0) };
         }
         unsafe { libc::close(self.master) };
+    }
+}
+
+/// File d'entrée bornée vers le PTY. L'écriture master est non bloquante ;
+/// ce qui ne passe pas attend ici, plafonné. En débordement, le bulk est
+/// jeté mais les octets de contrôle (Ctrl+C, Ctrl+D, Ctrl+Z, Ctrl+\\) sont
+/// conservés : l'utilisateur garde toujours la main pour interrompre.
+pub struct InputQueue {
+    buf: Vec<u8>,
+    off: usize,
+}
+
+pub const INPUT_QUEUE_CAP: usize = 64 * 1024;
+const CONTROL_BYTES: [u8; 4] = [0x03, 0x04, 0x1a, 0x1c];
+const CONTROL_RESERVE: usize = 1024;
+
+impl Default for InputQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl InputQueue {
+    pub fn new() -> Self {
+        Self {
+            buf: Vec::new(),
+            off: 0,
+        }
+    }
+
+    pub fn pending_len(&self) -> usize {
+        self.buf.len() - self.off
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pending_len() == 0
+    }
+
+    pub fn pending(&self) -> &[u8] {
+        &self.buf[self.off..]
+    }
+
+    pub fn consume(&mut self, n: usize) {
+        self.off = (self.off + n).min(self.buf.len());
+        if self.off == self.buf.len() {
+            self.buf.clear();
+            self.off = 0;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.buf.clear();
+        self.off = 0;
+    }
+
+    /// Ajoute des données ; retourne le nombre d'octets jetés (débordement).
+    pub fn enqueue(&mut self, data: &[u8]) -> usize {
+        if self.off > 0 {
+            self.buf.drain(..self.off);
+            self.off = 0;
+        }
+        let space = INPUT_QUEUE_CAP.saturating_sub(self.buf.len());
+        if data.len() <= space {
+            self.buf.extend_from_slice(data);
+            return 0;
+        }
+        self.buf.extend_from_slice(&data[..space]);
+        let mut dropped = 0;
+        let mut kept_control = 0;
+        for b in &data[space..] {
+            if CONTROL_BYTES.contains(b) && kept_control < CONTROL_RESERVE {
+                self.buf.push(*b);
+                kept_control += 1;
+            } else {
+                dropped += 1;
+            }
+        }
+        dropped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_queue_bornee_controle_preserve() {
+        let mut q = InputQueue::new();
+        let bulk = vec![b'a'; INPUT_QUEUE_CAP];
+        assert_eq!(q.enqueue(&bulk), 0);
+        assert_eq!(q.pending_len(), INPUT_QUEUE_CAP);
+        // Pleine : le bulk est jeté, Ctrl+C passe quand même.
+        let mut more = vec![b'b'; 1000];
+        more.push(0x03);
+        more.extend_from_slice(b"echo x\n");
+        let dropped = q.enqueue(&more);
+        assert_eq!(dropped, 1000 + 7);
+        assert_eq!(q.pending()[INPUT_QUEUE_CAP], 0x03);
+        assert_eq!(q.pending_len(), INPUT_QUEUE_CAP + 1);
+    }
+
+    #[test]
+    fn input_queue_consume_et_reenqueue() {
+        let mut q = InputQueue::new();
+        q.enqueue(b"abcdef");
+        q.consume(2);
+        assert_eq!(q.pending(), b"cdef");
+        q.enqueue(b"gh");
+        assert_eq!(q.pending(), b"cdefgh");
+        q.consume(100);
+        assert!(q.is_empty());
+        q.enqueue(b"x");
+        assert_eq!(q.pending(), b"x");
     }
 }

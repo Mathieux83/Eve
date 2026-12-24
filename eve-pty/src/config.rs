@@ -1,6 +1,7 @@
 //! Configuration par environnement, partagée relay/agent.
 //! Le token n'est jamais loggué ni créé : absent ou vide = refus de démarrer.
 
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -57,6 +58,47 @@ pub fn idle_timeout() -> Duration {
     Duration::from_secs(secs)
 }
 
+/// Binds relay restreints : browser = loopback uniquement, agent = loopback
+/// ou tailnet (CGNAT 100.64.0.0/10, ULA Tailscale fd7a:115c:a1e0::/48).
+/// Un override hors de ces plages refuse le démarrage : le token est la
+/// seule barrière, pas d'exposition LAN/WAN par erreur de configuration.
+pub fn validate_bind(role: &str, bind: &str) -> Result<SocketAddr, String> {
+    let addr: SocketAddr = bind
+        .parse()
+        .map_err(|_| format!("bind {role} {bind} illisible (IP:port attendu)"))?;
+    let ip = addr.ip();
+    let tailnet = match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 100 && (64..=127).contains(&o[1])
+        }
+        IpAddr::V6(v6) => {
+            let seg = v6.segments();
+            seg[0] == 0xfd7a && seg[1] == 0x115c && seg[2] == 0xa1e0
+        }
+    };
+    let ok = ip.is_loopback() || (role == "agent" && tailnet);
+    if ok {
+        Ok(addr)
+    } else if role == "agent" {
+        Err(format!(
+            "bind agent {bind} refusé : loopback ou tailnet (100.64.0.0/10) uniquement"
+        ))
+    } else {
+        Err(format!("bind {role} {bind} refusé : loopback uniquement"))
+    }
+}
+
+/// Deadline handshake+auth relay (défaut 5 s), surcharge tests en ms.
+pub fn handshake_timeout() -> Duration {
+    std::env::var("EVE_PTY_HANDSHAKE_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(5))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,5 +116,19 @@ mod tests {
         std::env::set_var("EVE_PTY_TEST_ADDR", "127.0.0.1:2");
         assert_eq!(addr("EVE_PTY_TEST_ADDR", "127.0.0.1:1"), "127.0.0.1:2");
         std::env::remove_var("EVE_PTY_TEST_ADDR");
+    }
+
+    #[test]
+    fn binds_restraints_loopback_tailnet() {
+        assert!(validate_bind("browser", "127.0.0.1:8767").is_ok());
+        assert!(validate_bind("browser", "[::1]:8767").is_ok());
+        assert!(validate_bind("browser", "100.108.146.3:8767").is_err());
+        assert!(validate_bind("browser", "0.0.0.0:8767").is_err());
+        assert!(validate_bind("agent", "100.108.146.3:8768").is_ok());
+        assert!(validate_bind("agent", "127.0.0.1:8768").is_ok());
+        assert!(validate_bind("agent", "192.168.1.10:8768").is_err());
+        assert!(validate_bind("agent", "100.128.0.1:8768").is_err());
+        assert!(validate_bind("agent", "0.0.0.0:8768").is_err());
+        assert!(validate_bind("agent", "localhost:8768").is_err());
     }
 }

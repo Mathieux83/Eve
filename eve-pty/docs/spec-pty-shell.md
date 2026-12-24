@@ -24,14 +24,24 @@ Auth, première frame sous 5 s, sinon fermeture 1008 :
 ```
 
 - Rôle obligatoirement celui du listener (`browser` sur 127.0.0.1:8767,
-  `agent` sur 100.108.146.3:8768 ; binds surchargeables par env pour tests).
+  `agent` sur 100.108.146.3:8768 ; binds surchargeables par env pour tests,
+  mais restreints : browser loopback uniquement, agent loopback ou tailnet
+  100.64.0.0/10 — un override hors plage refuse le démarrage).
 - Token comparé en temps constant, lu dans un fichier dédié
   (`EVE_PTY_TOKEN_FILE` ; défauts `C:\Users\Public\eve-chat\pty-token.txt`
   et `~/workspace/eve-chat-v2/pty-token.txt`). Absent/vide = refus de
   démarrer, aucun token créé, jamais loggué.
 - Origin browser si présent : `http://127.0.0.1:5173` ou
-  `http://localhost:5173` uniquement.
+  `http://localhost:5173` uniquement ; header non-UTF8 = refus (1008).
 - Un agent, un browser max ; doublons fermés en 1008.
+- Anti-slowloris : thread par connexion dès l'accept, deadline totale de
+  handshake 5 s (watchdog, pas seulement par lecture), plafond de 16
+  connexions simultanées et de 60 tentatives d'auth par minute.
+- Canal de relais borné (64 frames par direction) : consommateur trop lent
+  = fermeture des deux côtés (backpressure), jamais de file sans limite.
+- Teardown par génération d'appariement : la notification de fin
+  (`close`/`agent_offline`) ne va qu'au pair de la même génération, jamais
+  à un pair reconnecté depuis.
 - Browser sans agent : `{"type":"error","error":"agent_offline"}` puis
   fermeture propre. Agent qui tombe : même erreur au browser, fermeture.
   Browser qui part : `{"type":"close"}` à l'agent (kill du PTY).
@@ -64,10 +74,19 @@ Frame invalide = fermeture 1008, rien n'est relayé.
   stdin/stdout/stderr, environnement nettoyé (HOME, USER, LOGNAME,
   TERM=xterm-256color, PATH, LANG=C.UTF-8, SHELL=/bin/bash),
   cwd `~/workspace` si présent sinon `~`, `exec bash -i`.
-- Sortie master → `output` base64 par chunks de 8 Kio ; `input` écrit au
-  master ; `resize` = `TIOCSWINSZ`.
-- `close` ou déconnexion : SIGHUP au groupe de processus, 2 s de grâce,
-  SIGKILL au groupe, `exit` avec le code (128+signal si tué).
+- Sortie master → `output` base64 par chunks de 8 Kio, drain borné par
+  tour de boucle (16 chunks) puis relecture WebSocket : une sortie continue
+  ne peut pas affamer Ctrl+C/`resize`/`close`. `input` passe par une file
+  bornée (64 Kio) et une écriture master non bloquante ; en débordement le
+  bulk est jeté mais les octets de contrôle (Ctrl+C/D/Z/\\) sont préservés.
+  `resize` = `TIOCSWINSZ`.
+- `close` ou déconnexion : SIGHUP aux groupes shell + foreground
+  (`tcgetpgrp` sur le master, si accessible), 2 s de grâce, SIGKILL aux
+  mêmes groupes, `exit` avec le code (128+signal si tué). Appliqué même si
+  le shell est déjà sorti (jobs restants dans son groupe ou au premier
+  plan). Limite honnête : un job d'arrière-plan dans son propre groupe,
+  ni foreground ni groupe du shell, qui ignore SIGHUP ou a fait `setsid`,
+  peut survivre — pas de garantie d'extinction de tout l'arbre.
 - Une session par connexion : après `exit`/`close`, l'agent ferme le
   WebSocket et se reconnecte.
 
