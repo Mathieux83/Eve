@@ -10,6 +10,11 @@
 //!   EVE_VM_AGENT_TOKEN       token en env (jamais loggé)
 //!   EVE_VM_AGENT_CLIENT_ID   défaut "agent-vm"
 //!   EVE_VM_AGENT_INTERVAL_S  défaut 3, borné 2..5
+//!   EVE_VM_AGENT_PROXY       optionnel host:port d'un proxy HTTP CONNECT
+//!                            (VM Eve : tunnel tailnet, TLS bout-en-bout,
+//!                            SNI/certificat depuis l'URL wss)
+//!   EVE_VM_AGENT_TARGET      optionnel host:port cible du CONNECT
+//!                            (défaut : host:port de l'URL)
 //! `--once` : collecte un snapshot, l'imprime en JSON, sort (mesure/preuve).
 #[cfg(not(unix))]
 fn main() {
@@ -27,6 +32,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 #[cfg(unix)]
 use std::time::Duration;
+#[cfg(unix)]
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[cfg(unix)]
 use tokio_tungstenite::tungstenite::Message;
 
@@ -117,6 +124,63 @@ async fn main() {
     }
 }
 
+/// Connexion WSS, directe ou via proxy HTTP CONNECT (opt-in env).
+/// Le TLS reste bout-en-bout : le proxy ne voit que le CONNECT,
+/// le certificat est validé pour le nom de l'URL wss.
+#[cfg(unix)]
+async fn connect_ws(
+    url: &str,
+) -> Result<
+    tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    String,
+> {
+    let Some(proxy) = env("EVE_VM_AGENT_PROXY") else {
+        let (ws, _) = tokio_tungstenite::connect_async(url)
+            .await
+            .map_err(|e| format!("connexion WSS: {e}"))?;
+        return Ok(ws);
+    };
+    let target = env("EVE_VM_AGENT_TARGET").unwrap_or_else(|| {
+        url.trim_start_matches("wss://")
+            .trim_start_matches("ws://")
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    });
+    let mut stream = tokio::net::TcpStream::connect(&proxy)
+        .await
+        .map_err(|e| format!("proxy CONNECT {proxy} injoignable: {e}"))?;
+    let req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
+    stream
+        .write_all(req.as_bytes())
+        .await
+        .map_err(|e| format!("proxy CONNECT écriture: {e}"))?;
+    let mut buf = Vec::new();
+    let mut byte = [0u8; 1];
+    while !buf.ends_with(b"\r\n\r\n") {
+        let n = stream
+            .read(&mut byte)
+            .await
+            .map_err(|e| format!("proxy CONNECT lecture: {e}"))?;
+        if n == 0 || buf.len() > 8192 {
+            return Err("proxy CONNECT: réponse tronquée ou trop longue".into());
+        }
+        buf.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&buf);
+    if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
+        let status = head.lines().next().unwrap_or("?");
+        return Err(format!("proxy CONNECT refusé: {status}"));
+    }
+    let (ws, _) = tokio_tungstenite::client_async_tls(url, stream)
+        .await
+        .map_err(|e| format!("connexion WSS via proxy: {e}"))?;
+    Ok(ws)
+}
+
 #[cfg(unix)]
 async fn run_session(
     url: &str,
@@ -125,9 +189,7 @@ async fn run_session(
     every: Duration,
     collector: &mut VmCollector,
 ) -> Result<(), String> {
-    let (mut ws, _) = tokio_tungstenite::connect_async(url)
-        .await
-        .map_err(|e| format!("connexion WSS: {e}"))?;
+    let mut ws = connect_ws(url).await?;
     let hello = Envelope::new(
         Kind::Control,
         "sys.hello",
