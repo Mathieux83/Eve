@@ -5,6 +5,7 @@
 use crate::auth::{AuthStore, Principal};
 use crate::config::Config;
 use crate::hub::Hub;
+use crate::monitor_pc::Collector;
 use crate::protocol::{
     reserved_stage, ApiError, Envelope, Kind, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
@@ -16,7 +17,7 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
@@ -33,6 +34,37 @@ pub struct AppState {
     pub shadow_error: RwLock<Option<String>>,
     /// Registre permanent étape 2 (runtime Core, D5), persisté en projection.
     pub registry: RwLock<Registry>,
+    /// Monitoring PC point 3.1 : collecteur + dernier push (cadence 2 s max).
+    pub monitor: Arc<Mutex<MonitorState>>,
+}
+
+/// État monitoring : deltas CPU du collecteur et cadence du push périodique.
+pub struct MonitorState {
+    collector: Collector,
+    last_push: Option<Instant>,
+}
+
+/// iPhone lecture seule : toute commande monitor refusée, lecture autorisée.
+fn iphone_monitor_error(principal: &Principal) -> ApiError {
+    ApiError::forbidden_scope("monitor:read").with_details(json!({
+        "reason": "iphone_read_only", "client_kind": principal.kind,
+        "required_scope": "monitor:read"
+    }))
+}
+
+/// Collecte un snapshot PC frais (FFI bloquant : spawn_blocking).
+async fn monitor_snapshot(state: &Arc<AppState>) -> Result<Value, ApiError> {
+    let monitor = state.monitor.clone();
+    tokio::task::spawn_blocking(move || monitor.lock().unwrap().collector.snapshot())
+        .await
+        .map_err(|e| {
+            ApiError::new("internal", "Collecte monitoring interrompue")
+                .with_details(json!({ "cause": e.to_string() }))
+        })?
+        .map_err(|e| {
+            ApiError::new("internal", "Collecte monitoring PC échouée")
+                .with_details(json!({ "cause": e }))
+        })
 }
 
 impl AppState {
@@ -70,6 +102,10 @@ impl AppState {
             shadow: RwLock::new(None),
             shadow_error: RwLock::new(None),
             registry: RwLock::new(registry),
+            monitor: Arc::new(Mutex::new(MonitorState {
+                collector: Collector::default(),
+                last_push: None,
+            })),
         });
         // Échec initial journalisé par persist_registry, jamais silencieux.
         let _ = state.persist_registry();
@@ -335,6 +371,37 @@ pub async fn start(state: Arc<AppState>) -> Result<Vec<SocketAddr>, String> {
         });
     }
     crate::hub::spawn_coalescer(state.hub.clone());
+    // Monitoring PC point 3.1 : collecte 2 s uniquement si un abonné monitor
+    // est présent, push éphémère coalescé 150 ms, jamais journalisé.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if !state.hub.has_channel_subscribers("monitor") {
+                    continue;
+                }
+                {
+                    let mut monitor = state.monitor.lock().unwrap();
+                    if monitor
+                        .last_push
+                        .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+                    {
+                        continue;
+                    }
+                    monitor.last_push = Some(Instant::now());
+                }
+                match monitor_snapshot(&state).await {
+                    Ok(snap) => state.hub.publish_coalesced_ephemeral(state.hub.event(
+                        "monitor.pc_snapshot",
+                        "monitor",
+                        snap,
+                    )),
+                    Err(e) => log(&format!("monitoring PC périodique échoué : {e}")),
+                }
+            }
+        });
+    }
     Ok(addrs)
 }
 
@@ -650,7 +717,23 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             let typ = body.get("type").and_then(|v| v.as_str()).unwrap_or("");
             let command_id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
             let payload = body.get("payload").cloned().unwrap_or(json!({}));
-            if !typ.starts_with("agents.") {
+            if typ.starts_with("monitor.") {
+                // Commande monitor point 3.1 : lecture déguisée, scope
+                // monitor:read, iPhone toujours refusé (lecture seule).
+                if principal.kind == "iphone" {
+                    Err(iphone_monitor_error(&principal))
+                } else if typ == "monitor.pc_snapshot" {
+                    match principal.require("monitor:read") {
+                        Ok(()) => monitor_snapshot(state).await,
+                        Err(e) => Err(e),
+                    }
+                } else {
+                    Err(match reserved_stage(typ) {
+                        Some(stage) => ApiError::not_implemented(stage),
+                        None => ApiError::new("validation_failed", "Type de commande inconnu"),
+                    })
+                }
+            } else if !typ.starts_with("agents.") {
                 Err(match reserved_stage(typ) {
                     Some(stage) => ApiError::not_implemented(stage),
                     None => ApiError::new("validation_failed", "Type de commande inconnu"),
@@ -683,6 +766,24 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                 .with_details(json!({"stage": 2})),
         )
         .await;
+        return;
+    }
+    if matches!(path, "/api/monitor/pc" | "/api/v1/monitor/pc") {
+        // Snapshot PC frais point 3.1, scope monitor:read (iPhone lecture OK).
+        let result = match principal.require("monitor:read") {
+            Ok(()) => monitor_snapshot(state).await,
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(body) => write_json(stream, 200, &body).await,
+            Err(e) => {
+                log(&format!(
+                    "refus HTTP {} client {}: {}",
+                    path, principal.client_id, e.code
+                ));
+                write_error(stream, &e).await;
+            }
+        }
         return;
     }
     let result: Result<Value, ApiError> = {
@@ -877,10 +978,17 @@ async fn ws_session<S>(
                 .collect()
         })
         .unwrap_or_else(|| vec!["sys".into()]);
-    // Un client ne reçoit que les canaux de ses scopes (§5.3).
+    // Un client ne reçoit que les canaux de ses scopes (§5.3) :
+    // agents -> agents:read, monitor -> monitor:read (point 3.1).
+    let monitor_denied =
+        requested.iter().any(|c| c == "monitor") && principal.require("monitor:read").is_err();
     let channels: Vec<String> = requested
         .into_iter()
-        .filter(|c| c == "sys" || (c == "agents" && principal.require("agents:read").is_ok()))
+        .filter(|c| {
+            c == "sys"
+                || (c == "agents" && principal.require("agents:read").is_ok())
+                || (c == "monitor" && principal.require("monitor:read").is_ok())
+        })
         .collect();
     let channels = if channels.is_empty() {
         vec!["sys".to_string()]
@@ -912,6 +1020,19 @@ async fn ws_session<S>(
     if !send_env(&mut sink, &welcome).await {
         state.hub.unsubscribe(sub.id);
         return;
+    }
+    if monitor_denied {
+        send_error(
+            &mut sink,
+            &ApiError::forbidden_scope("monitor:read"),
+            Some(&hello_env),
+        )
+        .await;
+    }
+    if channels.iter().any(|c| c == "monitor") {
+        // Le snapshot initial ci-dessous compte pour la cadence 2 s :
+        // pas de push périodique collé juste derrière.
+        state.monitor.lock().unwrap().last_push = Some(Instant::now());
     }
     // Resync : replay si couvert, sinon resync_required + snapshot (§5.3).
     let last_seq = hello_env
@@ -957,6 +1078,22 @@ async fn ws_session<S>(
         let mut env = Envelope::new(Kind::Event, "agents.snapshot", "agents", "eve-core", snap);
         env.seq = Some(state.hub.head_seq());
         let _ = send_env(&mut sink, &env).await;
+    }
+    // Snapshot initial monitoring (point 3.1) puis push périodique serveur.
+    if channels.iter().any(|c| c == "monitor") {
+        match monitor_snapshot(&state).await {
+            Ok(snap) => {
+                let env = Envelope::new(
+                    Kind::Event,
+                    "monitor.pc_snapshot",
+                    "monitor",
+                    "eve-core",
+                    snap,
+                );
+                let _ = send_env(&mut sink, &env).await;
+            }
+            Err(e) => send_error(&mut sink, &e, None).await,
+        }
     }
     let _ = state.hub.publish(state.hub.event(
         "sys.presence_changed",
@@ -1047,6 +1184,42 @@ async fn ws_session<S>(
                                         let _ = send_env(&mut sink, &snap_env).await;
                                     }
                                 }
+                            }
+                            continue;
+                        }
+                        if env.typ.starts_with("monitor.") && env.kind == Kind::Command {
+                            // Point 3.1 : iPhone lecture seule, sinon scope
+                            // monitor:read ; vm_snapshot reste réservé étape 3.
+                            if principal.kind == "iphone" {
+                                send_error(&mut sink, &iphone_monitor_error(&principal), Some(&env)).await;
+                            } else if env.typ == "monitor.pc_snapshot" {
+                                match principal.require("monitor:read") {
+                                    Ok(()) => {
+                                        state.monitor.lock().unwrap().last_push =
+                                            Some(Instant::now());
+                                        match monitor_snapshot(&state).await {
+                                            Ok(snap) => {
+                                                let mut resp = Envelope::new(
+                                                    Kind::Response,
+                                                    "monitor.pc_snapshot",
+                                                    "monitor",
+                                                    "eve-core",
+                                                    snap,
+                                                );
+                                                resp.correlation_id = Some(env.id.clone());
+                                                if !send_env(&mut sink, &resp).await { break; }
+                                            }
+                                            Err(e) => send_error(&mut sink, &e, Some(&env)).await,
+                                        }
+                                    }
+                                    Err(e) => send_error(&mut sink, &e, Some(&env)).await,
+                                }
+                            } else {
+                                let err = match reserved_stage(&env.typ) {
+                                    Some(stage) => ApiError::not_implemented(stage),
+                                    None => ApiError::new("validation_failed", "Type inconnu"),
+                                };
+                                send_error(&mut sink, &err, Some(&env)).await;
                             }
                             continue;
                         }
