@@ -17,10 +17,13 @@ eve-pty-agent   (VM Linux)       PTY réel (openpty/fork/setsid), bash -i
 ```
 
 - Un agent et un browser maximum ; les doublons sont refusés (fermeture 1008).
-- Anti-slowloris/backpressure : thread par connexion, deadline totale de
-  handshake 5 s, plafond 16 connexions / 60 auth par minute, canal de relais
-  borné (64 frames/direction, fermeture si plein), teardown notifié au seul
-  pair de la même génération d'appariement.
+- Anti-slowloris/backpressure : thread par connexion propriétaire de son
+  WebSocket (socket non bloquant, writer prioritaire, aucun mutex WS),
+  deadline totale de handshake 5 s, plafond 16 connexions / 60 auth par
+  minute, canaux de relais bornés (256 frames data + 16 contrôle par
+  direction ; canal plein = backpressure vers l'émetteur, jamais de
+  fermeture sous flood si le browser lit, contrôle browser prioritaire),
+  teardown notifié au seul pair de la même génération d'appariement.
 - Agent : drain de sortie borné par tour (Ctrl+C jamais affamé par un flot
   continu), file d'entrée bornée 64 Kio en écriture non bloquante (octets de
   contrôle préservés en débordement), terminate SIGHUP→SIGKILL sur les

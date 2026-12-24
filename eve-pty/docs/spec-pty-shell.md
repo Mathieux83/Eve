@@ -37,8 +37,14 @@ Auth, première frame sous 5 s, sinon fermeture 1008 :
 - Anti-slowloris : thread par connexion dès l'accept, deadline totale de
   handshake 5 s (watchdog, pas seulement par lecture), plafond de 16
   connexions simultanées et de 60 tentatives d'auth par minute.
-- Canal de relais borné (64 frames par direction) : consommateur trop lent
-  = fermeture des deux côtés (backpressure), jamais de file sans limite.
+- Canaux de relais bornés par direction (256 frames data, 16 frames
+  contrôle) : consommateur lent = backpressure (lecture de la source
+  suspendue, producteur throttlé par TCP), jamais de file sans limite ni
+  de fermeture sous flood tant que le browser lit. Un thread par
+  connexion, propriétaire de son WebSocket non bloquant, writer
+  prioritaire à chaque tour (contrôle, data bornée, lecture bornée) :
+  open/resize/close/Ctrl+C du browser passent par le canal contrôle et
+  ne font jamais la queue derrière un flood de sortie.
 - Teardown par génération d'appariement : la notification de fin
   (`close`/`agent_offline`) ne va qu'au pair de la même génération, jamais
   à un pair reconnecté depuis.

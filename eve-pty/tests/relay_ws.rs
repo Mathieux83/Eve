@@ -4,6 +4,8 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -249,9 +251,11 @@ fn plafond_connexions_refuse_au_dela() {
 }
 
 #[test]
-fn backpressure_canal_plein_ferme_la_session() {
-    // Agent qui inonde, browser qui ne lit pas : le canal borné se remplit
-    // et le relay ferme la session au lieu d'empiler sans limite.
+fn backpressure_browser_en_pause_throttle_puis_reprend() {
+    // Agent qui inonde, browser qui ne lit pas : le canal borné se
+    // remplit et l'agent est throttlé (backpressure TCP), sans
+    // fermeture ni file sans limite. Quand le browser reprend, le
+    // drainage repart et Ctrl+C traverse toujours.
     let relay = start_relay();
     let mut agent = connect(&relay.agent);
     auth(&mut agent, "agent", TOKEN);
@@ -260,40 +264,246 @@ fn backpressure_canal_plein_ferme_la_session() {
     auth(&mut browser, "browser", TOKEN);
     assert_eq!(next(&mut browser).unwrap(), r#"{"type":"auth_ok"}"#);
 
-    // Frames output valides ~56 Kio de texte, en rafale sans lire côté browser.
+    // Frames output valides ~56 Kio de texte, plafond très au-delà de
+    // tout ce que les buffers (canal 256 + TCP) peuvent absorber.
     let frame = format!(
         r#"{{"type":"output","data_b64":"{}"}}"#,
-        "QQ==".repeat(14_000)
+        "QUFB".repeat(14_000)
     );
-    let flood = std::thread::spawn(move || {
-        for _ in 0..400 {
+    let flood = spawn_flood_agent(agent, frame, 2_000);
+
+    // Browser en pause : le compteur d'envoi agent doit se stabiliser
+    // bien avant le plafond (producteur throttlé, pas session fermée).
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut last_sent = 0usize;
+    let mut stable_since = Instant::now();
+    loop {
+        let sent = flood.sent.load(Ordering::SeqCst);
+        if sent != last_sent {
+            last_sent = sent;
+            stable_since = Instant::now();
+        }
+        if sent > 0 && stable_since.elapsed() > Duration::from_millis(700) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "agent jamais throttlé : {sent} frames envoyées browser en pause"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        last_sent < 2_000,
+        "toutes les frames absorbées sans borne : {last_sent}"
+    );
+
+    // Reprise du browser : drainage, puis Ctrl+C pendant que l'agent
+    // inonde encore.
+    let reader = spawn_browser_reader(browser);
+    wait_received(&reader, 100);
+    let received_before_ctrl = reader.received.load(Ordering::SeqCst);
+    let _ = reader.ctrl_tx.send(());
+
+    let (received, saw_exit, saw_close) = reader.handle.join().unwrap();
+    let (sent, input_received) = flood.handle.join().unwrap();
+    assert!(
+        received_before_ctrl >= 100,
+        "drainage non repris : {received_before_ctrl} frames reçues"
+    );
+    assert!(
+        input_received,
+        "Ctrl+C perdu après pause browser : {sent} envoyées, {received} reçues"
+    );
+    assert!(saw_exit, "exit agent non reçu par le browser");
+    assert!(!saw_close, "session fermée par la backpressure");
+}
+
+/// Frame output de la taille d'un chunk PTY agent (8 Kio -> ~11 Kio base64).
+fn output_frame_8k() -> String {
+    format!(
+        r#"{{"type":"output","data_b64":"{}"}}"#,
+        "QUFB".repeat(2_730)
+    )
+}
+
+const CTRL_C_FRAME: &str = r#"{"type":"input","data_b64":"Aw=="}"#;
+
+struct FloodAgent {
+    handle: std::thread::JoinHandle<(usize, bool)>,
+    sent: Arc<AtomicUsize>,
+}
+
+/// Agent qui inonde le relay de frames output (comme `yes`) jusqu'à
+/// recevoir le Ctrl+C du browser, puis envoie `exit`. Relit son socket
+/// entre les salves pour capter l'input pendant le flood.
+fn spawn_flood_agent(mut agent: Ws, frame: String, cap: usize) -> FloodAgent {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let sent_counter = sent.clone();
+    let handle = std::thread::spawn(move || {
+        let _ = agent
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(1)));
+        let deadline = Instant::now() + Duration::from_secs(25);
+        let mut input_received = false;
+        let mut n = 0usize;
+        while n < cap && Instant::now() < deadline {
             if agent.send(Message::text(frame.clone())).is_err() || agent.flush().is_err() {
                 break;
             }
-        }
-        agent
-    });
-    // Le browser finit par recevoir une fermeture (après drainage des
-    // buffers), pas 400 frames puis le silence.
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let mut received = 0usize;
-    loop {
-        assert!(Instant::now() < deadline, "pas de fermeture backpressure");
-        match browser.read() {
-            Ok(Message::Text(_)) => received += 1,
-            Ok(Message::Close(_)) => break,
-            Ok(_) => {}
-            Err(tungstenite::Error::Io(e))
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                continue
+            n += 1;
+            sent_counter.store(n, Ordering::SeqCst);
+            // Relire l'input entre les salves : c'est le Ctrl+C qui doit
+            // traverser pendant que le flood est encore en cours.
+            if n.is_multiple_of(64) {
+                match agent.read() {
+                    Ok(Message::Text(t)) if t.as_str() == CTRL_C_FRAME => {
+                        input_received = true;
+                        break;
+                    }
+                    Ok(Message::Close(_)) => break,
+                    Ok(_) => {}
+                    Err(tungstenite::Error::Io(e))
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) => {}
+                    Err(_) => break,
+                }
             }
-            Err(_) => break, // coupé net = fermeture aussi
         }
+        if input_received {
+            let _ = agent.send(Message::text(r#"{"type":"exit","code":130}"#.to_string()));
+            let _ = agent.flush();
+        }
+        (n, input_received)
+    });
+    FloodAgent { handle, sent }
+}
+
+struct BrowserReader {
+    handle: std::thread::JoinHandle<(usize, bool, bool)>,
+    received: Arc<AtomicUsize>,
+    done: Arc<AtomicBool>,
+    ctrl_tx: mpsc::Sender<()>,
+}
+
+/// Browser qui lit activement (comme xterm) et envoie Ctrl+C quand le
+/// test le lui demande, sans cesser de drainer la sortie.
+fn spawn_browser_reader(mut browser: Ws) -> BrowserReader {
+    let received = Arc::new(AtomicUsize::new(0));
+    let done = Arc::new(AtomicBool::new(false));
+    let (ctrl_tx, ctrl_rx) = mpsc::channel::<()>();
+    let received_counter = received.clone();
+    let done_flag = done.clone();
+    let handle = std::thread::spawn(move || {
+        let _ = browser
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(2)));
+        let deadline = Instant::now() + Duration::from_secs(25);
+        let mut count = 0usize;
+        let mut saw_exit = false;
+        let mut saw_close = false;
+        let mut ctrl_sent = false;
+        while Instant::now() < deadline {
+            if !ctrl_sent && ctrl_rx.try_recv().is_ok() {
+                ctrl_sent = true;
+                if browser
+                    .send(Message::text(CTRL_C_FRAME.to_string()))
+                    .is_err()
+                    || browser.flush().is_err()
+                {
+                    saw_close = true;
+                    break;
+                }
+            }
+            match browser.read() {
+                Ok(Message::Text(t)) => {
+                    if t.starts_with(r#"{"type":"output""#) {
+                        count += 1;
+                        received_counter.store(count, Ordering::SeqCst);
+                    } else if t.starts_with(r#"{"type":"exit""#) {
+                        saw_exit = true;
+                        break;
+                    } else if t.starts_with(r#"{"type":"error""#) {
+                        saw_close = true;
+                        break;
+                    }
+                }
+                Ok(Message::Close(_)) => {
+                    saw_close = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e))
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(_) => {
+                    saw_close = true;
+                    break;
+                }
+            }
+        }
+        done_flag.store(true, Ordering::SeqCst);
+        (count, saw_exit, saw_close)
+    });
+    BrowserReader {
+        handle,
+        received,
+        done,
+        ctrl_tx,
     }
-    assert!(received < 400, "toutes les frames relayées sans borne");
-    let _ = flood.join();
+}
+
+/// Attend que le browser ait reçu `target` frames output (ou que son
+/// lecteur se termine : fermeture, erreur, deadline).
+fn wait_received(reader: &BrowserReader, target: usize) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while reader.received.load(Ordering::SeqCst) < target
+        && !reader.done.load(Ordering::SeqCst)
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn flood_agent_lecteur_actif_ctrl_c_transmis() {
+    // Régression famine writer : `yes` côté agent, browser qui lit
+    // activement. Le relay ne doit ni fermer la session (canal plein)
+    // ni perdre le Ctrl+C envoyé pendant le flood.
+    let relay = start_relay();
+    let mut agent = connect(&relay.agent);
+    auth(&mut agent, "agent", TOKEN);
+    assert_eq!(next(&mut agent).unwrap(), r#"{"type":"auth_ok"}"#);
+    let mut browser = connect(&relay.browser);
+    auth(&mut browser, "browser", TOKEN);
+    assert_eq!(next(&mut browser).unwrap(), r#"{"type":"auth_ok"}"#);
+
+    let flood = spawn_flood_agent(agent, output_frame_8k(), 100_000);
+    let reader = spawn_browser_reader(browser);
+
+    // Flood bien engagé (>> ancien canal de 64) avant d'envoyer Ctrl+C.
+    wait_received(&reader, 500);
+    let received_before_ctrl = reader.received.load(Ordering::SeqCst);
+    let _ = reader.ctrl_tx.send(());
+
+    let (received, saw_exit, saw_close) = reader.handle.join().unwrap();
+    let (sent, input_received) = flood.handle.join().unwrap();
+    assert!(
+        received_before_ctrl >= 500,
+        "flood interrompu avant Ctrl+C : {received_before_ctrl} frames reçues, \
+         {sent} envoyées, close={saw_close}"
+    );
+    assert!(
+        input_received,
+        "Ctrl+C perdu pendant le flood : {sent} frames envoyées, {received} reçues"
+    );
+    assert!(saw_exit, "exit agent non reçu par le browser");
+    assert!(!saw_close, "session fermée par le relay pendant le flood");
+    assert!(
+        sent < 100_000,
+        "l'agent a atteint le plafond sans recevoir Ctrl+C"
+    );
 }

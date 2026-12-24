@@ -177,6 +177,27 @@ pub fn parse_browser_frame(text: &str) -> Result<BrowserFrame, String> {
     })
 }
 
+/// Frame browser prioritaire dans le relay : contrôle de session
+/// (open/resize/close) ou input contenant Ctrl+C (0x03). Ces frames
+/// passent par le canal contrôle et ne font jamais la queue derrière
+/// un flood de sortie ni derrière de l'input ordinaire en attente.
+/// À n'appeler qu'après `validate_forward` (frame déjà valide).
+pub fn is_priority_frame(text: &str, from: Role) -> bool {
+    if from != Role::Browser {
+        return false;
+    }
+    let Ok(v) = parse(text) else {
+        return false;
+    };
+    match kind(&v) {
+        Ok("open" | "resize" | "close") => true,
+        Ok("input") => data_b64(&v)
+            .map(|data| data.contains(&0x03))
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
 pub fn auth_ok_frame() -> String {
     r#"{"type":"auth_ok"}"#.to_string()
 }
@@ -321,6 +342,37 @@ mod tests {
         );
         assert!(big.len() > MAX_FRAME);
         assert!(validate_forward(&big, Role::Browser).is_err());
+    }
+
+    #[test]
+    fn frames_browser_prioritaires() {
+        for f in [
+            r#"{"type":"open","cols":80,"rows":24}"#,
+            r#"{"type":"resize","cols":120,"rows":40}"#,
+            r#"{"type":"close"}"#,
+            // Ctrl+C seul (0x03) et au milieu d'un collage.
+            r#"{"type":"input","data_b64":"Aw=="}"#,
+            r#"{"type":"input","data_b64":"YQNi"}"#,
+        ] {
+            assert!(is_priority_frame(f, Role::Browser), "{f}");
+        }
+        for f in [
+            r#"{"type":"input","data_b64":"bHMK"}"#,
+            r#"{"type":"input","data_b64":""}"#,
+            r#"{"type":"output","data_b64":"aGVsbG8="}"#,
+            "pas du json",
+        ] {
+            assert!(!is_priority_frame(f, Role::Browser), "{f}");
+        }
+        // Côté agent, tout reste data : l'ordre output -> exit est préservé.
+        assert!(!is_priority_frame(
+            r#"{"type":"exit","code":0}"#,
+            Role::Agent
+        ));
+        assert!(!is_priority_frame(
+            r#"{"type":"error","error":"pty_failed"}"#,
+            Role::Agent
+        ));
     }
 
     #[test]
