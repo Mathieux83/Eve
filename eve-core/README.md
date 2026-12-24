@@ -137,6 +137,8 @@ dossiers VM (`PROFILE.md`/`HISTORY.md` générés, jamais source concurrente).
 Écart seed/Core : signalé dans health `registry.divergences`, jamais corrigé
 en silence (D5).
 
+Skills du seed resynchronisés au complet (25 déc. 2026) : 93 noms réels uniques = 93 dossiers ~/workspace/custom-skills, 0 manquant ; les 2 chaînes descriptives Eve (	ransversal_access, user_invoked_condition) sont des notes, pas des skills. Seed local privé uniquement, jamais artefact partagé/publié : il inclut les noms cargo-fuzz et harness-writing (Trail of Bits, CC BY-SA 4.0, usage privé décision Mathieux 25/12/2026), noms seuls sans aucun contenu Trail of Bits ; ne pas publier/partager un artefact contenant le contenu de ces skills sans re-décision explicite sur la licence.
+
 ```powershell
 $env:EVE_CORE_BIND = "127.0.0.1,100.108.146.3"
 $env:EVE_CORE_DATA_DIR = "C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data"
