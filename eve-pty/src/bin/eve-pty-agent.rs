@@ -2,6 +2,36 @@
 //! proxy Tailscale (même route que eve-bridge), PTY bash réel par session.
 //! Une session par connexion WebSocket ; reconnect avec backoff.
 
+#[cfg(any(unix, test))]
+use std::time::Duration;
+
+/// Timeout de lecture WS de l'agent selon l'état : session ouverte = 2 ms
+/// (l'écho PTY n'est relu qu'après ce timeout ; 20 ms ajoutaient ~20 ms à
+/// chaque caractère, mesuré), drain saturé (flood) = 1 ms pour garder le
+/// débit, pas de session = 20 ms (rien à afficher, CPU épargné).
+#[cfg(any(unix, test))]
+fn ws_read_timeout(session_open: bool, drain_saturated: bool) -> Duration {
+    if drain_saturated {
+        Duration::from_millis(1)
+    } else if session_open {
+        Duration::from_millis(2)
+    } else {
+        Duration::from_millis(20)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_ws_session_ouverte_court() {
+        assert_eq!(ws_read_timeout(true, false), Duration::from_millis(2));
+        assert_eq!(ws_read_timeout(true, true), Duration::from_millis(1));
+        assert_eq!(ws_read_timeout(false, false), Duration::from_millis(20));
+    }
+}
+
 #[cfg(not(unix))]
 fn main() -> std::process::ExitCode {
     eprintln!("eve-pty-agent: Unix uniquement (PTY libc) — rien à lancer sur cet OS");
@@ -41,6 +71,9 @@ mod unix {
     fn connect_tcp(target: &str) -> Result<TcpStream, String> {
         if std::env::var("EVE_PTY_DIRECT").as_deref() == Ok("1") {
             let s = TcpStream::connect(target).map_err(|e| format!("connexion directe: {e}"))?;
+            // Nagle off : petites frames interactives, le delayed-ACK du
+            // tunnel ne doit pas les retenir (relay le fait déjà côté PC).
+            let _ = s.set_nodelay(true);
             return Ok(s);
         }
         let proxy_env =
@@ -68,6 +101,8 @@ mod unix {
             .unwrap_or(3130);
         let mut stream = TcpStream::connect((proxy_host.as_str(), proxy_port))
             .map_err(|e| format!("connexion proxy: {e}"))?;
+        // Nagle off avant le CONNECT : même raison que le chemin direct.
+        let _ = stream.set_nodelay(true);
         stream
             .set_read_timeout(Some(Duration::from_secs(30)))
             .map_err(|e| e.to_string())?;
@@ -222,14 +257,11 @@ mod unix {
                 // Entrée en attente vers le PTY, non bloquante.
                 flush_input(pty, &mut input_queue);
             }
-            // Si le drain a saturé son quota, il reste de la sortie : ne
-            // bloquer que brièvement sur le WS pour garder le débit, tout
-            // en relisant l'entrée entre chaque salve de chunks.
-            let want_timeout = if drained >= DRAIN_CHUNKS_PER_TURN {
-                Duration::from_millis(1)
-            } else {
-                Duration::from_millis(20)
-            };
+            // Timeout WS selon l'état (voir ws_read_timeout) : session
+            // ouverte = 2 ms pour relire l'écho PTY sans attendre 20 ms,
+            // drain saturé = 1 ms (débit flood), sans session = 20 ms.
+            let want_timeout =
+                super::ws_read_timeout(session.is_some(), drained >= DRAIN_CHUNKS_PER_TURN);
             if want_timeout != ws_timeout {
                 ws_timeout = want_timeout;
                 let _ = ws.get_ref().set_read_timeout(Some(ws_timeout));
@@ -302,6 +334,23 @@ mod unix {
         if let Some(mut pty) = session.take() {
             let code = pty.terminate(Duration::from_secs(2));
             eprintln!("eve-pty-agent: connexion coupée, session tuée (exit {code})");
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::net::TcpListener;
+
+        #[test]
+        fn connect_tcp_direct_active_nodelay() {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap().to_string();
+            std::env::set_var("EVE_PTY_DIRECT", "1");
+            let stream = connect_tcp(&addr);
+            std::env::remove_var("EVE_PTY_DIRECT");
+            let stream = stream.expect("connexion directe locale");
+            assert!(stream.nodelay().unwrap(), "TCP_NODELAY doit être actif");
         }
     }
 

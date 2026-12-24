@@ -905,7 +905,34 @@ fn accept_loop(listener: TcpListener, role: Role, shared: Arc<Shared>) {
     }
 }
 
+/// Résolution timer Windows à 1 ms pour ce processus : les boucles de
+/// poll dorment POLL_SLEEP (1 ms) quand un tour n'avance pas, et chaque
+/// aller-retour traverse deux de ces attentes (un thread par connexion).
+/// Mesuré sur le PC (24/12/2026) : sleep(1 ms) réel médian 1,5 ms quand
+/// la résolution système est à 0,5 ms, mais le défaut Windows est
+/// 15,625 ms — sans cet appel, la latence du relay dépend des autres
+/// applications qui relèvent la résolution. timeBeginPeriod est
+/// par-processus depuis Windows 10 2004 ; pas de timeEndPeriod, l'OS
+/// restaure à la sortie du processus.
+#[cfg(windows)]
+fn raise_timer_resolution() {
+    #[link(name = "winmm")]
+    extern "system" {
+        fn timeBeginPeriod(u_period: u32) -> u32;
+    }
+    let rc = unsafe { timeBeginPeriod(1) };
+    if rc != 0 {
+        eprintln!(
+            "eve-pty-relay: timeBeginPeriod(1) refusé (rc={rc}), poll à la résolution système"
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn raise_timer_resolution() {}
+
 fn main() -> ExitCode {
+    raise_timer_resolution();
     let token = match config::read_token() {
         Ok(t) => t,
         Err(e) => {
@@ -1026,6 +1053,13 @@ mod tests {
         let bad = HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap();
         assert_eq!(parse_origin(Some(&bad)), Origin::Invalid);
         assert!(!origin_ok(&parse_origin(Some(&bad))));
+    }
+
+    #[test]
+    fn raise_timer_resolution_idempotent() {
+        // Ne doit ni paniquer ni échouer le démarrage, appels répétés compris.
+        raise_timer_resolution();
+        raise_timer_resolution();
     }
 
     #[test]
