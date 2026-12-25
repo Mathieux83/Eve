@@ -338,23 +338,6 @@ mod unix {
         }
     }
 
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use std::net::TcpListener;
-
-        #[test]
-        fn connect_tcp_direct_active_nodelay() {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap().to_string();
-            std::env::set_var("EVE_PTY_DIRECT", "1");
-            let stream = connect_tcp(&addr);
-            std::env::remove_var("EVE_PTY_DIRECT");
-            let stream = stream.expect("connexion directe locale");
-            assert!(stream.nodelay().unwrap(), "TCP_NODELAY doit être actif");
-        }
-    }
-
     pub fn main() -> ExitCode {
         let token = match config::read_token() {
             Ok(t) => t,
@@ -378,6 +361,23 @@ mod unix {
             eprintln!("eve-pty-agent: reconnexion dans {} s", backoff.as_secs());
             std::thread::sleep(backoff);
             backoff = (backoff * 2).min(Duration::from_secs(30));
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::net::TcpListener;
+
+        #[test]
+        fn connect_tcp_direct_active_nodelay() {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap().to_string();
+            std::env::set_var("EVE_PTY_DIRECT", "1");
+            let stream = connect_tcp(&addr);
+            std::env::remove_var("EVE_PTY_DIRECT");
+            let stream = stream.expect("connexion directe locale");
+            assert!(stream.nodelay().unwrap(), "TCP_NODELAY doit être actif");
         }
     }
 }
