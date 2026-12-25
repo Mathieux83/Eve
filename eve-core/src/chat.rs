@@ -382,8 +382,12 @@ impl Chat {
             return Err(bad("trop de pièces jointes (5 max)"));
         }
         for id in &attachment_ids {
-            if !self.attachments.contains_key(id) {
-                return Err(bad("attachment_id inconnu (upload API d'abord)"));
+            // Propriete : seule une piece uploadee par le meme auteur
+            // peut etre referencee (iphone/dashboard = mathieux, eve
+            // separee) ; meme erreur qu'un id inconnu, pas d'oracle.
+            match self.attachments.get(id) {
+                Some(meta) if meta.uploaded_by == author => {}
+                _ => return Err(bad("attachment_id inconnu (upload API d'abord)")),
             }
         }
         let id = opt_str(payload, "id").unwrap_or_else(new_ulid);
@@ -666,5 +670,26 @@ mod tests {
         assert_eq!(author_for_kind("dashboard-pc"), Some("mathieux"));
         assert_eq!(author_for_kind("agent-vm"), Some("eve"));
         assert_eq!(author_for_kind("inconnu"), None);
+    }
+
+    #[test]
+    fn piece_jointe_propriete_auteur_seul() {
+        let mut chat = Chat::default();
+        chat.attachments.insert(
+            "f-eve".into(),
+            AttachmentMeta {
+                file_id: "f-eve".into(),
+                filename: "n.txt".into(),
+                content_type: "text/plain".into(),
+                size: 1,
+                sha256: "x".into(),
+                uploaded_by: "eve".into(),
+                uploaded_at: "2026-12-25T00:00:00Z".into(),
+            },
+        );
+        let payload = json!({"text": "vol", "attachment_ids": ["f-eve"]});
+        assert!(chat.post("mathieux", "iphone", &payload).is_err());
+        let (view, _) = chat.post("eve", "agent-vm", &payload).unwrap();
+        assert_eq!(view["attachments"][0]["file_id"], "f-eve");
     }
 }

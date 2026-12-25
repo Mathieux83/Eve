@@ -679,20 +679,16 @@ impl AppState {
             .save_projection("chat", &value)
             .map_err(|e| format!("projection chat: {e}"))
     }
-    /// Porte d'écriture Chat shadow (étape 5) : scope chat:write, iPhone
-    /// lecture seule même si le scope fuit, dashboard + agent-vm acceptés.
-    /// Sans TLS, loopback seul (même politique que registre/plans).
+    /// Porte d'ecriture Chat shadow : scope chat:write requis,
+    /// dashboard-pc et iphone auteur mathieux, agent-vm auteur eve.
+    /// Pour iphone, chat:write est la seule ecriture du clamp de
+    /// scopes (auth::IPHONE_SCOPES) : tout le reste reste refuse.
+    /// Sans TLS, loopback seul (meme politique que registre/plans).
     pub fn chat_write_gate(
         &self,
         principal: &Principal,
         peer: SocketAddr,
     ) -> Result<&'static str, ApiError> {
-        if principal.kind == "iphone" {
-            return Err(ApiError::forbidden_scope("chat:write").with_details(json!({
-                "reason": "iphone_read_only", "client_kind": principal.kind,
-                "required_scope": "chat:write"
-            })));
-        }
         principal.require("chat:write")?;
         let author = crate::chat::author_for_kind(&principal.kind).ok_or_else(|| {
             ApiError::forbidden_scope("chat:write").with_details(json!({
@@ -774,8 +770,11 @@ impl AppState {
         let author = self.chat_write_gate(principal, peer)?;
         let (mut response, event) = {
             let mut chat = self.chat.write().unwrap();
+            // Idempotence par client : un id de commande d'un autre
+            // appareil ne rejoue ni ne supprime l'envoi de celui-ci.
+            let command_key = format!("{}:{}", principal.client_id, command_id);
             if !command_id.is_empty() {
-                if let Some(previous) = chat.processed.get(command_id) {
+                if let Some(previous) = chat.processed.get(&command_key) {
                     let mut replayed = previous.clone();
                     replayed["replayed"] = json!(true);
                     return Ok(replayed);
@@ -803,7 +802,7 @@ impl AppState {
                 ApiError::new("internal", "Persistance du chat échouée")
                     .with_details(json!({"cause": e}))
             })?;
-            chat.remember_command(command_id, response.clone());
+            chat.remember_command(&command_key, response.clone());
             let _ = self.persist_chat_inner(&chat);
             let event = if duplicate {
                 None
@@ -2222,8 +2221,8 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                 }
             }
         } else if path == "/api/v1/chat/commands" || path == "/api/v1/chat/attachments" {
-            // Chat shadow étape 5 : dashboard/agent-vm écriture shadow,
-            // iPhone lecture seule (gate dans apply/upload).
+            // Chat shadow : chat:write dashboard/iphone (mathieux)
+            // ou agent-vm (eve), gate dans apply/upload.
             let body: Value = match serde_json::from_slice(&head.body) {
                 Ok(v) => v,
                 Err(_) => {

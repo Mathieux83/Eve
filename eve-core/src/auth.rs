@@ -23,26 +23,31 @@ fn default_kind() -> String {
     "dashboard-pc".into()
 }
 
-/// Scopes effectifs d'un client iphone : lecture Dashboard uniquement.
-/// agents/plans/monitor/chat/run en lecture (vues redigees cote run),
-/// jamais panel (contenu config personnel/infra, liste = size+sha256),
-/// jamais pty (sortie terminal), jamais ecriture ni admin. Applique a
-/// l'authentification : un scope sensible fuite dans clients.json reste
-/// ineffectif (fail-closed), sans dependre du provisioning.
-pub const IPHONE_READ_SCOPES: [&str; 5] = [
+/// Scopes effectifs d'un client iphone : lecture Dashboard
+/// (agents/plans/monitor/chat/run, vues redigees cote run) + chat:write
+/// seule ecriture autorisee (envoi/edition/suppression douce/pieces
+/// jointes, auteur mathieux). Jamais panel (contenu config
+/// personnel/infra, liste = size+sha256), jamais pty (sortie terminal),
+/// jamais autre ecriture ni admin. Applique a l'authentification : un
+/// scope sensible fuite dans clients.json reste ineffectif
+/// (fail-closed), sans dependre du provisioning. chat:write n'est
+/// effectif que s'il est provisionne (init-client sans --rotate,
+/// token preserve) : un ancien registre lecture seule le reste.
+pub const IPHONE_SCOPES: [&str; 6] = [
     "agents:read",
     "plans:read",
     "monitor:read",
     "chat:read",
+    "chat:write",
     "run:read",
 ];
 
-/// Scopes effectifs selon le kind : iphone clampe a IPHONE_READ_SCOPES
+/// Scopes effectifs selon le kind : iphone clampe a IPHONE_SCOPES
 /// (ordre canonique), kind inconnu = aucun scope (fail-closed),
 /// dashboard-pc/agent-vm inchanges.
 pub fn effective_scopes(kind: &str, scopes: &[String]) -> Vec<String> {
     match kind {
-        "iphone" => IPHONE_READ_SCOPES
+        "iphone" => IPHONE_SCOPES
             .iter()
             .filter(|s| scopes.iter().any(|x| x == *s))
             .map(|s| s.to_string())
@@ -61,14 +66,20 @@ pub struct Principal {
 impl Principal {
     pub fn require(&self, scope: &str) -> Result<(), ApiError> {
         // Defense en profondeur : un Principal iphone (meme construit hors
-        // authenticate) ne passe jamais un scope hors lecture, admin
-        // compris ; kind inconnu = rien.
+        // authenticate) ne passe jamais un scope hors IPHONE_SCOPES,
+        // admin compris ; kind inconnu = rien.
         let kind_ok = match self.kind.as_str() {
-            "iphone" => IPHONE_READ_SCOPES.contains(&scope),
+            "iphone" => IPHONE_SCOPES.contains(&scope),
             "dashboard-pc" | "agent-vm" => true,
             _ => false,
         };
-        if kind_ok && self.scopes.iter().any(|s| s == scope || s == "admin") {
+        // admin ne vaut jamais pour iphone : seul un scope explicitement
+        // accorde dans IPHONE_SCOPES passe (chat:write comprise).
+        let granted = self
+            .scopes
+            .iter()
+            .any(|s| s == scope || (self.kind != "iphone" && s == "admin"));
+        if kind_ok && granted {
             Ok(())
         } else {
             Err(ApiError::forbidden_scope(scope))
@@ -248,8 +259,9 @@ pub struct Provisioned {
 /// sont mis a jour) ; la regeneration exige rotate=true explicite.
 /// Regression 25/12 : ajouter run:read a iphone avait regenere le
 /// token, l'ancien reste en localStorage iPhone -> unauthorized boucle.
-/// Kind iphone : scopes vides = les 5 lectures Dashboard canoniques,
-/// scopes fournis clampes a ces 5 (panel/pty/ecriture jamais accordes).
+/// Kind iphone : scopes vides = les 6 scopes Dashboard canoniques
+/// (5 lectures + chat:write), scopes fournis clampes a ces 6
+/// (panel/pty/autre ecriture/admin jamais accordes).
 pub fn provision_client(
     mut clients: Vec<ClientRecord>,
     client_id: &str,
@@ -269,15 +281,15 @@ pub fn provision_client(
         .collect();
     let scopes: Vec<String> = if kind == "iphone" {
         if provided.is_empty() {
-            IPHONE_READ_SCOPES.iter().map(|s| s.to_string()).collect()
+            IPHONE_SCOPES.iter().map(|s| s.to_string()).collect()
         } else {
-            let clamped: Vec<String> = IPHONE_READ_SCOPES
+            let clamped: Vec<String> = IPHONE_SCOPES
                 .iter()
                 .filter(|s| provided.iter().any(|x| x == *s))
                 .map(|s| s.to_string())
                 .collect();
             if clamped.is_empty() {
-                return Err("scopes iphone invalides : aucun scope de lecture Dashboard".into());
+                return Err("scopes iphone invalides : aucun scope Dashboard autorise".into());
             }
             clamped
         }
@@ -395,7 +407,7 @@ mod tests {
         assert_eq!(p.require("agents:read").unwrap_err().http_status(), 403);
     }
     #[test]
-    fn iphone_scopes_effectifs_lecture_seule_meme_si_fuite_config() {
+    fn iphone_scopes_effectifs_chat_write_seule_ecriture_meme_si_fuite() {
         // Pire cas : admin + ecritures + panel/pty fuites dans clients.json.
         let leaked = [
             "run:write",
@@ -422,8 +434,8 @@ mod tests {
         let p = store
             .authenticate(Some("secret-iphone-leak"), Some("iphone"))
             .unwrap();
-        assert_eq!(p.scopes, IPHONE_READ_SCOPES.to_vec());
-        for ok in IPHONE_READ_SCOPES {
+        assert_eq!(p.scopes, IPHONE_SCOPES.to_vec());
+        for ok in IPHONE_SCOPES {
             assert!(p.require(ok).is_ok(), "{ok} devrait etre accorde");
         }
         for denied in [
@@ -431,7 +443,6 @@ mod tests {
             "agents:write",
             "plans:write",
             "monitor:write",
-            "chat:write",
             "run:write",
             "panel:read",
             "panel:write",
@@ -450,7 +461,8 @@ mod tests {
     #[test]
     fn iphone_principal_construit_main_admin_ineffectif() {
         // Defense en profondeur : meme un Principal iphone construit hors
-        // authenticate() ne peut pas passer un scope hors lecture.
+        // authenticate() ne peut pas passer un scope hors IPHONE_SCOPES,
+        // et admin seul ne lui accorde rien (chat:write comprise).
         let p = Principal {
             client_id: "iphone".into(),
             kind: "iphone".into(),
@@ -460,6 +472,20 @@ mod tests {
         assert_eq!(p.require("panel:read").unwrap_err().http_status(), 403);
         assert_eq!(p.require("admin").unwrap_err().http_status(), 403);
         assert_eq!(p.require("run:write").unwrap_err().http_status(), 403);
+        assert_eq!(p.require("chat:write").unwrap_err().http_status(), 403);
+        let admin_seul = Principal {
+            client_id: "iphone".into(),
+            kind: "iphone".into(),
+            scopes: vec!["admin".into()],
+        };
+        assert_eq!(
+            admin_seul.require("chat:write").unwrap_err().http_status(),
+            403
+        );
+        assert_eq!(
+            admin_seul.require("run:read").unwrap_err().http_status(),
+            403
+        );
     }
     #[test]
     fn kind_inconnu_aucun_scope_effectif() {
@@ -503,7 +529,7 @@ mod tests {
             existing,
             "iphone",
             "iphone",
-            "agents:read,plans:read,monitor:read,chat:read,run:read",
+            "agents:read,plans:read,monitor:read,chat:read,chat:write,run:read",
             false,
         )
         .unwrap();
@@ -513,7 +539,7 @@ mod tests {
         let p = store
             .authenticate(Some("ancien-token-iphone"), Some("iphone"))
             .unwrap();
-        assert_eq!(p.scopes, IPHONE_READ_SCOPES.to_vec());
+        assert_eq!(p.scopes, IPHONE_SCOPES.to_vec());
     }
 
     #[test]
@@ -540,11 +566,12 @@ mod tests {
 
     #[test]
     fn provision_iphone_scopes_canoniques_et_clampes() {
-        // Scopes vides -> les 5 lectures Dashboard (run:read inclus,
-        // son absence a declenche la rotation du 25/12).
+        // Scopes vides -> les 6 scopes canoniques (chat:write incluse,
+        // run:read aussi : son absence a declenche la rotation du 25/12).
         let out = provision_client(vec![], "iphone", "iphone", "", false).unwrap();
-        assert_eq!(out.scopes, IPHONE_READ_SCOPES.to_vec());
-        // Scopes sensibles fournis -> clampes, jamais panel/pty/ecriture.
+        assert_eq!(out.scopes, IPHONE_SCOPES.to_vec());
+        // Scopes sensibles fournis -> clampes : chat:write seule
+        // ecriture, jamais panel/pty/admin.
         let out = provision_client(
             vec![],
             "iphone",
@@ -555,7 +582,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             out.scopes,
-            vec!["agents:read".to_string(), "run:read".to_string()]
+            vec![
+                "agents:read".to_string(),
+                "chat:write".to_string(),
+                "run:read".to_string()
+            ]
         );
         // Que des scopes invalides -> erreur explicite, pas de client muet.
         assert!(provision_client(vec![], "iphone", "iphone", "panel:read", false).is_err());
@@ -616,14 +647,14 @@ mod tests {
             client_id: "iphone".into(),
             kind: "iphone".into(),
             token_sha256: hash_token("token-v2"),
-            scopes: IPHONE_READ_SCOPES.iter().map(|s| s.to_string()).collect(),
+            scopes: IPHONE_SCOPES.iter().map(|s| s.to_string()).collect(),
             revoked: false,
         }];
         std::fs::write(&path, serde_json::to_string_pretty(&v2).unwrap()).unwrap();
         let p = store
             .authenticate(Some("token-v2"), Some("iphone"))
             .unwrap();
-        assert_eq!(p.scopes, IPHONE_READ_SCOPES.to_vec());
+        assert_eq!(p.scopes, IPHONE_SCOPES.to_vec());
         assert_eq!(
             store
                 .authenticate_reason(Some("token-v1"), Some("iphone"))
