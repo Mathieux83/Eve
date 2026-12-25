@@ -526,3 +526,72 @@ Core/agent, write-queue v5 intacte, `.bak` datés + journal conservés.
   `EVE_VM_AGENT_PANEL_JOURNAL`.
 - **Health** : `panel{agent_online,agent_client_id,allowlist,shadow,
   write_queue_v5:"fallback_conserve"}`.
+
+## Étape 7 — Eve Run executor unique backend shadow (UI Jade ensuite)
+
+Périmètre shadow strict : Eve Core planifie, le pont session
+utilisateur (`eve-session-bridge`, processus séparé en session
+interactive, fenêtre minimisée) exécute en PowerShell frais par
+commande. File shadow dédiée `<data_dir>/run-shadow/`
+(`dispatch/`, `running/`, `results/`, `cancel/`, heartbeat
+`bridge.alive`) — jamais la file prod v5, jamais fermée : **l'executor
+prod reste v5** (`eve-console-app`), la bascule exclusive v5 → Core
+(point 7.3, `send-command` devient client Core) est seulement
+préparée (`scripts/run-bascule-prep.ps1 -Check|-RehearseRollback`,
+`-Apply` refusé sans go explicite de Mathieux), rollback rejoué en
+shadow. Rollback étape 7 : fichier `run-shadow/bridge.stop`, arrêter
+Core shadow, v5 intacte.
+
+- **Planificateur Core** (`run_executor`) : voies parallèles
+  (défaut 3, `EVE_CORE_RUN_LANES` borné 1..=8), affinité par label
+  `lane` (ordre intra-worker), mutex git par repo (tag `git:<repo>`,
+  cible `git -C`, `cwd`, sinon `global`), mutex `gh` global, porte
+  CPU 85 % sur les commandes taguées `heavy` (CPU inconnu = différée,
+  comme v5), timeouts (défaut/plafond 600 s, kill d'arbre par le
+  pont), annulation (file = immédiate, en cours = drapeau + kill),
+  idempotence par id (replay sans ré-exécution, conflit si commande
+  différente en cours), historique/résultats persistés en projection
+  `run` (200 derniers, sortie rédigée plafonnée 256 Kio).
+- **Rédaction** : commande et sortie exposées rédigées uniquement
+  (API, WSS, journal, logs, console pont) ; formes couvertes
+  `clé=valeur`, `--flag valeur`, `Bearer`, préfixes connus, JWT,
+  userinfo URL. La commande brute ne vit que dans le record persisté
+  (data_dir ACL) et le dispatch shadow, écrasée par sa forme rédigée
+  à la fin ; la sortie est rédigée par le pont avant écriture.
+- **Reprise sans double exécution** : projection relue au démarrage,
+  en file replanifiée, dispatchée/en cours adoptée si le pont vit,
+  sinon `interrupted` jamais relancée ; le pont refuse un id dont le
+  résultat existe, un marqueur de pont mort devient `interrupted`.
+  Un seul pont actif (heartbeat frais d'un autre pid = refus).
+- **API** (Bearer, CORS WebView comme chat/panneau) :
+  `POST /api/v1/run/commands {type,id,payload}` avec
+  `run.submit|run.cancel|run.get|run.list` ;
+  `GET /api/v1/run?status=&limit=`, `GET /api/v1/run/{id}`,
+  `GET /api/v1/run/{id}/output?offset=&limit=` (caractères).
+  Soumission payload `{cmd, cwd?, lane?, tags?, timeout_s?}`, id
+  d'idempotence = `id` du corps (ou id d'enveloppe WSS). Réponse
+  `{ok, run{...cmd_redacted, output_tail, status, exit_code,
+  deferred_reason, shadow:true}, shadow:true}`.
+- **WSS** : canal `run` (dashboard/agent-vm `run:read` ; iPhone refusé
+  `iphone_aucun_acces_run` même si un scope fuit), `run.snapshot` à
+  l'abonnement (50 derniers, queue de sortie), commandes
+  `run.submit|run.cancel|run.get|run.list` → `run.command_result`
+  corrélé, événements journalisés seq `run.queued`, `run.deferred`
+  (raison `bridge_offline|mutex_git_*|mutex_gh|cpu_*_heavy_differee|
+  voies_pleines|voie_*_occupee`), `run.started`, `run.output`
+  (chunk rédigé), `run.finished` (finished/failed/timeout/
+  interrupted), `run.cancelled`.
+- **Scopes shadow à provisionner** (clients.json, sans rotation) :
+  dashboard-pc `run:read,run:write`, agent-vm `run:read,run:write`
+  (soumission), iphone aucun scope run. Sans TLS, soumission
+  loopback uniquement.
+- **Pont** : `eve-session-bridge --dir <run-shadow>` (ou
+  `EVE_RUN_BRIDGE_DIR`, sinon `EVE_CORE_DATA_DIR/run-shadow`) ;
+  lanceur minimisé `scripts/run-bridge-launch.ps1` (adoption si
+  heartbeat frais, aucun schtasks, garde dure contre la file prod
+  v5). Sortie miroir rédigée dans sa console = visible Eve Run
+  shadow ; fils PowerShell `CREATE_NO_WINDOW`, aucun vol de focus.
+- **Health** : `run{bridge_online, bridge_pid, lanes, queued,
+  running, history_total, executor:"core-shadow",
+  v5_executor:"prod-intacte", bascule:"preparee_non_appliquee",
+  shadow:true}`.

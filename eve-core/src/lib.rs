@@ -3,7 +3,9 @@
 //! store, auth, transport, v5 (V5Adapter), cli (adapter inscription),
 //! monitor_pc (monitoring PC réel point 3.1, snapshot éphémère),
 //! plans (Plans live étape 4), chat (Chat Core shadow étape 5),
-//! panel (Panneau Eve fichiers étape 6, agent VM seul exécutant).
+//! panel (Panneau Eve fichiers étape 6, agent VM seul exécutant),
+//! run_executor + session_bridge (Eve Run executor unique shadow
+//! étape 7, pont session utilisateur, v5 prod intacte).
 pub mod auth;
 pub mod chat;
 pub mod cli;
@@ -15,6 +17,8 @@ pub mod panel;
 pub mod plans;
 pub mod protocol;
 pub mod registry;
+pub mod run_executor;
+pub mod session_bridge;
 pub mod store;
 pub mod transport;
 pub mod v5;

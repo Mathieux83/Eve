@@ -13,6 +13,7 @@ use crate::protocol::{
     reserved_stage, ApiError, Envelope, Kind, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 use crate::registry::Registry;
+use crate::run_executor::RunExecutor;
 use crate::v5::{read_shadow, ShadowSnapshot, V5Paths};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -51,6 +52,9 @@ pub struct AppState {
     pub chat_v5_meta: Mutex<Option<(u64, std::time::SystemTime)>>,
     /// Panneau Eve étape 6 : broker unicast Core -> agent-vm exécutant.
     pub panel: Mutex<PanelBroker>,
+    /// Eve Run executor unique shadow étape 7 : planificateur Core,
+    /// pont session utilisateur séparé, file shadow dédiée, v5 prod intacte.
+    pub run: Mutex<RunExecutor>,
 }
 
 /// État monitoring : deltas CPU du collecteur et cadence du push périodique.
@@ -193,6 +197,13 @@ impl AppState {
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
         let chat_v5_meta = import_chat_v5(&mut chat, &v5_paths.chat);
+        // Eve Run shadow étape 7 : file dédiée sous data_dir, jamais la
+        // file prod v5 ; projection `run` relue (reprise sans doublon).
+        let run = RunExecutor::new(
+            cfg.data_dir.join("run-shadow"),
+            crate::run_executor::lanes_from_env(),
+            hub.store().clone(),
+        );
         let state = Arc::new(Self {
             cfg,
             auth,
@@ -212,6 +223,7 @@ impl AppState {
             chat_presence: Mutex::new(HashMap::new()),
             chat_v5_meta: Mutex::new(chat_v5_meta),
             panel: Mutex::new(PanelBroker::default()),
+            run: Mutex::new(run),
         });
         // Échec initial journalisé par persist_registry, jamais silencieux.
         let _ = state.persist_registry();
@@ -1001,6 +1013,55 @@ impl AppState {
             }
         }
     }
+    /// Publie les événements run (canal `run`, journalisés, rédigés).
+    pub fn publish_run_events(&self, events: Vec<crate::run_executor::RunEvent>) {
+        for (typ, payload) in events {
+            let event = self.hub.event(&typ, crate::run_executor::CHANNEL, payload);
+            if let Err(e) = self.hub.publish(event) {
+                log(&format!("publish {typ} échoué : {e}"));
+            }
+        }
+    }
+    /// Commande Eve Run shadow (WS ou API) : submit/cancel/get/list.
+    /// Gates scopes/kind/TLS dans le module run_executor.
+    pub fn apply_run_command(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        typ: &str,
+        payload: &Value,
+        command_id: &str,
+    ) -> Result<Value, ApiError> {
+        let tls = self.cfg.tls_cert.is_some();
+        let (response, events) = {
+            let mut run = self.run.lock().unwrap();
+            match typ {
+                "run.submit" => run.submit(principal, peer, tls, payload, command_id)?,
+                "run.cancel" => run.cancel(principal, peer, tls, payload)?,
+                "run.get" => {
+                    let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                    (run.get(principal, id)?, Vec::new())
+                }
+                "run.list" => {
+                    let status = payload.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                    let limit =
+                        payload.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+                    (run.list(principal, status, limit)?, Vec::new())
+                }
+                _ => {
+                    return Err(ApiError::new(
+                        "validation_failed",
+                        "Type de commande run inconnu",
+                    ))
+                }
+            }
+        };
+        self.publish_run_events(events);
+        // Tick immédiat : dispatch sans attendre le tick périodique.
+        let events = self.run.lock().unwrap().tick();
+        self.publish_run_events(events);
+        Ok(response)
+    }
     pub fn refresh_shadow(&self, publish_delta: bool) -> Result<(), String> {
         self.reconcile_chat_v5(publish_delta);
         match read_shadow(&self.v5_paths) {
@@ -1096,6 +1157,7 @@ impl AppState {
                 "allowlist": crate::panel::ConfigKey::all().iter().map(|k| k.path_key()).collect::<Vec<_>>(),
                 "shadow": true, "write_queue_v5": "fallback_conserve",
             },
+            "run": self.run.lock().map(|r| r.health()).unwrap_or_else(|_| json!({"shadow": true})),
             "write_policy": if self.cfg.tls_cert.is_none() { "loopback_only_tls_pending" } else { "tls_authenticated" },
         })
     }
@@ -1187,6 +1249,18 @@ pub async fn start(state: Arc<AppState>) -> Result<Vec<SocketAddr>, String> {
         });
     }
     crate::hub::spawn_coalescer(state.hub.clone());
+    // Eve Run shadow étape 7 : tick planificateur 200 ms (dispatch,
+    // sortie, résultats du pont session, reprise sans doublon).
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let events = state.run.lock().unwrap().tick();
+                state.publish_run_events(events);
+            }
+        });
+    }
     // Monitoring PC point 3.1 : collecte 2 s uniquement si un abonné monitor
     // est présent, push éphémère coalescé 150 ms, jamais journalisé.
     {
@@ -1362,6 +1436,7 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<RequestHead> 
 fn is_cors_path(path: &str) -> bool {
     path.starts_with("/api/v1/chat/")
         || path.starts_with("/api/v1/panel/")
+        || path.starts_with("/api/v1/run")
         || path == "/api/v1/files"
 }
 
@@ -1814,6 +1889,31 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             state
                 .panel_request(&principal, peer, typ, &payload, command_id)
                 .await
+        } else if path == "/api/v1/run/commands" {
+            // Eve Run shadow étape 7 : même commande que le WSS run.*.
+            let body: Value = match serde_json::from_slice(&head.body) {
+                Ok(v) => v,
+                Err(_) => {
+                    write_error_h(
+                        stream,
+                        &ApiError::new("validation_failed", "Corps JSON illisible"),
+                        &cors,
+                    )
+                    .await;
+                    return;
+                }
+            };
+            let typ = body.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            let command_id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let payload = body.get("payload").cloned().unwrap_or(json!({}));
+            if typ.starts_with("run.") {
+                state.apply_run_command(&principal, peer, typ, &payload, command_id)
+            } else {
+                Err(ApiError::new(
+                    "validation_failed",
+                    "Type de commande inconnu",
+                ))
+            }
         } else if path == "/api/monitor/vm" || path == "/api/v1/monitor/vm" {
             // Publish VM en HTTP : même gate monitor:write + kind agent-vm
             // que le WS (iPhone lecture seule = 403).
@@ -1856,6 +1956,35 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                 .with_details(json!({"stage": 2})),
         )
         .await;
+        return;
+    }
+    if path == "/api/v1/run" || path.starts_with("/api/v1/run/") {
+        // Eve Run shadow étape 7 : GET liste / détail / sortie paginée.
+        let result = {
+            let run = state.run.lock().unwrap();
+            if path == "/api/v1/run" {
+                let limit: usize = query_param(&head.path, "limit")
+                    .parse()
+                    .unwrap_or(50)
+                    .min(200);
+                run.list(&principal, &query_param(&head.path, "status"), limit)
+            } else {
+                let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+                if parts.len() == 4 {
+                    run.get(&principal, parts[3])
+                } else if parts.len() == 5 && parts[4] == "output" {
+                    let offset: usize = query_param(&head.path, "offset").parse().unwrap_or(0);
+                    let limit: usize = query_param(&head.path, "limit").parse().unwrap_or(65536);
+                    run.output(&principal, parts[3], offset, limit)
+                } else {
+                    Err(ApiError::new("not_found", "Endpoint inconnu"))
+                }
+            }
+        };
+        match result {
+            Ok(body) => write_json_h(stream, 200, &body, &cors).await,
+            Err(e) => write_error_h(stream, &e, &cors).await,
+        }
         return;
     }
     if path == "/api/v1/panel/files"
@@ -2216,6 +2345,11 @@ async fn ws_session<S>(
         && principal.require("panel:read").is_ok())
         || (principal.kind == "agent-vm" && principal.require("panel:execute").is_ok());
     let panel_denied = requested.iter().any(|c| c == "panel") && !panel_allowed;
+    // Eve Run shadow étape 7 : canal run, dashboard/agent-vm run:read ;
+    // iPhone aucun accès même si un scope fuit.
+    let run_allowed = (principal.kind == "dashboard-pc" || principal.kind == "agent-vm")
+        && principal.require("run:read").is_ok();
+    let run_denied = requested.iter().any(|c| c == "run") && !run_allowed;
     let mut channels: Vec<String> = Vec::new();
     for c in requested {
         let normalized = if c == "plans" || c.starts_with("plans:") {
@@ -2230,7 +2364,8 @@ async fn ws_session<S>(
             || (normalized == "monitor" && principal.require("monitor:read").is_ok())
             || (normalized == "plans" && principal.require("plans:read").is_ok())
             || (normalized == "chat" && principal.require("chat:read").is_ok())
-            || (normalized == "panel" && panel_allowed);
+            || (normalized == "panel" && panel_allowed)
+            || (normalized == "run" && run_allowed);
         if allowed && !channels.contains(&normalized) {
             channels.push(normalized);
         }
@@ -2295,6 +2430,17 @@ async fn ws_session<S>(
             &mut sink,
             &ApiError::forbidden_scope("panel:read").with_details(json!({
                 "reason": if principal.kind == "iphone" { "iphone_aucun_acces_panel" } else { "panel_scope_absent" },
+                "client_kind": principal.kind,
+            })),
+            Some(&hello_env),
+        )
+        .await;
+    }
+    if run_denied {
+        send_error(
+            &mut sink,
+            &ApiError::forbidden_scope("run:read").with_details(json!({
+                "reason": if principal.kind == "iphone" { "iphone_aucun_acces_run" } else { "run_scope_absent" },
                 "client_kind": principal.kind,
             })),
             Some(&hello_env),
@@ -2427,6 +2573,19 @@ async fn ws_session<S>(
                 "agent_online": state.panel.lock().unwrap().agent_online(),
                 "shadow": true, "write_queue_v5": "fallback_conserve",
             }),
+        );
+        env.seq = Some(state.hub.head_seq());
+        let _ = send_env(&mut sink, &env).await;
+    }
+    // Snapshot Eve Run shadow (étape 7) : historique récent + pont,
+    // sortie en queue seulement ; delta live ensuite.
+    if channels.iter().any(|c| c == "run") && last_seq == 0 {
+        let mut env = Envelope::new(
+            Kind::Event,
+            "run.snapshot",
+            crate::run_executor::CHANNEL,
+            "eve-core",
+            state.run.lock().unwrap().snapshot(),
         );
         env.seq = Some(state.hub.head_seq());
         let _ = send_env(&mut sink, &env).await;
@@ -2763,7 +2922,27 @@ async fn ws_session<S>(
                             }
                             continue;
                         }
-                        // Types réservés étapes 7-9 : refus typé, aucun branchement.
+                        if env.typ.starts_with("run.") && env.kind == Kind::Command {
+                            match state.apply_run_command(&principal, peer, &env.typ, &env.payload, &env.id) {
+                                Ok(response) => {
+                                    let mut resp = Envelope::new(
+                                        Kind::Response,
+                                        "run.command_result",
+                                        crate::run_executor::CHANNEL,
+                                        "eve-core",
+                                        response,
+                                    );
+                                    resp.correlation_id = Some(env.id.clone());
+                                    if !send_env(&mut sink, &resp).await { break; }
+                                }
+                                Err(e) => {
+                                    log(&format!("refus WS {} client {} depuis {}: {}", env.typ, principal.client_id, peer.ip(), e.code));
+                                    send_error(&mut sink, &e, Some(&env)).await;
+                                }
+                            }
+                            continue;
+                        }
+                        // Types réservés étapes 8-9 : refus typé, aucun branchement.
                         let err = match reserved_stage(&env.typ) {
                             Some(stage) => ApiError::not_implemented(stage),
                             None => ApiError::new("validation_failed", "Type inconnu"),

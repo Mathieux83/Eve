@@ -168,7 +168,7 @@ pub fn reserved_stage(typ: &str) -> Option<u32> {
         "monitor" => Some(3),
         "chat" => None,  // Chat Core shadow branché étape 5
         "panel" => None, // Panneau Eve fichiers branché étape 6
-        "run" => Some(7),
+        "run" => None,   // Eve Run executor shadow branché étape 7
         "pty" => Some(8),
         _ => None,
     }
@@ -238,6 +238,7 @@ mod tests {
         assert_eq!(reserved_stage("plans.upsert_node"), None);
         assert_eq!(reserved_stage("chat.post"), None);
         assert_eq!(reserved_stage("panel.write"), None);
+        assert_eq!(reserved_stage("run.submit"), None);
         assert_eq!(reserved_stage("pty.open"), Some(8));
         assert_eq!(reserved_stage("nimporte.quoi"), None);
     }
