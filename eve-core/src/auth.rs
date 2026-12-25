@@ -3,7 +3,9 @@
 use crate::protocol::ApiError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, RwLock};
+use std::time::SystemTime;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientRecord {
@@ -74,9 +76,24 @@ impl Principal {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+/// Source fichier du registre clients : rechargement a chaud quand
+/// clients.json change (provisioning/rotation/revocation pendant que
+/// Core tourne), sans redemarrage. Stamp = (mtime, taille).
+#[derive(Debug)]
+struct ClientsSource {
+    path: PathBuf,
+    stamp: Mutex<Option<(SystemTime, u64)>>,
+}
+
+#[derive(Debug, Default)]
 pub struct AuthStore {
-    clients: Vec<ClientRecord>,
+    clients: RwLock<Vec<ClientRecord>>,
+    source: Option<ClientsSource>,
+}
+
+fn stamp_of(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 pub fn hash_token(token: &str) -> String {
@@ -100,45 +117,110 @@ fn ct_eq(a: &str, b: &str) -> bool {
 
 impl AuthStore {
     pub fn load(path: &Path) -> Result<Self, String> {
-        if !path.exists() {
-            return Ok(Self::default()); // aucun client : tout est refusé (fail-closed)
-        }
-        let text = std::fs::read_to_string(path).map_err(|e| format!("clients illisible: {e}"))?;
-        let clients: Vec<ClientRecord> =
-            serde_json::from_str(&text).map_err(|e| format!("clients.json invalide: {e}"))?;
-        Ok(Self { clients })
+        let clients = if !path.exists() {
+            Vec::new() // aucun client : tout est refuse (fail-closed)
+        } else {
+            let text =
+                std::fs::read_to_string(path).map_err(|e| format!("clients illisible: {e}"))?;
+            serde_json::from_str(&text).map_err(|e| format!("clients.json invalide: {e}"))?
+        };
+        Ok(Self {
+            clients: RwLock::new(clients),
+            source: Some(ClientsSource {
+                path: path.to_path_buf(),
+                stamp: Mutex::new(stamp_of(path)),
+            }),
+        })
     }
     pub fn from_records(clients: Vec<ClientRecord>) -> Self {
-        Self { clients }
+        Self {
+            clients: RwLock::new(clients),
+            source: None,
+        }
     }
     pub fn is_empty(&self) -> bool {
-        self.clients.is_empty()
+        self.clients.read().map(|c| c.is_empty()).unwrap_or(true)
+    }
+
+    /// Recharge clients.json s'il a change depuis le dernier chargement.
+    /// Fichier illisible/invalide (ecriture partielle) : dernier registre
+    /// valide conserve et log serveur, jamais de verrouillage total ;
+    /// la prochaine edition (stamp different) retentera.
+    fn maybe_reload(&self) {
+        let Some(source) = &self.source else { return };
+        let stamp = stamp_of(&source.path);
+        let mut known = match source.stamp.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if *known == stamp {
+            return;
+        }
+        *known = stamp;
+        let parsed = std::fs::read_to_string(&source.path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| {
+                serde_json::from_str::<Vec<ClientRecord>>(&text).map_err(|e| e.to_string())
+            });
+        match parsed {
+            Ok(clients) => {
+                if let Ok(mut guard) = self.clients.write() {
+                    *guard = clients;
+                }
+                eprintln!(
+                    "[eve-core] registre clients recharge a chaud ({} clients)",
+                    self.clients.read().map(|c| c.len()).unwrap_or(0)
+                );
+            }
+            Err(e) => eprintln!(
+                "[eve-core] rechargement clients refuse, registre precedent conserve: {e}"
+            ),
+        }
     }
 
     /// Authentifie un jeton. `expected_client` (hello) doit correspondre si fourni.
-    /// Parcours complet sans sortie anticipée sur le hash (pas d'oracle temporel).
+    /// Parcours complet sans sortie anticipee sur le hash (pas d'oracle temporel).
     pub fn authenticate(
         &self,
         token: Option<&str>,
         expected_client: Option<&str>,
     ) -> Result<Principal, ApiError> {
+        self.authenticate_reason(token, expected_client)
+            .map_err(|(e, _)| e)
+    }
+
+    /// Meme authentification, avec raison interne pour les logs serveur
+    /// uniquement (token_absent|token_inconnu|client_revoque|
+    /// client_mismatch) : l'erreur rendue au client reste toujours
+    /// "unauthorized", sans oracle. Diagnostic 25/12 : un token perime
+    /// en localStorage iPhone etait indistinguable des autres refus.
+    pub fn authenticate_reason(
+        &self,
+        token: Option<&str>,
+        expected_client: Option<&str>,
+    ) -> Result<Principal, (ApiError, &'static str)> {
+        self.maybe_reload();
         let token = token
             .filter(|t| !t.is_empty())
-            .ok_or_else(ApiError::unauthorized)?;
+            .ok_or_else(|| (ApiError::unauthorized(), "token_absent"))?;
         let hash = hash_token(token);
+        let clients = self
+            .clients
+            .read()
+            .map_err(|_| (ApiError::unauthorized(), "token_inconnu"))?;
         let mut found: Option<&ClientRecord> = None;
-        for c in &self.clients {
+        for c in clients.iter() {
             if ct_eq(&c.token_sha256, &hash) {
                 found = Some(c);
             }
         }
-        let c = found.ok_or_else(ApiError::unauthorized)?;
+        let c = found.ok_or_else(|| (ApiError::unauthorized(), "token_inconnu"))?;
         if c.revoked {
-            return Err(ApiError::unauthorized());
+            return Err((ApiError::unauthorized(), "client_revoque"));
         }
         if let Some(expected) = expected_client {
             if expected != c.client_id {
-                return Err(ApiError::unauthorized());
+                return Err((ApiError::unauthorized(), "client_mismatch"));
             }
         }
         Ok(Principal {
@@ -147,6 +229,88 @@ impl AuthStore {
             scopes: effective_scopes(&c.kind, &c.scopes),
         })
     }
+}
+
+/// Resultat d'un provisioning init-client.
+#[derive(Debug)]
+pub struct Provisioned {
+    pub clients: Vec<ClientRecord>,
+    /// Jeton en clair uniquement s'il vient d'etre genere (nouveau
+    /// client ou --rotate explicite) ; None = token existant preserve.
+    pub new_token: Option<String>,
+    pub preserved: bool,
+    pub revoked: bool,
+    pub scopes: Vec<String>,
+}
+
+/// Provisionne un client sans casser l'appairage existant : par defaut
+/// le token d'un client deja present est PRESERVE (seuls kind/scopes
+/// sont mis a jour) ; la regeneration exige rotate=true explicite.
+/// Regression 25/12 : ajouter run:read a iphone avait regenere le
+/// token, l'ancien reste en localStorage iPhone -> unauthorized boucle.
+/// Kind iphone : scopes vides = les 5 lectures Dashboard canoniques,
+/// scopes fournis clampes a ces 5 (panel/pty/ecriture jamais accordes).
+pub fn provision_client(
+    mut clients: Vec<ClientRecord>,
+    client_id: &str,
+    kind: &str,
+    scopes_csv: &str,
+    rotate: bool,
+) -> Result<Provisioned, String> {
+    if !matches!(kind, "dashboard-pc" | "agent-vm" | "iphone") {
+        return Err(format!(
+            "kind inconnu: {kind} (dashboard-pc|agent-vm|iphone)"
+        ));
+    }
+    let provided: Vec<String> = scopes_csv
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let scopes: Vec<String> = if kind == "iphone" {
+        if provided.is_empty() {
+            IPHONE_READ_SCOPES.iter().map(|s| s.to_string()).collect()
+        } else {
+            let clamped: Vec<String> = IPHONE_READ_SCOPES
+                .iter()
+                .filter(|s| provided.iter().any(|x| x == *s))
+                .map(|s| s.to_string())
+                .collect();
+            if clamped.is_empty() {
+                return Err("scopes iphone invalides : aucun scope de lecture Dashboard".into());
+            }
+            clamped
+        }
+    } else {
+        provided
+    };
+    let existing = clients.iter().position(|c| c.client_id == client_id);
+    let (new_token, preserved, revoked) = match existing {
+        Some(i) if !rotate => {
+            clients[i].kind = kind.into();
+            clients[i].scopes = scopes.clone();
+            (None, true, clients[i].revoked)
+        }
+        _ => {
+            let token = generate_token();
+            clients.retain(|c| c.client_id != client_id);
+            clients.push(ClientRecord {
+                client_id: client_id.into(),
+                kind: kind.into(),
+                token_sha256: hash_token(&token),
+                scopes: scopes.clone(),
+                revoked: false,
+            });
+            (Some(token), false, false)
+        }
+    };
+    Ok(Provisioned {
+        clients,
+        new_token,
+        preserved,
+        revoked,
+        scopes,
+    })
 }
 
 /// Génère un jeton 256 bits hex (affiché une fois à la création, jamais journalisé par Core).
@@ -316,5 +480,161 @@ mod tests {
             .authenticate(Some("secret-dash"), Some("dashboard-pc"))
             .unwrap();
         assert_eq!(p.scopes, vec!["agents:read".to_string()]);
+    }
+
+    #[test]
+    fn provision_preserve_token_existant_ajout_run_read() {
+        // Regression 25/12 18:21 : ajouter run:read via init-client a
+        // regenere le token, l'iPhone garde l'ancien en localStorage ->
+        // unauthorized en boucle. Sans --rotate, le token est preserve.
+        let existing = vec![ClientRecord {
+            client_id: "iphone".into(),
+            kind: "iphone".into(),
+            token_sha256: hash_token("ancien-token-iphone"),
+            scopes: vec![
+                "agents:read".into(),
+                "plans:read".into(),
+                "monitor:read".into(),
+                "chat:read".into(),
+            ],
+            revoked: false,
+        }];
+        let out = provision_client(
+            existing,
+            "iphone",
+            "iphone",
+            "agents:read,plans:read,monitor:read,chat:read,run:read",
+            false,
+        )
+        .unwrap();
+        assert!(out.preserved);
+        assert!(out.new_token.is_none());
+        let store = AuthStore::from_records(out.clients);
+        let p = store
+            .authenticate(Some("ancien-token-iphone"), Some("iphone"))
+            .unwrap();
+        assert_eq!(p.scopes, IPHONE_READ_SCOPES.to_vec());
+    }
+
+    #[test]
+    fn provision_rotate_explicite_invalide_ancien() {
+        let existing = vec![ClientRecord {
+            client_id: "iphone".into(),
+            kind: "iphone".into(),
+            token_sha256: hash_token("ancien"),
+            scopes: vec![],
+            revoked: false,
+        }];
+        let out = provision_client(existing, "iphone", "iphone", "", true).unwrap();
+        assert!(!out.preserved);
+        let nouveau = out.new_token.clone().unwrap();
+        assert_eq!(nouveau.len(), 64);
+        let store = AuthStore::from_records(out.clients);
+        let (e, reason) = store
+            .authenticate_reason(Some("ancien"), Some("iphone"))
+            .unwrap_err();
+        assert_eq!(e.code, "unauthorized");
+        assert_eq!(reason, "token_inconnu");
+        assert!(store.authenticate(Some(&nouveau), Some("iphone")).is_ok());
+    }
+
+    #[test]
+    fn provision_iphone_scopes_canoniques_et_clampes() {
+        // Scopes vides -> les 5 lectures Dashboard (run:read inclus,
+        // son absence a declenche la rotation du 25/12).
+        let out = provision_client(vec![], "iphone", "iphone", "", false).unwrap();
+        assert_eq!(out.scopes, IPHONE_READ_SCOPES.to_vec());
+        // Scopes sensibles fournis -> clampes, jamais panel/pty/ecriture.
+        let out = provision_client(
+            vec![],
+            "iphone",
+            "iphone",
+            "agents:read,panel:read,pty:read,chat:write,admin,run:read",
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            out.scopes,
+            vec!["agents:read".to_string(), "run:read".to_string()]
+        );
+        // Que des scopes invalides -> erreur explicite, pas de client muet.
+        assert!(provision_client(vec![], "iphone", "iphone", "panel:read", false).is_err());
+        assert!(provision_client(vec![], "x", "kind-inconnu", "", false).is_err());
+    }
+
+    #[test]
+    fn raisons_refus_distinctes_meme_erreur_client() {
+        let s = store();
+        assert_eq!(
+            s.authenticate_reason(None, None).unwrap_err().1,
+            "token_absent"
+        );
+        assert_eq!(
+            s.authenticate_reason(Some("mauvais"), None).unwrap_err().1,
+            "token_inconnu"
+        );
+        assert_eq!(
+            s.authenticate_reason(Some("secret-rev"), None)
+                .unwrap_err()
+                .1,
+            "client_revoque"
+        );
+        assert_eq!(
+            s.authenticate_reason(Some("secret-dash"), Some("iphone"))
+                .unwrap_err()
+                .1,
+            "client_mismatch"
+        );
+        for (tok, exp) in [(None, None), (Some("mauvais"), None)] {
+            assert_eq!(
+                s.authenticate_reason(tok, exp).unwrap_err().0.code,
+                "unauthorized"
+            );
+        }
+    }
+
+    #[test]
+    fn reload_clients_sans_redemarrage() {
+        // Provisioning pendant que Core tourne : le nouveau registre doit
+        // etre pris en compte sans restart (sinon QR neuf refuse).
+        let dir = std::env::temp_dir().join(format!("eve-auth-reload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clients.json");
+        let v1 = vec![ClientRecord {
+            client_id: "iphone".into(),
+            kind: "iphone".into(),
+            token_sha256: hash_token("token-v1"),
+            scopes: vec!["agents:read".into()],
+            revoked: false,
+        }];
+        std::fs::write(&path, serde_json::to_string(&v1).unwrap()).unwrap();
+        let store = AuthStore::load(&path).unwrap();
+        assert!(store.authenticate(Some("token-v1"), Some("iphone")).is_ok());
+        // Rotation externe (init-client --rotate) : taille differente
+        // pour un stamp (mtime,len) distinct meme a mtime egal.
+        let v2 = vec![ClientRecord {
+            client_id: "iphone".into(),
+            kind: "iphone".into(),
+            token_sha256: hash_token("token-v2"),
+            scopes: IPHONE_READ_SCOPES.iter().map(|s| s.to_string()).collect(),
+            revoked: false,
+        }];
+        std::fs::write(&path, serde_json::to_string_pretty(&v2).unwrap()).unwrap();
+        let p = store
+            .authenticate(Some("token-v2"), Some("iphone"))
+            .unwrap();
+        assert_eq!(p.scopes, IPHONE_READ_SCOPES.to_vec());
+        assert_eq!(
+            store
+                .authenticate_reason(Some("token-v1"), Some("iphone"))
+                .unwrap_err()
+                .1,
+            "token_inconnu"
+        );
+        // Fichier corrompu : dernier registre valide conserve (pas de
+        // verrouillage total sur une ecriture partielle), log serveur.
+        std::fs::write(&path, "{json casse plus long que le precedent........").unwrap();
+        assert!(store.authenticate(Some("token-v2"), Some("iphone")).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
