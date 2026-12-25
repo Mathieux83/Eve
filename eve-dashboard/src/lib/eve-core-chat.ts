@@ -334,6 +334,7 @@ export interface CoreChatTransport {
   token: string;
   /** false si le WSS n'est pas ouvert : l'appelant garde l'id stable et renvoie. */
   sendCommand: (type: string, payload: Record<string, unknown>, commandId: string) => boolean;
+  readOnly?: boolean;
 }
 
 let transport: CoreChatTransport | null = null;
@@ -359,7 +360,8 @@ export function sendCoreChatCommand(
   payload: Record<string, unknown>,
   commandId: string,
 ): boolean {
-  return transport ? transport.sendCommand(type, payload, commandId) : false;
+  if (!transport || transport.readOnly) return false;
+  return transport.sendCommand(type, payload, commandId);
 }
 
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
@@ -419,6 +421,7 @@ export async function uploadChatAttachment(
   file: { name: string; type: string; size: number; arrayBuffer: () => Promise<ArrayBuffer> },
   fetchFn?: FetchFn,
 ): Promise<CoreChatAttachment> {
+  if (transport?.readOnly) throw new Error("Chat en lecture seule sur iPhone : aucun envoi.");
   const invalid = validateChatAttachment(file);
   if (invalid) throw new Error(invalid);
   const bytes = new Uint8Array(await file.arrayBuffer());

@@ -1,3 +1,4 @@
+import { isIphoneMode, sameOriginWsUrl, storedIphoneToken } from "./iphone-mode.ts";
 /**
  * Provisionnement de la connexion Eve Core.
  *
@@ -17,6 +18,8 @@ export interface CoreConfig {
   url: string;
   clientId: string;
   token: string;
+  kind: "dashboard-pc" | "iphone";
+  readOnly: boolean;
 }
 
 const BUILD_CORE_HOST = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_EVE_CORE_HOST;
@@ -31,6 +34,7 @@ interface RustCoreConfig {
 }
 
 export interface CoreConfigDeps {
+  iphone?: { url: string; token: string };
   /** Présent dans l'exe Tauri : provisionnement Rust, source unique. */
   invoke?: (cmd: string) => Promise<RustCoreConfig>;
   stored?: (key: string) => string;
@@ -42,7 +46,10 @@ export async function resolveCoreConfig(deps: CoreConfigDeps): Promise<CoreConfi
     // Erreur Rust propagée telle quelle : état honnête, aucun repli
     // silencieux vers un ancien jeton du stockage local.
     const config = await deps.invoke('core_config');
-    return { url: config.url, clientId: config.client_id, token: config.token };
+    return { url: config.url, clientId: config.client_id, token: config.token, kind: "dashboard-pc", readOnly: false };
+  }
+  if (deps.iphone) {
+    return { url: deps.iphone.url, clientId: "iphone", token: deps.iphone.token, kind: "iphone", readOnly: true };
   }
   const stored = deps.stored ?? (() => '');
   const env = deps.env ?? {};
@@ -50,6 +57,8 @@ export async function resolveCoreConfig(deps: CoreConfigDeps): Promise<CoreConfi
     url: stored('eve-core-url') || env.VITE_EVE_CORE_URL || DEFAULT_CORE_URL,
     clientId: stored('eve-core-client-id') || env.VITE_EVE_CORE_CLIENT_ID || 'dashboard-pc',
     token: stored('eve-core-token') || env.VITE_EVE_CORE_TOKEN || '',
+    kind: "dashboard-pc",
+    readOnly: false,
   };
 }
 
@@ -59,6 +68,9 @@ export async function loadCoreConfig(): Promise<CoreConfig> {
   if (inTauri) {
     const { invoke } = await import('@tauri-apps/api/core');
     return resolveCoreConfig({ invoke: (cmd) => invoke<RustCoreConfig>(cmd) });
+  }
+  if (isIphoneMode()) {
+    return resolveCoreConfig({ iphone: { url: sameOriginWsUrl(window.location), token: storedIphoneToken() } });
   }
   const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
   const stored = (key: string) => {

@@ -1803,8 +1803,14 @@ async fn write_text_h<S: AsyncWrite + Unpin>(
     text: &str,
     extra_headers: &str,
 ) {
+    let reason = match status {
+        200 => "OK",
+        404 => "Not Found",
+        503 => "Service Unavailable",
+        _ => "Error",
+    };
     let resp = format!(
-        "HTTP/1.1 {status} OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n{extra_headers}connection: close\r\n\r\n{text}",
+        "HTTP/1.1 {status} {reason}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n{extra_headers}connection: close\r\n\r\n{text}",
         text.len()
     );
     let _ = stream.write_all(resp.as_bytes()).await;
@@ -1824,6 +1830,21 @@ async fn write_bytes_h<S: AsyncWrite + Unpin>(
         .collect();
     let resp = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\ncontent-disposition: attachment; filename=\"{safe_name}\"\r\n{extra_headers}connection: close\r\n\r\n",
+        bytes.len()
+    );
+    let _ = stream.write_all(resp.as_bytes()).await;
+    let _ = stream.write_all(bytes).await;
+    let _ = stream.flush().await;
+}
+
+async fn write_asset<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    content_type: &str,
+    bytes: &[u8],
+    extra_headers: &str,
+) {
+    let resp = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n{extra_headers}connection: close\r\n\r\n",
         bytes.len()
     );
     let _ = stream.write_all(resp.as_bytes()).await;
@@ -1885,23 +1906,53 @@ where
         write_cors_preflight(&mut stream, &cors).await;
         return;
     }
-    // Page iPhone minimale (point 5.3) : aucun secret dans la page,
-    // servie avant auth mais après allowlist de pairs + origine. Le
-    // token arrive en fragment QR (jamais transmis) ou collé, reste en
-    // localStorage, et ne sert que dans le hello WSS chat lecture seule.
-    if head.method == "GET" && path_only == "/iphone" {
-        write_text_h(
-            &mut stream,
-            200,
-            "text/html; charset=utf-8",
-            crate::iphone_page::IPHONE_PAGE_HTML,
-            "cache-control: no-store\r\nreferrer-policy: no-referrer\r\n\
-             x-content-type-options: nosniff\r\n\
-             content-security-policy: default-src 'none'; script-src 'unsafe-inline'; \
-             style-src 'unsafe-inline'; connect-src 'self' ws: wss:; base-uri 'none'; \
-             form-action 'none'; frame-ancestors 'none'\r\n",
-        )
-        .await;
+    // Dashboard mobile iPhone (point 5.3 corrige) : vrai Eve Dashboard
+    // embarque, aucun secret dans les assets, servi avant auth mais apres
+    // allowlist de pairs + origine. Token fragment QR ou colle, localStorage,
+    // hello WSS meme origine lecture seule. Assets exact-match uniquement.
+    if head.method == "GET"
+        && (path_only == "/iphone"
+            || path_only == "/iphone/"
+            || path_only.starts_with("/assets/")
+            || path_only == "/favicon.svg"
+            || path_only.starts_with("/theme-init.js"))
+    {
+        let headers = format!(
+            "cache-control: {}\r\nreferrer-policy: no-referrer\r\nx-content-type-options: nosniff\r\n{}",
+            "no-store",
+            crate::dashboard_web::DASHBOARD_CSP
+        );
+        match crate::dashboard_web::dashboard_asset(&path_only) {
+            Some(asset) => {
+                let cache = if asset.immutable {
+                    "public, max-age=31536000, immutable"
+                } else {
+                    "no-store"
+                };
+                let headers = format!(
+                    "cache-control: {cache}\r\nreferrer-policy: no-referrer\r\nx-content-type-options: nosniff\r\n{}",
+                    crate::dashboard_web::DASHBOARD_CSP
+                );
+                write_asset(&mut stream, asset.content_type, asset.bytes, &headers).await;
+            }
+            None if path_only == "/iphone" || path_only == "/iphone/" => {
+                write_text_h(
+                    &mut stream,
+                    503,
+                    "text/html; charset=utf-8",
+                    crate::dashboard_web::DASHBOARD_MISSING_HTML,
+                    &headers,
+                )
+                .await;
+            }
+            None => {
+                write_error(
+                    &mut stream,
+                    &ApiError::new("not_found", "Asset dashboard introuvable"),
+                )
+                .await;
+            }
+        }
         return;
     }
     let is_ws = head

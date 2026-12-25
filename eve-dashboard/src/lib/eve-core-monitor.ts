@@ -55,6 +55,7 @@ import {
   registerCorePtyTransport,
   type CorePtyState,
 } from './eve-core-pty.ts';
+import { IPHONE_CHANNELS } from "./iphone-mode.ts";
 
 
 export interface MonitorDisk {
@@ -119,6 +120,7 @@ export interface CoreMonitorState {
   panel: CorePanelState;
   run: CoreRunState;
   pty: CorePtyState;
+  grantedChannels: string[];
   lastError: string | null;
 }
 
@@ -133,6 +135,7 @@ export const initialCoreMonitorState: CoreMonitorState = {
   panel: initialCorePanelState,
   run: initialCoreRunState,
   pty: initialCorePtyState,
+  grantedChannels: [],
   lastError: null,
 };
 
@@ -341,6 +344,7 @@ export function reduceCoreMonitor(state: CoreMonitorState, env: CoreEnvelope): C
         run,
         pty,
         connected: true,
+        grantedChannels: Array.isArray(env.payload.channels) ? env.payload.channels.filter((c): c is string => typeof c === "string") : state.grantedChannels,
         seqHead: typeof env.payload.seq_head === 'number' ? env.payload.seq_head : seq,
         lastError: null,
       };
@@ -356,6 +360,10 @@ export function reduceCoreMonitor(state: CoreMonitorState, env: CoreEnvelope): C
       const code = typeof env.payload.code === 'string' ? env.payload.code : 'internal';
       const details = env.payload.details as Record<string, unknown> | undefined;
       const required = typeof details?.required_scope === 'string' ? details.required_scope : null;
+      const reason = typeof details?.reason === 'string' ? details.reason : null;
+      if (reason !== null && reason.startsWith('iphone_')) {
+        return { ...state, agents, plans, chat, panel, run, pty };
+      }
       if (required === 'plans:read' || required === 'plans:write'
         || required === 'chat:read' || required === 'chat:write'
         || required === 'panel:read' || required === 'panel:write'
@@ -370,7 +378,7 @@ export function reduceCoreMonitor(state: CoreMonitorState, env: CoreEnvelope): C
   }
 }
 
-export function buildMonitorHello(clientId: string, token: string, lastSeq: number): CoreEnvelope {
+export function buildMonitorHello(clientId: string, token: string, lastSeq: number, kind: "dashboard-pc" | "iphone" = "dashboard-pc"): CoreEnvelope {
   return {
     v: 1,
     kind: 'control',
@@ -382,14 +390,15 @@ export function buildMonitorHello(clientId: string, token: string, lastSeq: numb
     payload: {
       protocol_versions: [1],
       client_id: clientId,
-      client_kind: 'dashboard-pc',
+      client_kind: kind,
       last_seq: lastSeq,
       token,
-      channels: ['sys', 'agents', 'monitor', 'plans', 'chat', 'panel', 'run', 'pty'],
+      channels: kind === "iphone" ? IPHONE_CHANNELS : ['sys', 'agents', 'monitor', 'plans', 'chat', 'panel', 'run', 'pty'],
     },
   };
 }
 
+export interface CoreMonitorOptions { kind?: "dashboard-pc" | "iphone"; readOnly?: boolean }
 export interface CoreMonitorConnection {
   close(): void;
   resync(): void;
@@ -404,6 +413,7 @@ export function connectCoreMonitor(
   clientId: string,
   token: string,
   onState: (s: CoreMonitorState) => void,
+  options: CoreMonitorOptions = {},
 ): CoreMonitorConnection {
   let state: CoreMonitorState = initialCoreMonitorState;
   let ws: WebSocket | null = null;
@@ -417,17 +427,19 @@ export function connectCoreMonitor(
   const unregisterPanelTransport = registerCorePanelTransport({
     apiBase: apiBaseFromWsUrl(url),
     token,
+    readOnly: options.readOnly,
   });
   // Transport Eve Run shadow (étape 7) : API run sur la même base HTTPS,
   // jeton en mémoire seulement, executor v5 prod jamais touché.
   const unregisterRunTransport = registerCoreRunTransport({
     apiBase: apiBaseFromWsUrl(url),
     token,
+    readOnly: options.readOnly,
   });
   // Transport PTY Core shadow (étape 8) : commandes sur ce même WSS
   // (connexion contrôleur, sortie unicast reçue ici), jeton en mémoire
   // seulement, relay 8767/8768 fallback jamais touché.
-  const unregisterPtyTransport = registerCorePtyTransport({
+  const unregisterPtyTransport = options.readOnly ? () => {} : registerCorePtyTransport({
     clientId,
     apiBase: apiBaseFromWsUrl(url),
     token,
@@ -441,6 +453,7 @@ export function connectCoreMonitor(
     clientId,
     apiBase: apiBaseFromWsUrl(url),
     token,
+    readOnly: options.readOnly,
     sendCommand: (type, payload, commandId) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) return false;
       ws.send(JSON.stringify(buildChatCommand(clientId, type, payload, commandId)));
@@ -464,7 +477,7 @@ export function connectCoreMonitor(
     send('sys.resync', { channel: 'chat', since_seq: 0 });
     send('sys.resync', { channel: 'panel', since_seq: 0 });
     send('sys.resync', { channel: 'run', since_seq: 0 });
-    send('sys.resync', { channel: 'pty', since_seq: 0 });
+    if (!options.readOnly) send('sys.resync', { channel: 'pty', since_seq: 0 });
   };
 
   const connect = () => {
@@ -472,7 +485,7 @@ export function connectCoreMonitor(
     ws = new WebSocket(url);
     ws.onopen = () => {
       retryMs = 1000;
-      ws?.send(JSON.stringify(buildMonitorHello(clientId, token, state.seqHead)));
+      ws?.send(JSON.stringify(buildMonitorHello(clientId, token, state.seqHead, options.kind)));
     };
     ws.onmessage = (event) => {
       try {
@@ -563,8 +576,9 @@ export function acquireCoreMonitor(
   clientId: string,
   token: string,
   onState: (s: CoreMonitorState) => void,
+  options: CoreMonitorOptions = {},
 ): CoreMonitorConnection {
-  const key = `${url}|${clientId}`;
+  const key = `${url}|${clientId}|${options.kind ?? "dashboard-pc"}`;
   if (monitorSingleton && monitorSingleton.key !== key) {
     // Cible changée : fermer proprement l'ancien singleton.
     const old = monitorSingleton;
@@ -582,7 +596,7 @@ export function acquireCoreMonitor(
       singleton.state = state;
       publishMonitorStores(state);
       singleton.consumers.forEach((cb) => cb(state));
-    });
+    }, options);
     monitorSingleton = singleton;
   }
   const singleton = monitorSingleton;

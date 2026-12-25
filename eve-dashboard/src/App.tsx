@@ -27,6 +27,7 @@ import {
 	PanelSection,
 } from "./sections";
 import { Plans } from "./CorePlans";
+import { forgetIphoneToken, isIphoneMode, storeIphoneToken, storedIphoneToken } from "./lib/iphone-mode";
 import { CoreChat } from "./CoreChat";
 import { SidebarStatus } from "./CoreOverview";
 import {
@@ -77,6 +78,7 @@ const sections: {
 		label: "Plans",
 		icon: ClipboardList,
 	},
+	{ id: "chat", label: "Chat", icon: MessageSquare },
 	{ id: "panel", label: "Panneau Eve", icon: Settings2 },
 ];
 const THEME_KEY = "eve-theme";
@@ -112,9 +114,14 @@ function writeChatPref(v: boolean) {
 }
 /** Sans préférence stockée : chat ouvert seulement au-delà de 1100 px, fermé sinon. */
 function initialChatOpen(): boolean {
+	if (isIphoneMode()) return false;
 	return readChatPref() ?? window.innerWidth > 1100;
 }
 export default function App() {
+	const iphone = isIphoneMode();
+	const [paired, setPaired] = useState(() => !iphone || storedIphoneToken() !== "");
+	const [pairingToken, setPairingToken] = useState("");
+	const visibleSections = iphone ? sections : sections.filter((s) => s.id !== "chat");
 	const [theme, setTheme] = useState<Theme>(initialTheme);
 	const [section, setSection] = useState<SectionId>("overview");
 	const [query, setQuery] = useState("");
@@ -132,7 +139,7 @@ export default function App() {
 	const [navOpen, setNavOpen] = useState(false);
 	const [alerts, setAlerts] = useState(true);
 	const [dense, setDense] = useState(false);
-	const [messages, setMessages] = useState<ChatMessage[]>(isTauri() ? [] : initialMessages);
+	const [messages, setMessages] = useState<ChatMessage[]>(isTauri() || iphone ? [] : initialMessages);
 	const [chatDetail, setChatDetail] = useState(isTauri() ? 'connexion au serveur Eve Chat…' : 'données fictives');
 	const [chatPresence, setChatPresence] = useState<{ eve: boolean; client: boolean } | null>(null);
 	const [eveTyping, setEveTyping] = useState(false);
@@ -337,13 +344,28 @@ export default function App() {
 		chatPref,
 		setChatPref: setChatPrefOnly,
 		onSeeBlocked: goBlocked,
+		readOnly: iphone,
 	};
+	if (iphone && !paired) {
+		return (
+			<main className="iphone-pairing" data-theme={theme}>
+				<h1>Eve Dashboard</h1>
+				<p className="muted">Appairage iPhone : colle le token, ou ouvre le lien QR (token apres le # : jamais envoye au serveur, efface de adresse, garde sur cet iPhone). Lecture seule.</p>
+				<form onSubmit={(e) => { e.preventDefault(); const token = pairingToken.trim(); if (!token) return; storeIphoneToken(token); setPairingToken(""); setPaired(true); }}>
+					<label htmlFor="iphone-token">Token iPhone</label>
+					<input id="iphone-token" type="password" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={pairingToken} onChange={(e) => setPairingToken(e.target.value)} placeholder="Coller le token" />
+					<button type="submit" className="btn btn-accent">Appairer et ouvrir le Dashboard</button>
+				</form>
+			</main>
+		);
+	}
 	return (
 		<div
 			className='app'
 			data-variant='mix'
 			data-theme={theme}
 			data-density={dense ? "compact" : "normal"}
+			data-iphone={iphone || undefined}
 		>
 			<a className='skip-link' href='#contenu'>
 				Aller au contenu
@@ -368,7 +390,7 @@ export default function App() {
 					</span>
 					<span className='brand-text'>
 						<strong>Eve Console</strong>
-						<span className='muted small'>Eve Core shadow</span>
+						<span className="muted small">{iphone ? "iPhone - lecture seule" : "Eve Core shadow"}</span>
 					</span>
 					<button
 						type='button'
@@ -380,7 +402,7 @@ export default function App() {
 					</button>
 				</div>
 				<ul className='nav-list'>
-					{sections.map((s) => {
+					{visibleSections.map((s) => {
 						const Icon = s.icon;
 						return (
 							<li key={s.id}>
@@ -406,6 +428,7 @@ export default function App() {
 				</ul>
 				<div className='sidebar-foot'>
 					<SidebarStatus />
+					{iphone && <button type="button" className="btn btn-ghost" onClick={() => { forgetIphoneToken(); window.location.reload(); }}>Oublier le token iPhone</button>}
 				</div>
 			</nav>
 			<div className='main-col'>
@@ -576,6 +599,7 @@ export default function App() {
 							{theme === "dark" ? "Sombre" : "Clair"}
 						</span>
 					</button>
+					{!iphone && (
 					<button
 						ref={chatBtnRef}
 						type='button'
@@ -589,6 +613,7 @@ export default function App() {
 						<MessageSquare size={16} aria-hidden='true' />
 						<span className='chat-label'>Chat</span>
 					</button>
+					)}
 				</header>
 				<main id='contenu' className='content' tabIndex={-1}>
 					{section === "overview" && <Overview {...props} />}
@@ -596,10 +621,11 @@ export default function App() {
 					{section === "run" && <EveRun {...props} />}
 					{section === "monitoring" && <Monitoring {...props} />}
 					{section === "plans" && <Plans />}
+					{section === "chat" && <div className="stack iphone-chat-section"><CoreChat readOnly /></div>}
 					{section === "panel" && <PanelSection {...props} />}
 				</main>
 			</div>
-			{chatOpen && (
+			{chatOpen && !iphone && (
 				<>
 					<button
 						type='button'
@@ -617,6 +643,19 @@ export default function App() {
 						eveTyping={eveTyping}
 					/>
 				</>
+			)}
+			{iphone && (
+				<nav className="mobile-tabs" aria-label="Sections Eve Dashboard">
+					{visibleSections.map((s) => {
+						const Icon = s.icon;
+						return (
+							<button key={s.id} type="button" className={"mobile-tab" + (section === s.id ? " active" : "")} aria-current={section === s.id ? "page" : undefined} onClick={() => go(s.id)}>
+								<Icon size={20} aria-hidden="true" />
+								<span>{s.id === "overview" ? "Accueil" : s.id === "agents" ? "Agents" : s.id === "run" ? "Run" : s.id === "monitoring" ? "Monitor" : s.id === "panel" ? "Panneau" : s.label}</span>
+							</button>
+						);
+					})}
+				</nav>
 			)}
 			<div className='toast' role='status' aria-live='polite'>
 				{toastMsg}

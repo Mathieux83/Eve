@@ -6,7 +6,7 @@
  * agents/agentPlans/gauges/metrics/skills/tools/config* supprimés :
  * morts prouvés par grep, sources réelles Core à la place.
  */
-export type SectionId = 'overview' | 'agents' | 'run' | 'monitoring' | 'plans' | 'panel';
+export type SectionId = 'overview' | 'agents' | 'run' | 'monitoring' | 'plans' | 'chat' | 'panel';
 export interface ChatMessage { id: string; author: 'Eve' | 'Mathieux'; text: string; time: string; pending?: boolean; failed?: boolean; }
 export const initialMessages: ChatMessage[] = [
   { id: 'mock-1', author: 'Eve', text: 'Bonjour Mathieux, le template est prêt : variante Mix retenue et validée, mêmes données fictives.', time: '10:12' },

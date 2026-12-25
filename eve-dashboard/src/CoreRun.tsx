@@ -48,7 +48,7 @@ const fmtTime = (iso: string | null): string => {
 		: date.toLocaleTimeString("fr-FR", { timeZone: "Europe/Paris" });
 };
 
-export function CoreRun({ query, toast }: { query: string; toast: (m: string) => void }) {
+export function CoreRun({ query, toast, readOnly = false }: { query: string; toast: (m: string) => void; readOnly?: boolean }) {
 	const [state, setState] = useState<CoreRunState>(() => getCoreRunState());
 	useEffect(() => subscribeCoreRun(setState), []);
 	const [input, setInput] = useState("");
@@ -204,7 +204,7 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 					{run.exit_code !== null && run.status !== "queued" && run.status !== "running"
 						? ` · code ${run.exit_code}` : ""}
 				</ToneBadge>
-				{(run.status === "queued" || run.status === "running") && (
+				{!readOnly && (run.status === "queued" || run.status === "running") && (
 					<button
 						type="button"
 						className="btn btn-ghost"
@@ -278,6 +278,8 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 			{error && <p className="alert alert-info" role="alert">{error}</p>}
 			{notice && <p className="muted small" aria-live="polite">{notice}</p>}
 
+			{readOnly && <p className="muted small">Lecture seule iPhone : file, sorties et historique Core, aucun lancement ni annulation.</p>}
+			{!readOnly && (
 			<form className="vm-form" onSubmit={(e) => { e.preventDefault(); void submit(input); }}>
 				<label className="vm-label" htmlFor="eve-run-core-input">
 					Commande PowerShell à exécuter via le pont Core (ton PC, session interactive)
@@ -297,6 +299,7 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 					</button>
 				</div>
 			</form>
+			)}
 
 			{selected && (
 				<>
