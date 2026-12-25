@@ -7,6 +7,7 @@ use crate::chat::Chat;
 use crate::config::Config;
 use crate::hub::Hub;
 use crate::monitor_pc::Collector;
+use crate::panel::PanelBroker;
 use crate::plans::Plans;
 use crate::protocol::{
     reserved_stage, ApiError, Envelope, Kind, MAX_FRAME_BYTES, PROTOCOL_VERSION,
@@ -48,6 +49,8 @@ pub struct AppState {
     pub chat_presence: Mutex<HashMap<String, Value>>,
     /// Cache métadonnées du fichier v5 chat (réconciliation sans relecture).
     pub chat_v5_meta: Mutex<Option<(u64, std::time::SystemTime)>>,
+    /// Panneau Eve étape 6 : broker unicast Core -> agent-vm exécutant.
+    pub panel: Mutex<PanelBroker>,
 }
 
 /// État monitoring : deltas CPU du collecteur et cadence du push périodique.
@@ -208,6 +211,7 @@ impl AppState {
             chat: RwLock::new(chat),
             chat_presence: Mutex::new(HashMap::new()),
             chat_v5_meta: Mutex::new(chat_v5_meta),
+            panel: Mutex::new(PanelBroker::default()),
         });
         // Échec initial journalisé par persist_registry, jamais silencieux.
         let _ = state.persist_registry();
@@ -872,6 +876,131 @@ impl AppState {
         }
     }
     /// Relit la v5 (lecture seule), met à jour le cache, publie un delta coalescé si les compteurs changent.
+    /// Panneau Eve étape 6 : Core orchestre/autorise, agent-vm exécute.
+    /// Demande unicast WSS corrélée, timeout 15 s, événement
+    /// panel.file_changed / panel.write_conflict sans contenu.
+    pub async fn panel_request(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        typ: &str,
+        payload: &Value,
+        command_id: &str,
+    ) -> Result<Value, ApiError> {
+        let write = typ == "panel.write";
+        if !matches!(typ, "panel.list" | "panel.read" | "panel.write") {
+            return Err(ApiError::new(
+                "validation_failed",
+                "Type de commande panneau inconnu",
+            ));
+        }
+        crate::panel::requester_gate(principal, peer, self.cfg.tls_cert.is_some(), write)?;
+        // Validation Core avant forwarding (l'agent revalide tout).
+        if typ != "panel.list" {
+            let raw = payload
+                .get("path_key")
+                .or_else(|| payload.get("path"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| ApiError::new("validation_failed", "path_key requis"))?;
+            crate::panel::ConfigKey::resolve(raw)?;
+        }
+        if write {
+            let content = payload
+                .get("content")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| ApiError::new("validation_failed", "content requis (UTF-8)"))?;
+            let base = payload
+                .get("base_sha256")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            crate::panel::validate_write(content, base)?;
+            if let Some(previous) = self.panel.lock().unwrap().processed_get(command_id) {
+                let mut replayed = previous;
+                replayed["replayed"] = json!(true);
+                replayed["result"]["replayed"] = json!(true);
+                return Ok(replayed);
+            }
+        }
+        let (request_id, tx, resp_rx) = self.panel.lock().unwrap().begin()?;
+        let mut forwarded = payload.clone();
+        forwarded["command_id"] = json!(command_id);
+        forwarded["actor_client_id"] = json!(principal.client_id);
+        let mut env = Envelope::new(
+            Kind::Command,
+            typ,
+            crate::panel::CHANNEL,
+            "eve-core",
+            forwarded,
+        );
+        env.id = request_id.clone();
+        if tx.send(env).is_err() {
+            self.panel.lock().unwrap().cancel(&request_id);
+            return Err(ApiError::new(
+                "panel_agent_offline",
+                "Agent VM déconnecté : panneau indisponible, write-queue v5 inchangée",
+            ));
+        }
+        let result = match tokio::time::timeout(Duration::from_secs(15), resp_rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(ApiError::new(
+                "panel_agent_offline",
+                "Agent VM déconnecté pendant la demande panneau",
+            )),
+            Err(_) => {
+                self.panel.lock().unwrap().cancel(&request_id);
+                Err(ApiError::new(
+                    "panel_timeout",
+                    "Agent VM sans réponse panneau sous 15 s",
+                ))
+            }
+        };
+        match result {
+            Ok(value) => {
+                let mut response = json!({
+                    "ok": true, "type": typ, "result": value, "shadow": true,
+                });
+                if write && value["replayed"] != json!(true) {
+                    let event = self.hub.event(
+                        "panel.file_changed",
+                        crate::panel::CHANNEL,
+                        json!({
+                            "path_key": value["path_key"], "base_sha256": value["base_sha256"],
+                            "new_sha256": value["new_sha256"], "backup_name": value["backup_name"],
+                            "actor_client_id": principal.client_id, "shadow": true,
+                        }),
+                    );
+                    if let Err(e) = self.hub.publish(event) {
+                        log(&format!("publish panel.file_changed échoué : {e}"));
+                    }
+                }
+                response["seq_head"] = json!(self.hub.head_seq());
+                if write {
+                    self.panel
+                        .lock()
+                        .unwrap()
+                        .processed_put(command_id, response.clone());
+                }
+                Ok(response)
+            }
+            Err(e) => {
+                if write && e.code == "conflict" {
+                    let event = self.hub.event(
+                        "panel.write_conflict",
+                        crate::panel::CHANNEL,
+                        json!({
+                            "path_key": e.details["path_key"],
+                            "current_sha256": e.details["current_sha256"],
+                            "actor_client_id": principal.client_id, "shadow": true,
+                        }),
+                    );
+                    if let Err(err) = self.hub.publish(event) {
+                        log(&format!("publish panel.write_conflict échoué : {err}"));
+                    }
+                }
+                Err(e)
+            }
+        }
+    }
     pub fn refresh_shadow(&self, publish_delta: bool) -> Result<(), String> {
         self.reconcile_chat_v5(publish_delta);
         match read_shadow(&self.v5_paths) {
@@ -960,6 +1089,12 @@ impl AppState {
                     "shadow": true,
                 }),
                 Err(_) => json!({"messages_total": null, "shadow": true}),
+            },
+            "panel": {
+                "agent_online": self.panel.lock().map(|p| p.agent_online()).unwrap_or(false),
+                "agent_client_id": self.panel.lock().ok().and_then(|p| p.agent_client_id()),
+                "allowlist": crate::panel::ConfigKey::all().iter().map(|k| k.path_key()).collect::<Vec<_>>(),
+                "shadow": true, "write_queue_v5": "fallback_conserve",
             },
             "write_policy": if self.cfg.tls_cert.is_none() { "loopback_only_tls_pending" } else { "tls_authenticated" },
         })
@@ -1224,7 +1359,13 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<RequestHead> 
     })
 }
 
-/// En-têtes CORS de l'API chat (étape 5) : la WebView dashboard
+fn is_cors_path(path: &str) -> bool {
+    path.starts_with("/api/v1/chat/")
+        || path.starts_with("/api/v1/panel/")
+        || path == "/api/v1/files"
+}
+
+/// En-têtes CORS de l'API chat (étape 5) et panneau (étape 6) : la WebView dashboard
 /// (http://tauri.localhost) fetch pagination/pièces jointes avec Bearer,
 /// ce qui déclenche un preflight. Écho de l'origine seulement si elle est
 /// dans l'allowlist cfg.origins (déjà exigée par origin_allowed) ; aucune
@@ -1288,7 +1429,7 @@ async fn write_error_h<S: AsyncWrite + Unpin>(stream: &mut S, err: &ApiError, ex
 /// Bearer en preflight), la requête réelle reste authentifiée et scopée.
 async fn write_cors_preflight<S: AsyncWrite + Unpin>(stream: &mut S, cors: &str) {
     let resp = format!(
-        "HTTP/1.1 204 No Content\r\n{cors}access-control-allow-methods: GET, POST, OPTIONS\r\naccess-control-allow-headers: authorization, content-type\r\naccess-control-max-age: 600\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        "HTTP/1.1 204 No Content\r\n{cors}access-control-allow-methods: GET, POST, PUT, OPTIONS\r\naccess-control-allow-headers: authorization, content-type, if-match\r\naccess-control-max-age: 600\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     );
     let _ = stream.write_all(resp.as_bytes()).await;
     let _ = stream.flush().await;
@@ -1374,7 +1515,7 @@ where
         return;
     }
     let path_only = head.path.split('?').next().unwrap_or("").to_string();
-    if head.method == "OPTIONS" && path_only.starts_with("/api/v1/chat/") {
+    if head.method == "OPTIONS" && is_cors_path(&path_only) {
         let cors = cors_headers(
             head.headers.get("origin").map(|s| s.as_str()),
             &state.cfg.origins,
@@ -1417,8 +1558,11 @@ where
             inner: stream,
         };
         let mut config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
-        config.max_message_size = Some(MAX_FRAME_BYTES);
-        config.max_frame_size = Some(MAX_FRAME_BYTES);
+        // Panneau étape 6 : contenu 512 Kio échappé JSON jusqu'à ~3 Mio ;
+        // borne transport 4 Mio, borne applicative 64 Kio hors panel.*
+        // appliquée dans ws_session avant désérialisation métier.
+        config.max_message_size = Some(crate::panel::MAX_PANEL_FRAME_BYTES);
+        config.max_frame_size = Some(crate::panel::MAX_PANEL_FRAME_BYTES);
         match tokio_tungstenite::accept_async_with_config(prefixed, Some(config)).await {
             Ok(ws) => ws_session(state, ws, peer, header_principal).await,
             Err(e) => log(&format!("WS handshake échoué depuis {}: {e}", peer.ip())),
@@ -1446,7 +1590,7 @@ async fn handle_http<S: AsyncWrite + Unpin>(
     path: &str,
     peer: SocketAddr,
 ) {
-    let cors = if path.starts_with("/api/v1/chat/") {
+    let cors = if is_cors_path(path) {
         cors_headers(
             head.headers.get("origin").map(|s| s.as_str()),
             &state.cfg.origins,
@@ -1468,6 +1612,77 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             return;
         }
     };
+    if head.method == "PUT" {
+        // Panneau étape 6 : PUT /api/v1/panel/files/{key} ou
+        // PUT /api/v1/files?path={key}, If-Match: base_sha256 (plan §5.3).
+        let key = if let Some(k) = path.strip_prefix("/api/v1/panel/files/") {
+            k.to_string()
+        } else if path == "/api/v1/files" {
+            query_param(&head.path, "path")
+        } else {
+            write_error_h(
+                stream,
+                &ApiError::new("not_found", "Endpoint inconnu"),
+                &cors,
+            )
+            .await;
+            return;
+        };
+        let body: Value = match serde_json::from_slice(&head.body) {
+            Ok(v) => v,
+            Err(_) => {
+                write_error_h(
+                    stream,
+                    &ApiError::new("validation_failed", "Corps JSON illisible"),
+                    &cors,
+                )
+                .await;
+                return;
+            }
+        };
+        let if_match = head
+            .headers
+            .get("if-match")
+            .map(|v| v.trim().trim_matches('"').to_string());
+        let base_body = body
+            .get("base_sha256")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        if let (Some(a), Some(b)) = (&if_match, &base_body) {
+            if a != b {
+                write_error_h(
+                    stream,
+                    &ApiError::new("validation_failed", "If-Match et base_sha256 divergent"),
+                    &cors,
+                )
+                .await;
+                return;
+            }
+        }
+        let payload = json!({
+            "path_key": key,
+            "content": body.get("content").cloned().unwrap_or(Value::Null),
+            "base_sha256": if_match.or(base_body).unwrap_or_default(),
+        });
+        let command_id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        match state
+            .panel_request(&principal, peer, "panel.write", &payload, command_id)
+            .await
+        {
+            Ok(body) => write_json_h(stream, 200, &body, &cors).await,
+            Err(e) => {
+                log(&format!(
+                    "refus HTTP PUT {} client {} depuis {}: {}",
+                    path,
+                    principal.client_id,
+                    peer.ip(),
+                    e.code
+                ));
+                write_error_h(stream, &e, &cors).await;
+            }
+        }
+        return;
+    }
     if head.method == "POST" {
         // Seule écriture API étape 2 : commandes registre, loopback authentifié
         // tant que le certificat Tailscale est absent (write_gate).
@@ -1579,6 +1794,26 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                     ))
                 }
             }
+        } else if path == "/api/v1/panel/commands" {
+            // Panneau étape 6 : même commande que le WSS panel.*.
+            let body: Value = match serde_json::from_slice(&head.body) {
+                Ok(v) => v,
+                Err(_) => {
+                    write_error_h(
+                        stream,
+                        &ApiError::new("validation_failed", "Corps JSON illisible"),
+                        &cors,
+                    )
+                    .await;
+                    return;
+                }
+            };
+            let typ = body.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            let command_id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let payload = body.get("payload").cloned().unwrap_or(json!({}));
+            state
+                .panel_request(&principal, peer, typ, &payload, command_id)
+                .await
         } else if path == "/api/monitor/vm" || path == "/api/v1/monitor/vm" {
             // Publish VM en HTTP : même gate monitor:write + kind agent-vm
             // que le WS (iPhone lecture seule = 403).
@@ -1621,6 +1856,30 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                 .with_details(json!({"stage": 2})),
         )
         .await;
+        return;
+    }
+    if path == "/api/v1/panel/files"
+        || path.starts_with("/api/v1/panel/files/")
+        || path == "/api/v1/files"
+    {
+        // Panneau étape 6 : GET liste / lecture un fichier (agent-vm lit).
+        let (typ, payload) = if path == "/api/v1/panel/files" {
+            ("panel.list", json!({}))
+        } else {
+            let key = if let Some(k) = path.strip_prefix("/api/v1/panel/files/") {
+                k.to_string()
+            } else {
+                query_param(&head.path, "path")
+            };
+            ("panel.read", json!({ "path_key": key }))
+        };
+        match state
+            .panel_request(&principal, peer, typ, &payload, "")
+            .await
+        {
+            Ok(body) => write_json_h(stream, 200, &body, &cors).await,
+            Err(e) => write_error_h(stream, &e, &cors).await,
+        }
         return;
     }
     if path.starts_with("/api/v1/chat/") {
@@ -1951,6 +2210,12 @@ async fn ws_session<S>(
         .iter()
         .any(|c| c == "chat" || c.starts_with("chat:"))
         && principal.require("chat:read").is_err();
+    // Panneau étape 6 : canal panel, dashboard panel:read ou agent-vm
+    // panel:execute ; iPhone aucun accès même si un scope fuit.
+    let panel_allowed = (principal.kind == "dashboard-pc"
+        && principal.require("panel:read").is_ok())
+        || (principal.kind == "agent-vm" && principal.require("panel:execute").is_ok());
+    let panel_denied = requested.iter().any(|c| c == "panel") && !panel_allowed;
     let mut channels: Vec<String> = Vec::new();
     for c in requested {
         let normalized = if c == "plans" || c.starts_with("plans:") {
@@ -1964,7 +2229,8 @@ async fn ws_session<S>(
             || (normalized == "agents" && principal.require("agents:read").is_ok())
             || (normalized == "monitor" && principal.require("monitor:read").is_ok())
             || (normalized == "plans" && principal.require("plans:read").is_ok())
-            || (normalized == "chat" && principal.require("chat:read").is_ok());
+            || (normalized == "chat" && principal.require("chat:read").is_ok())
+            || (normalized == "panel" && panel_allowed);
         if allowed && !channels.contains(&normalized) {
             channels.push(normalized);
         }
@@ -2024,6 +2290,24 @@ async fn ws_session<S>(
         )
         .await;
     }
+    if panel_denied {
+        send_error(
+            &mut sink,
+            &ApiError::forbidden_scope("panel:read").with_details(json!({
+                "reason": if principal.kind == "iphone" { "iphone_aucun_acces_panel" } else { "panel_scope_absent" },
+                "client_kind": principal.kind,
+            })),
+            Some(&hello_env),
+        )
+        .await;
+    }
+    // Enregistrement exécutant panneau : agent-vm panel:execute seul.
+    let (panel_session, mut panel_rx) = if crate::panel::executor_gate(&principal).is_ok() {
+        let (session, rx) = state.panel.lock().unwrap().register(&principal.client_id);
+        (Some(session), Some(rx))
+    } else {
+        (None, None)
+    };
     if channels.iter().any(|c| c == "monitor") {
         // Le snapshot initial ci-dessous compte pour la cadence 2 s :
         // pas de push périodique collé juste derrière.
@@ -2127,6 +2411,26 @@ async fn ws_session<S>(
             }),
         ));
     }
+    // Snapshot Panneau (étape 6) : allowlist + présence agent, aucun
+    // contenu ; la lecture passe par panel.read / GET API.
+    if channels.iter().any(|c| c == "panel") && last_seq == 0 {
+        let mut env = Envelope::new(
+            Kind::Event,
+            "panel.snapshot",
+            crate::panel::CHANNEL,
+            "eve-core",
+            json!({
+                "files": crate::panel::ConfigKey::all().iter().map(|k| json!({
+                    "path_key": k.path_key(), "file_name": k.file_name(),
+                    "display_path": k.display_path(),
+                })).collect::<Vec<_>>(),
+                "agent_online": state.panel.lock().unwrap().agent_online(),
+                "shadow": true, "write_queue_v5": "fallback_conserve",
+            }),
+        );
+        env.seq = Some(state.hub.head_seq());
+        let _ = send_env(&mut sink, &env).await;
+    }
     // Snapshot initial monitoring (point 3.1) puis push périodique serveur.
     if channels.iter().any(|c| c == "monitor") {
         match monitor_snapshot(&state).await {
@@ -2197,6 +2501,16 @@ async fn ws_session<S>(
                     }
                 }
             }
+            panel_env = async {
+                match &mut panel_rx {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some(env) = panel_env {
+                    if !send_env(&mut sink, &env).await { break; }
+                }
+            }
             incoming = source.next() => {
                 let msg = match incoming {
                     Some(Ok(m)) => m,
@@ -2215,7 +2529,7 @@ async fn ws_session<S>(
                 }
                 match msg {
                     Message::Text(text) => {
-                        if text.len() > MAX_FRAME_BYTES {
+                        if text.len() > crate::panel::MAX_PANEL_FRAME_BYTES {
                             send_error(&mut sink, &ApiError::new("frame_too_large", "Frame trop grande"), None).await;
                             break;
                         }
@@ -2226,6 +2540,10 @@ async fn ws_session<S>(
                                 continue;
                             }
                         };
+                        if text.len() > MAX_FRAME_BYTES && !env.typ.starts_with("panel.") {
+                            send_error(&mut sink, &ApiError::new("frame_too_large", "Frame trop grande hors panneau"), None).await;
+                            break;
+                        }
                         if env.typ == "sys.heartbeat" {
                             continue;
                         }
@@ -2402,7 +2720,50 @@ async fn ws_session<S>(
                             }
                             continue;
                         }
-                        // Types réservés étapes 6-9 : refus typé, aucun branchement.
+                        if env.typ == "panel.result" && env.kind == Kind::Response {
+                            // Résultat exécutant : agent-vm panel:execute seul.
+                            match crate::panel::executor_gate(&principal) {
+                                Ok(()) => {
+                                    let correlation = env.correlation_id.clone().unwrap_or_default();
+                                    let result = if env.payload.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                                        Ok(env.payload.get("result").cloned().unwrap_or(Value::Null))
+                                    } else {
+                                        let err_value = env.payload.get("error").cloned().unwrap_or(Value::Null);
+                                        Err(serde_json::from_value::<ApiError>(err_value)
+                                            .unwrap_or_else(|_| ApiError::new("internal", "Erreur panneau agent illisible")))
+                                    };
+                                    if !state.panel.lock().unwrap().resolve(&correlation, result) {
+                                        log(&format!("panel.result corrélation inconnue client {}", principal.client_id));
+                                    }
+                                }
+                                Err(e) => {
+                                    log(&format!("refus WS panel.result client {} depuis {}: {}", principal.client_id, peer.ip(), e.code));
+                                    send_error(&mut sink, &e, Some(&env)).await;
+                                }
+                            }
+                            continue;
+                        }
+                        if env.typ.starts_with("panel.") && env.kind == Kind::Command {
+                            match state.panel_request(&principal, peer, &env.typ, &env.payload, &env.id).await {
+                                Ok(response) => {
+                                    let mut resp = Envelope::new(
+                                        Kind::Response,
+                                        "panel.command_result",
+                                        crate::panel::CHANNEL,
+                                        "eve-core",
+                                        response,
+                                    );
+                                    resp.correlation_id = Some(env.id.clone());
+                                    if !send_env(&mut sink, &resp).await { break; }
+                                }
+                                Err(e) => {
+                                    log(&format!("refus WS {} client {} depuis {}: {}", env.typ, principal.client_id, peer.ip(), e.code));
+                                    send_error(&mut sink, &e, Some(&env)).await;
+                                }
+                            }
+                            continue;
+                        }
+                        // Types réservés étapes 7-9 : refus typé, aucun branchement.
                         let err = match reserved_stage(&env.typ) {
                             Some(stage) => ApiError::not_implemented(stage),
                             None => ApiError::new("validation_failed", "Type inconnu"),
@@ -2422,6 +2783,9 @@ async fn ws_session<S>(
         }
     }
     state.hub.unsubscribe(sub.id);
+    if let Some(session) = panel_session {
+        state.panel.lock().unwrap().unregister(session);
+    }
     if channels.iter().any(|c| c == "chat") {
         state
             .chat_presence

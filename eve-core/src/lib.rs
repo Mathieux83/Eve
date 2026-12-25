@@ -2,7 +2,8 @@
 //! (spec gelée 24/12/2026). Modules profonds (§4) : protocol, registry, hub,
 //! store, auth, transport, v5 (V5Adapter), cli (adapter inscription),
 //! monitor_pc (monitoring PC réel point 3.1, snapshot éphémère),
-//! plans (Plans live étape 4), chat (Chat Core shadow étape 5).
+//! plans (Plans live étape 4), chat (Chat Core shadow étape 5),
+//! panel (Panneau Eve fichiers étape 6, agent VM seul exécutant).
 pub mod auth;
 pub mod chat;
 pub mod cli;
@@ -10,6 +11,7 @@ pub mod config;
 pub mod hub;
 pub mod monitor_pc;
 pub mod monitor_vm;
+pub mod panel;
 pub mod plans;
 pub mod protocol;
 pub mod registry;

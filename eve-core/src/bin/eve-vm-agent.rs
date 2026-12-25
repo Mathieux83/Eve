@@ -1,4 +1,4 @@
-//! Agent VM Eve Core (point 3.2 + étapes 4-5) : connexion WSS sortante unique vers Core,
+//! Agent VM Eve Core (point 3.2 + étapes 4-6) : connexion WSS sortante unique vers Core,
 //! abonné aux canaux sys + plans + chat (pont messages Eve shadow : snapshot/delta
 //! reçus, déduplication par id, last_seq repris à la reconnexion, aucun contenu
 //! de message journalisé),
@@ -16,6 +16,8 @@
 //!   EVE_VM_AGENT_PROXY       optionnel host:port d'un proxy HTTP CONNECT
 //!                            (VM Eve : tunnel tailnet, TLS bout-en-bout,
 //!                            SNI/certificat depuis l'URL wss)
+//!   EVE_VM_AGENT_PANEL_HOME  home panneau (défaut $HOME ; preuve sur copie)
+//!   EVE_VM_AGENT_PANEL_JOURNAL journal panneau (défaut eve-file-writes.jsonl)
 //!   EVE_VM_AGENT_TARGET      optionnel host:port cible du CONNECT
 //!                            (défaut : hôte URL + port explicite ou
 //!                            port du schéma 443/80)
@@ -32,6 +34,8 @@ fn main() {
 
 #[cfg(unix)]
 use eve_core::monitor_vm::{VmCollector, CHANNEL, PUBLISH_TYPE};
+#[cfg(unix)]
+use eve_core::panel::PanelExecutor;
 #[cfg(unix)]
 use eve_core::protocol::{Envelope, Kind};
 #[cfg(unix)]
@@ -128,6 +132,17 @@ async fn main() {
     let mut backoff = Duration::from_secs(1);
     // Étape 5 : seq repris entre sessions (replay sans perte) + ids chat
     // déjà vus (aucun doublon traité deux fois après reconnexion).
+    // Étape 6 : exécutant panneau (seul code qui touche les 7 fichiers VM).
+    let panel = match PanelExecutor::from_env() {
+        Ok(p) => {
+            eprintln!("eve-vm-agent: panneau actif home={}", p.home().display());
+            std::sync::Arc::new(p)
+        }
+        Err(e) => {
+            eprintln!("eve-vm-agent: panneau refusé: {e}");
+            std::process::exit(2);
+        }
+    };
     let mut last_seq: u64 = 0;
     let mut seen_chat: std::collections::HashSet<String> = std::collections::HashSet::new();
     loop {
@@ -143,6 +158,7 @@ async fn main() {
             &mut healthy,
             &mut last_seq,
             &mut seen_chat,
+            &panel,
         )
         .await
         {
@@ -168,6 +184,7 @@ async fn run_session(
     healthy: &mut bool,
     last_seq: &mut u64,
     seen_chat: &mut std::collections::HashSet<String>,
+    panel: &std::sync::Arc<PanelExecutor>,
 ) -> Result<(), String> {
     // Timeout global 10 s dans vm_agent::connect_ws (direct + proxy).
     let mut ws = connect_ws(url, proxy, target).await?;
@@ -180,7 +197,7 @@ async fn run_session(
             "client_id": client_id,
             "token": token,
             "protocol_versions": [1],
-            "channels": ["sys", "plans", "chat"],
+            "channels": ["sys", "plans", "chat", "panel"],
             "last_seq": *last_seq,
         }),
     );
@@ -252,6 +269,40 @@ async fn run_session(
                                 let code = env.payload.get("code")
                                     .and_then(|v| v.as_str()).unwrap_or("?");
                                 eprintln!("eve-vm-agent: erreur Core: {code}");
+                            }
+                            // Étape 6 : demande panneau unicast du Core,
+                            // exécution locale allowlist/CAS, réponse
+                            // corrélée. Jamais de contenu journalisé.
+                            if env.kind == Kind::Command
+                                && matches!(env.typ.as_str(), "panel.list" | "panel.read" | "panel.write")
+                            {
+                                let command_id = env.payload.get("command_id")
+                                    .and_then(|v| v.as_str()).unwrap_or("").to_string();
+                                let actor = env.payload.get("actor_client_id")
+                                    .and_then(|v| v.as_str()).unwrap_or("?").to_string();
+                                let path_key = env.payload.get("path_key")
+                                    .and_then(|v| v.as_str()).unwrap_or("-").to_string();
+                                let panel = panel.clone();
+                                let typ = env.typ.clone();
+                                let payload = env.payload.clone();
+                                let result = tokio::task::spawn_blocking(move || {
+                                    panel.execute(&typ, &payload, &command_id, &actor)
+                                }).await;
+                                let payload = match result {
+                                    Ok(Ok(value)) => json!({ "ok": true, "result": value }),
+                                    Ok(Err(e)) => {
+                                        eprintln!("eve-vm-agent: {} {} refusé {}", env.typ, path_key, e.code);
+                                        json!({ "ok": false, "error": serde_json::to_value(&e).unwrap_or(json!(null)) })
+                                    }
+                                    Err(e) => json!({ "ok": false, "error": { "code": "internal", "message": format!("exécutant panneau interrompu: {e}"), "retryable": true, "details": null } }),
+                                };
+                                let mut resp = Envelope::new(
+                                    Kind::Response, "panel.result", "panel", client_id, payload);
+                                resp.correlation_id = Some(env.id.clone());
+                                let text = serde_json::to_string(&resp).map_err(|e| e.to_string())?;
+                                ws.send(Message::Text(text.into())).await
+                                    .map_err(|e| format!("panel.result: {e}"))?;
+                                eprintln!("eve-vm-agent: {} {} traité", env.typ, path_key);
                             }
                             if let Some(seq) = env.seq {
                                 if seq > *last_seq {

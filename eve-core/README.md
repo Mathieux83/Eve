@@ -472,3 +472,57 @@ du data_dir shadow, dédupliqués par id avant tout réimport éventuel.
   `EVE_CORE_ORIGINS` (WebView dashboard `http://tauri.localhost`) ; la
   requête réelle reste Bearer + scopes. Sans lui, pagination et pièces
   jointes fetchées depuis l'exe échouent en preflight.
+
+## Étape 6 - Panneau Eve fichiers API + WSS (backend, UI Jade ensuite)
+
+Périmètre shadow strict : Core orchestre et autorise, l'agent VM est le
+seul exécutant lecture/écriture des 7 fichiers de configuration vivant
+sur la VM (`agents|soul|identity|user|memory|tools|proactive` =
+`~/AGENTS.md|SOUL.md|IDENTITY.md|USER.md|MEMORY.md|TOOLS.md|
+PROACTIVE_PREFERENCES.md`, allowlist exacte, aucun chemin libre).
+Aucun fichier VM n'est écrit directement depuis le PC. La write-queue
+v5 reste en place comme fallback (point 6.3 non appliqué : retrait
+seulement après preuve complète et go Mathieux). Rollback : arrêter
+Core/agent, write-queue v5 intacte, `.bak` datés + journal conservés.
+
+- **API** (Bearer, CORS WebView comme chat, preflight sans auth) :
+  `GET /api/v1/panel/files` (liste 7 fichiers, sha256/taille),
+  `GET /api/v1/panel/files/{path_key}` (contenu + sha256),
+  alias plan `GET /api/v1/files?path={path_key}` ;
+  `PUT /api/v1/panel/files/{path_key}` et alias `PUT /api/v1/files?path=`
+  corps `{id, content, base_sha256}` ou en-tête `If-Match: base_sha256`
+  (divergence des deux = 422) ;
+  `POST /api/v1/panel/commands {type,id,payload}` avec
+  `panel.list|panel.read|panel.write`. Réponse
+  `{ok,type,result,shadow:true,seq_head}` ; lecture
+  `result{path_key,file_name,display_path,content,sha256,size}`,
+  écriture `result{path_key,base_sha256,new_sha256,backup_name,size,replayed}`.
+- **WSS** : canal `panel` (dashboard `panel:read`, agent-vm
+  `panel:execute` ; iPhone refusé `iphone_aucun_acces_panel` même si un
+  scope fuit), `panel.snapshot` à l'abonnement (allowlist + agent_online,
+  aucun contenu), commandes `panel.list|read|write` ->
+  `panel.command_result` corrélé, événements journalisés seq
+  `panel.file_changed` / `panel.write_conflict` (métadonnées seules,
+  jamais de contenu). Trame panneau bornée 4 Mio (contenu 512 Kio
+  échappé JSON), 64 Kio hors `panel.*`.
+- **Scopes shadow à provisionner** (clients.json, sans rotation) :
+  dashboard-pc `panel:read,panel:write`, agent-vm `panel:execute` seul,
+  iphone aucun scope panneau. Demandeur = dashboard-pc uniquement,
+  exécutant = agent-vm uniquement (`panel.result` dashboard/iPhone
+  refusé `agent_vm_seul_executant`) ; sans TLS, loopback seul.
+- **Exécutant agent VM** (`eve-vm-agent`, canal `panel` ajouté au hello) :
+  demande unicast Core corrélée, timeout 15 s (`panel_timeout` 504,
+  agent hors ligne `panel_agent_offline` 503) ; CAS sha256 base
+  (conflit = 409 `conflict`, aucune écriture, journalisé), `.bak` daté
+  avant écriture, écriture en place UTF-8 explicite (rename EPERM
+  runtime VM) + relecture vérifiée octet par octet (accents inclus),
+  rollback depuis `.bak` si vérification ou journal échoue, journal
+  `eve-file-writes.jsonl` (source panneau Eve via Eve Core shadow),
+  idempotence durable par id de commande (cache Core + journal agent,
+  `replayed:true` sans réécriture). Refus : hors allowlist/traversal
+  (422 `hors_allowlist`), symlink/non régulier, vide, >512 Kio (413
+  `content_too_large`), base_sha256 invalide. Env agent :
+  `EVE_VM_AGENT_PANEL_HOME` (défaut `$HOME`, preuve sur copie temp),
+  `EVE_VM_AGENT_PANEL_JOURNAL`.
+- **Health** : `panel{agent_online,agent_client_id,allowlist,shadow,
+  write_queue_v5:"fallback_conserve"}`.
