@@ -184,3 +184,22 @@ Branchements restants, un par un, derrière le seam `eve-client.ts` :
   (reducer, diff, API mockée liste/lecture/écriture CAS/409/503),
   build, exe réel minimisé profil vierge CDP (lecture des 7 fichiers,
   conflit simulé par base CAS faussée = 409, rien écrit).
+
+## Eve Run Core shadow (étape 7, 25 déc. 2026, Jade ID19)
+
+- Section « Eve Run » branchée Eve Core shadow (backend Owen 717f0db) :
+  canal WSS `run` ajouté à la connexion monitor existante (snapshot 50
+  derniers + delta live queued/deferred/started/output/finished/
+  cancelled), API `POST /api/v1/run/commands` (submit/cancel), aucune
+  connexion en plus, aucun polling, jeton en mémoire seulement.
+- UI étiquetée shadow : pont session en ligne/hors ligne, voies, file /
+  en cours / différées avec raisons traduites (mutex git/gh, CPU,
+  voies), pyramide réelle exécuté par > voie/tâche > commande si
+  données, sortie live rédigée en fenêtre scrollable à suivi du bas,
+  commandes test sûres + saisie, annulation file/en cours, historique
+  shadow. Indicateur sidebar réel pont/file/en cours + compteur
+  sidebar actif shadow. Executor v5 prod étiqueté intact ci-dessous,
+  bascule préparée non appliquée, v5 jamais fermée.
+- Validation : tests TS (reducer snapshot/événements/output, raisons,
+  pyramide, API submit/cancel mockée), build, exe réel minimisé profil
+  vierge CDP (submit echo shadow + delta live sans refresh).

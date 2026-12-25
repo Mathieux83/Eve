@@ -46,6 +46,7 @@ import type { Tone } from "./components";
 import { PtyTerminal } from "./PtyTerminal";
 import { CoreAgents } from "./CoreAgents";
 import { CorePanel } from "./CorePanel";
+import { CoreRun } from "./CoreRun";
 import { MonitoringCore, OverviewCore } from "./CoreOverview";
 import {
 	consumeNavTarget,
@@ -1110,8 +1111,8 @@ function EveRunReal({ toast }: { toast: Props['toast'] }) {
 	};
 
 	const pending = runs.filter(r => r.state === 'pending').length;
-	return <Panel title="Lanceur Eve Run (réel)" action={isTauri()
-		? <ToneBadge tone="success">Executor v5</ToneBadge>
+	return <Panel title="Lanceur Eve Run — executor v5 prod (réel)" action={isTauri()
+		? <ToneBadge tone="success">v5 prod intacte</ToneBadge>
 		: <ToneBadge tone="warning">Exe uniquement</ToneBadge>}>
 		<p className="muted small vm-note">{detail}</p>
 		<div className="vm-presets" role="group" aria-label="Exemples de commandes réelles">
@@ -1212,6 +1213,7 @@ export function EveRun({ query, setQuery, toast }: Props) {
 	};
 	return (
 		<div className='stack'>
+			<CoreRun query={query} toast={toast} />
 			<EveRunReal toast={toast} />
 			<div className='pyramid-toolbar'>
 				<div
@@ -1271,8 +1273,8 @@ export function EveRun({ query, setQuery, toast }: Props) {
 			</div>
 			<p className='muted small'>
 				Pyramide et Liste ci-dessous : nouveautés fictives du template
-				(sortie longue incluse), aucun branchement de suivi réel. Seul le
-				lanceur ci-dessus est réel.
+				(sortie longue incluse), aucun branchement de suivi réel. Réels :
+				Eve Run Core shadow (étape 7, en haut) et le lanceur executor v5 prod.
 			</p>
 			{view === "pyramid" ? (
 				shownPlans.length ? (

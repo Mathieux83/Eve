@@ -2109,3 +2109,6 @@ ul {
 @media (prefers-reduced-motion: reduce) {
   .core-panel-editor, .core-panel-diff { transition: none; }
 }
+
+/* Eve Run Core shadow (étape 7) : fenêtre sortie live scrollable. */
+.run-shadow-output { max-height: 320px; overflow: auto; }

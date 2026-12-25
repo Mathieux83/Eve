@@ -31,6 +31,7 @@ import {
 import { publishCorePlansState } from "./lib/eve-core-plans";
 import { publishCoreChatState } from "./lib/eve-core-chat";
 import { publishCorePanelState } from "./lib/eve-core-panel";
+import { publishCoreRunState, runCounts } from "./lib/eve-core-run";
 import { eveClient, formatPickup, isTauri, type EveRunHistoryEntry } from "./lib/eve-client";
 import { requestNavTarget } from "./lib/nav-target";
 
@@ -71,6 +72,11 @@ function useCoreMonitor(): {
 	useEffect(() => {
 		publishCorePanelState(state.panel);
 	}, [state.panel]);
+	// Eve Run shadow (étape 7) : même connexion, état publié pour la
+	// section Eve Run et l'indicateur sidebar. Zéro polling, v5 intacte.
+	useEffect(() => {
+		publishCoreRunState(state.run);
+	}, [state.run]);
 	// Horloge d'affichage de la fraîcheur uniquement (aucune requête réseau).
 	useEffect(() => {
 		const timer = window.setInterval(() => setNow(Date.now()), 5000);
@@ -774,6 +780,19 @@ export function SidebarStatus() {
 			window.clearInterval(timer);
 		};
 	}, []);
+	const runShadow = state.run;
+	const runShadowCounts = runCounts(runShadow.runs);
+	const runShadowLabel = configError
+		? "Core non provisionné"
+		: provisioning
+			? "provisionnement Core…"
+			: !state.connected
+				? "Core déconnecté"
+				: runShadow.subscribed === false
+					? "canal run refusé (scope)"
+					: runShadow.bridgeOnline === null
+						? "pont inconnu (pas de snapshot)"
+						: `${runShadow.bridgeOnline ? "pont en ligne" : "pont hors ligne"} · ${runShadowCounts.queued} en file · ${runShadowCounts.running} en cours`;
 	const vm = state.vm;
 	const vmLabel = configError
 		? "Core non provisionné"
@@ -792,6 +811,13 @@ export function SidebarStatus() {
 					aria-hidden='true'
 				/>{" "}
 				Eve Run <span className='muted'>{runLabel}</span>
+			</p>
+			<p>
+				<span
+					className={`dot ${state.connected && runShadow.bridgeOnline ? "dot-success" : "dot-warning"}`}
+					aria-hidden='true'
+				/>{" "}
+				Eve Run shadow <span className='muted'>{runShadowLabel}</span>
 			</p>
 			<p>
 				<span

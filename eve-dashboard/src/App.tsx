@@ -43,6 +43,8 @@ import {
 	type CoreAgentCard,
 } from "./lib/eve-core-agents";
 import { requestNavTarget } from "./lib/nav-target";
+import { getCoreRunState, runCounts, subscribeCoreRun } from "./lib/eve-core-run";
+import type { CoreRunState } from "./lib/eve-core-run";
 import {
 	fallbackPlanNodes,
 	getCorePlansState,
@@ -151,6 +153,8 @@ export default function App() {
 	const [searchOpen, setSearchOpen] = useState(false);
 	useEffect(() => subscribeCoreRegistry(setCoreCards), []);
 	useEffect(() => subscribeCorePlans(setPlansState), []);
+	const [runState, setRunState] = useState<CoreRunState>(() => getCoreRunState());
+	useEffect(() => subscribeCoreRun(setRunState), []);
 	const [chatOpen, setChatOpen] = useState(initialChatOpen);
 	const [chatPref, setChatPref] = useState(initialChatOpen);
 	const [navOpen, setNavOpen] = useState(false);
@@ -388,6 +392,11 @@ export default function App() {
 			}
 		: null;
 	const runningCount = agentList.filter((a) => a.status === "running").length;
+	const runShadowCounts = runCounts(runState.runs);
+	const runShadowActive = runShadowCounts.queued + runShadowCounts.running;
+	const runCountLabel = runState.snapshotReceived
+		? `Eve Run Core shadow, ${runShadowActive} commandes actives (${runShadowCounts.queued} en file, ${runShadowCounts.running} en cours), pont ${runState.bridgeOnline ? "en ligne" : "hors ligne"}, executor v5 prod intacte`
+		: `Eve Run, ${runCommandCount} commandes des plans actifs (template, pas encore de snapshot Core shadow)`;
 	const props = {
 		query,
 		setQuery,
@@ -459,15 +468,15 @@ export default function App() {
 									type='button'
 									className={`nav-item${section === s.id ? " active" : ""}`}
 									aria-current={section === s.id ? "page" : undefined}
-									aria-label={s.id === "agents" ? `Sous-Agents, ${runningCount} en cours` : s.id === "plans" ? plansCountLabel : (s.countLabel ?? s.label)}
-									title={s.id === "agents" ? `Sous-Agents, ${runningCount} en cours` : s.id === "plans" ? plansCountLabel : (s.countLabel ?? s.label)}
+									aria-label={s.id === "agents" ? `Sous-Agents, ${runningCount} en cours` : s.id === "plans" ? plansCountLabel : s.id === "run" ? runCountLabel : (s.countLabel ?? s.label)}
+									title={s.id === "agents" ? `Sous-Agents, ${runningCount} en cours` : s.id === "plans" ? plansCountLabel : s.id === "run" ? runCountLabel : (s.countLabel ?? s.label)}
 									onClick={() => go(s.id)}
 								>
 									<Icon size={18} aria-hidden='true' />
 									<span className='nav-label'>{s.label}</span>
-									{(s.id === "agents" ? runningCount : s.id === "plans" ? activeRootPlans : s.count) !== undefined && (
+									{(s.id === "agents" ? runningCount : s.id === "plans" ? activeRootPlans : s.id === "run" && runState.snapshotReceived ? runShadowActive : s.count) !== undefined && (
 										<span className='nav-count num' aria-hidden='true'>
-											{s.id === "agents" ? runningCount : s.id === "plans" ? activeRootPlans : s.count}
+											{s.id === "agents" ? runningCount : s.id === "plans" ? activeRootPlans : s.id === "run" && runState.snapshotReceived ? runShadowActive : s.count}
 										</span>
 									)}
 								</button>
