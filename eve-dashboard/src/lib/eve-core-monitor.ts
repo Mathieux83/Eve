@@ -55,7 +55,7 @@ import {
   registerCorePtyTransport,
   type CorePtyState,
 } from './eve-core-pty.ts';
-import { IPHONE_CHANNELS } from "./iphone-mode.ts";
+import { forgetIphoneToken, IPHONE_CHANNELS, IPHONE_UNAUTHORIZED_EVENT } from "./iphone-mode.ts";
 
 
 export interface MonitorDisk {
@@ -371,7 +371,7 @@ export function reduceCoreMonitor(state: CoreMonitorState, env: CoreEnvelope): C
         || required === 'pty:read' || required === 'pty:write') {
         return { ...state, agents, plans, chat, panel, run, pty };
       }
-      return { ...state, agents, plans, chat, panel, run, pty, lastError: code };
+      return { ...state, agents, plans, chat, panel, run, pty, connected: code === 'unauthorized' ? false : state.connected, lastError: code };
     }
     default:
       return { ...state, agents, plans, chat, panel, run, pty, seqHead: seq };
@@ -418,6 +418,9 @@ export function connectCoreMonitor(
   let state: CoreMonitorState = initialCoreMonitorState;
   let ws: WebSocket | null = null;
   let closed = false;
+  // unauthorized = token definitivement refuse : aucun retry avec le
+  // meme token (boucle 18:23 compteurs 0), appairage a refaire.
+  let authFailed = false;
   let retryMs = 1000;
   let retryTimer: number | undefined;
   // Transport Chat shadow (étape 5) : envoi de commandes sur ce WSS +
@@ -497,6 +500,17 @@ export function connectCoreMonitor(
           return;
         }
         state = reduceCoreMonitor(state, env);
+        if (env.type === 'sys.error' && env.payload.code === 'unauthorized') {
+          authFailed = true;
+          state = { ...state, connected: false, lastError: 'unauthorized' };
+          if (options.kind === 'iphone') {
+            forgetIphoneToken();
+            window.dispatchEvent(new Event(IPHONE_UNAUTHORIZED_EVENT));
+          }
+          onState(state);
+          ws?.close();
+          return;
+        }
         if (env.type === 'sys.heartbeat') send('sys.heartbeat', {});
         if (env.type === 'sys.resync_required') resync();
         onState(state);
@@ -517,13 +531,13 @@ export function connectCoreMonitor(
         pty: { ...state.pty, connected: false },
       };
       onState(state);
-      if (!closed) {
+      if (!closed && !authFailed) {
         retryTimer = window.setTimeout(connect, retryMs);
         retryMs = Math.min(retryMs * 2, 15_000);
       }
     };
     ws.onerror = () => {
-      state = { ...state, connected: false, lastError: 'connexion Eve Core échouée (port 2027 ?)' };
+      state = { ...state, connected: false, lastError: authFailed ? 'unauthorized' : 'connexion Eve Core échouée (port 2027 ?)' };
       onState(state);
     };
   };
@@ -571,6 +585,20 @@ function publishMonitorStores(state: CoreMonitorState): void {
   publishCorePtyState(state.pty);
 }
 
+/**
+ * Cle du singleton : inclut une empreinte du token (jamais le token en
+ * clair). Sans elle, un nouvel appairage reutilisait la connexion de
+ * l'ancien token (meme url/client/kind) et restait unauthorized.
+ */
+export function monitorSingletonKey(url: string, clientId: string, kind: string, token: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < token.length; i += 1) {
+    hash ^= token.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${url}|${clientId}|${kind}|${token.length}:${hash.toString(16)}`;
+}
+
 export function acquireCoreMonitor(
   url: string,
   clientId: string,
@@ -578,7 +606,7 @@ export function acquireCoreMonitor(
   onState: (s: CoreMonitorState) => void,
   options: CoreMonitorOptions = {},
 ): CoreMonitorConnection {
-  const key = `${url}|${clientId}|${options.kind ?? "dashboard-pc"}`;
+  const key = monitorSingletonKey(url, clientId, options.kind ?? "dashboard-pc", token);
   if (monitorSingleton && monitorSingleton.key !== key) {
     // Cible changée : fermer proprement l'ancien singleton.
     const old = monitorSingleton;
