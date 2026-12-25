@@ -573,6 +573,7 @@ mod tests {
         panic!("sortie sans {needle:?} : {acc:?}");
     }
     fn pid_alive(pid: i64) -> bool {
+        // SAFETY: kill(pid, 0) sans pointeur : test d'existence seul, aucun signal envoyé.
         unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
     }
 

@@ -1417,6 +1417,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fifo = dir.path().join("inbox.jsonl");
         let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: c_path NUL-terminé, vivant pendant l'appel ; retour vérifié.
         assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
         let mut offset = 0u64;
         assert!(poll_complete_lines(&fifo, &mut offset).is_none());

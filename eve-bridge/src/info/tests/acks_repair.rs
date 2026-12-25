@@ -456,6 +456,7 @@ fn accuse_fifo_refuse_sans_blocage() {
     fs::create_dir_all(&results).unwrap();
     let fifo = results.join(format!("{id}.json"));
     let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: c_path NUL-terminé, vivant pendant l'appel ; retour vérifié.
     assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
     // Si la lecture bloquait sur le FIFO, ce test ne terminerait pas.
     let deliveries = collect_write_acks(&roots);
@@ -504,6 +505,7 @@ fn wake_fifo_depot_refuse_sans_blocage() {
     fs::create_dir_all(&roots.write_queue_dir).unwrap();
     let fifo = roots.write_queue_dir.join("wake.jsonl");
     let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: c_path NUL-terminé, vivant pendant l'appel ; retour vérifié.
     assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
     let base = sha256_hex(b"initial\n");
     let request = req("tools", "nouveau\n", &base);
