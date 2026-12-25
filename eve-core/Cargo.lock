@@ -128,6 +128,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "eve-pty",
+ "eve-system-times",
  "futures-util",
  "libc",
  "rand",
@@ -151,6 +152,10 @@ dependencies = [
  "serde_json",
  "tungstenite",
 ]
+
+[[package]]
+name = "eve-system-times"
+version = "0.1.0"
 
 [[package]]
 name = "find-msvc-tools"

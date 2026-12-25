@@ -661,28 +661,9 @@ impl CpuSampler {
 
 #[cfg(windows)]
 fn cpu_times() -> Option<(u64, u64)> {
-    #[repr(C)]
-    #[derive(Default)]
-    struct FileTime {
-        low: u32,
-        high: u32,
-    }
-    extern "system" {
-        fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
-    }
-    let (mut idle, mut kernel, mut user) = (
-        FileTime::default(),
-        FileTime::default(),
-        FileTime::default(),
-    );
-    // SAFETY: pointeurs valides vers des FILETIME locaux.
-    let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
-    if ok == 0 {
-        return None;
-    }
-    let to_u64 = |ft: &FileTime| ((ft.high as u64) << 32) | ft.low as u64;
-    // Kernel inclut idle (contrat GetSystemTimes).
-    Some((to_u64(&idle), to_u64(&kernel) + to_u64(&user)))
+    // Échantillon partagé eve-system-times (audit Nice 9) ;
+    // total = kernel + user (kernel inclut idle).
+    eve_system_times::system_times().map(|(idle, kernel, user)| (idle, kernel + user))
 }
 
 #[cfg(unix)]

@@ -24,7 +24,7 @@ Baseline tests PC : eve-core 171 verts au rerun complet (1er run : 1 flaky iphon
 
 ### Nice
 8. UI/perf : bundle dashboard 767,87 kB gzip 214,80 (build PC), a alleger pour iPhone (manualChunks/lazy PTY). Positif UI : aria partout, focus-visible styles.css:103, outline compense focus-within styles.css:331,1285.
-9. Ponytail : GetSystemTimes duplique executor.rs:535, monitor_pc.rs:275, run_executor.rs:679 ; stacks v5+Core paralleles volontaires jusqu'a bascule, suppression apres preuve seulement.
+9. Ponytail : GetSystemTimes duplique executor.rs:535, monitor_pc.rs:275, run_executor.rs:679 ; stacks v5+Core paralleles volontaires jusqu'a bascule, suppression apres preuve seulement. [Milo ID38 25/12 ticket/milo-dedup-getsystemtimes depuis feat 6192086 : crate partagee eve-system-times (system_times brut idle/kernel/user, aucun calcul, semantiques appelants inchangees), executor/monitor_pc/run_executor deleguent, CI filtres console+core + fmt/clippy/test crate ; preuves PC fmt --check 3/3, clippy --all-targets -D warnings 3/3, tests eve-system-times 1 + eve-core 176 + console 329 verts, aucun main/tag/push.]
 10. Positifs verifies : refus bind 0.0.0.0 eve-core/src/config.rs:218, token hash + ct_eq auth.rs:224, CORS allowlist transport.rs:1895, bornes trames eve-chat/server/src/main.rs:87, CSP stricte tauri.conf.json, scan assainissement CI, aucun TODO/FIXME/shortcut hors PoC.md exclu.
 
 Verdict tour 1 : code sain et teste (710 verts), aucun Must code nouveau ; cloture bloquee par les gestes reels UAC/iPhone, pas par le code. Prochain tour : corrections Should 3-6 sur go, re-audit incremental apres bascule.
