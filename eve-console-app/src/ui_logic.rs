@@ -2390,6 +2390,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::assertions_on_constants)]
     fn bornes_panneau_lateral() {
         // T04 M3 : tokens 320/560 coherents, defaut 450 conserve.
         assert_eq!(crate::theme::PANEL_MIN_W, 320.0);
@@ -4245,7 +4246,11 @@ mod tests {
         assert!(cs.request_stop().is_none(), "pas de double annulation");
         assert!(!cs.can_execute());
         // Resultat arrete : Done, badge Arrêtée, console liberee.
-        assert!(cs.apply_result(&console_result("a1", None, Some("arrêtée par l'utilisateur"))));
+        assert!(cs.apply_result(&console_result(
+            "a1",
+            None,
+            Some("arrêtée par l'utilisateur")
+        )));
         match &cs.phase {
             ConsolePhase::Done { result } => {
                 assert_eq!(result.exit, None);
@@ -4291,7 +4296,11 @@ mod tests {
         }
         // Nouvel essai d'arret possible, puis resultat arrete.
         assert_eq!(cs.request_stop().as_deref(), Some("a2"));
-        assert!(cs.apply_result(&console_result("a2", None, Some("arrêtée par l'utilisateur"))));
+        assert!(cs.apply_result(&console_result(
+            "a2",
+            None,
+            Some("arrêtée par l'utilisateur")
+        )));
         assert!(matches!(cs.phase, ConsolePhase::Done { .. }));
     }
 

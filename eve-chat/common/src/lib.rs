@@ -10,7 +10,7 @@ pub struct Msg {
     #[serde(rename = "type")]
     pub kind: String, // toujours "msg"
     pub id: String,
-    pub ts: String, // RFC3339
+    pub ts: String,   // RFC3339
     pub from: String, // nom configure (EVE_USER_NAME / EVE_AGENT_NAME)
     pub text: String,
 }
@@ -35,21 +35,34 @@ pub const STATUS_PENDING: &str = "pending";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Envelope {
-    History { messages: Vec<Msg> },
+    History {
+        messages: Vec<Msg>,
+    },
     Msg(MsgBody),
-    Typing { from: String },
-    Presence { eve: bool, client: bool },
+    Typing {
+        from: String,
+    },
+    Presence {
+        eve: bool,
+        client: bool,
+    },
     /// Snapshot d'état publié par le bridge (Eve Console), persisté
     /// par le serveur dans status.json.
-    Status { snapshot: serde_json::Value },
+    Status {
+        snapshot: serde_json::Value,
+    },
     /// Snapshot systeme VM publie par le bridge (F1), persiste par le
     /// serveur dans eve-system.json. Type filaire "eve_system" (spec).
     #[serde(rename = "eve_system")]
-    EveSystem { system: serde_json::Value },
+    EveSystem {
+        system: serde_json::Value,
+    },
     /// Snapshot infos Eve publie par le bridge (F3a), persiste par le
     /// serveur dans eve-info.json. Type filaire "eve_info" (spec).
     #[serde(rename = "eve_info")]
-    EveInfo { info: serde_json::Value },
+    EveInfo {
+        info: serde_json::Value,
+    },
     /// Demande d'ecriture d'un fichier de configuration (F3a) : emise
     /// par l'app (role client), relayee aux bridges seuls. path_key est
     /// une enumeration fermee cote bridge (allowlist des 7 fichiers).
@@ -88,7 +101,10 @@ pub enum Envelope {
     /// Commande bash sur la VM d'Eve (F3b) : emise par l'app (role
     /// client), relayee aux bridges seuls, suivie par id cote serveur.
     #[serde(rename = "eve_command")]
-    EveCommand { id: String, cmd: String },
+    EveCommand {
+        id: String,
+        cmd: String,
+    },
     /// Annulation d'une commande F3b en cours : emise par l'app (role
     /// client), relayee aux bridges seuls si l'id est en attente,
     /// depuis la connexion de la commande ou une reconnexion (le
@@ -96,7 +112,9 @@ pub enum Envelope {
     /// L'accuse est le eve_command_result arrete (exit null, error
     /// explicite), relaye a cette connexion et historise.
     #[serde(rename = "eve_command_cancel")]
-    EveCommandCancel { id: String },
+    EveCommandCancel {
+        id: String,
+    },
     /// Resultat d'une commande F3b, emis par le bridge, relaye a
     /// l'app emettrice et historise (eve-commands.jsonl). exit est
     /// null si le processus n'a pas produit de code (commande arretee
@@ -162,7 +180,6 @@ pub fn default_dir() -> PathBuf {
         PathBuf::from("./eve-chat-data")
     }
 }
-
 
 /// Noms d'expediteur par defaut (configuration publique generique).
 /// La production peut poser EVE_USER_NAME / EVE_AGENT_NAME pour
@@ -365,11 +382,7 @@ pub fn runtime_dir() -> PathBuf {
 /// C:\ProgramData\Eve\logs). Priorité : EVE_LOG_DIR, sinon le
 /// dossier `logs` frère du dossier de données (...\data -> ...\logs),
 /// sinon le dossier runtime historique.
-pub fn resolve_log_dir(
-    log_env: Option<&str>,
-    data_env: Option<&str>,
-    runtime: &Path,
-) -> PathBuf {
+pub fn resolve_log_dir(log_env: Option<&str>, data_env: Option<&str>, runtime: &Path) -> PathBuf {
     if let Some(d) = env_dir(log_env) {
         return d;
     }
@@ -516,6 +529,7 @@ pub fn program_data_dir() -> Option<PathBuf> {
 ///   historique (replis migration).
 /// - Aucune configuration : ProgramData gagne sur l'historique,
 ///   un vieux token resté sur place ne masque pas le token migré.
+///
 /// Sans doublon si des dossiers coïncident.
 pub fn token_candidates(
     data: &Path,
@@ -617,6 +631,14 @@ pub fn read_token() -> Option<String> {
     })
 }
 
+/// Parse un timestamp RFC3339 et le formate en HH:MM local.
+pub fn hhmm(ts: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(ts) {
+        Ok(dt) => dt.with_timezone(&chrono::Local).format("%H:%M").to_string(),
+        Err(_) => "--:--".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -710,7 +732,12 @@ mod tests {
         let wire = "{\"type\":\"eve_file_write\",\"id\":\"3f6b2c1e-0000-4000-8000-000000000001\",\"path_key\":\"tools\",\"content\":\"nouveau contenu\",\"base_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}";
         let parsed: Envelope = serde_json::from_str(wire).unwrap();
         match &parsed {
-            Envelope::EveFileWrite { id, path_key, content, base_sha256 } => {
+            Envelope::EveFileWrite {
+                id,
+                path_key,
+                content,
+                base_sha256,
+            } => {
                 assert_eq!(id, "3f6b2c1e-0000-4000-8000-000000000001");
                 assert_eq!(path_key, "tools");
                 assert_eq!(content, "nouveau contenu");
@@ -719,14 +746,24 @@ mod tests {
             _ => panic!("mauvaise variante"),
         }
         let reser = serde_json::to_string(&parsed).unwrap();
-        assert!(reser.contains("\"type\":\"eve_file_write\""), "json={reser}");
+        assert!(
+            reser.contains("\"type\":\"eve_file_write\""),
+            "json={reser}"
+        );
         assert!(reser.contains("\"path_key\":\"tools\""));
 
         // eve_file_write_result ok : champs optionnels presents/absents.
         let ok_wire = "{\"type\":\"eve_file_write_result\",\"id\":\"3f6b2c1e-0000-4000-8000-000000000001\",\"status\":\"ok\",\"new_sha256\":\"bbbb\",\"mtime\":\"2026-12-21T11:00:00+01:00\",\"backup_name\":\"TOOLS.md.bak-20261221-110000\"}";
         let ok: Envelope = serde_json::from_str(ok_wire).unwrap();
         match &ok {
-            Envelope::EveFileWriteResult { status, new_sha256, backup_name, current_content, error, .. } => {
+            Envelope::EveFileWriteResult {
+                status,
+                new_sha256,
+                backup_name,
+                current_content,
+                error,
+                ..
+            } => {
                 assert_eq!(status, "ok");
                 assert_eq!(new_sha256.as_deref(), Some("bbbb"));
                 assert_eq!(backup_name.as_deref(), Some("TOOLS.md.bak-20261221-110000"));
@@ -744,7 +781,13 @@ mod tests {
         let conflict_wire = "{\"type\":\"eve_file_write_result\",\"id\":\"x\",\"status\":\"conflict\",\"current_content\":\"actuel\",\"current_sha256\":\"cccc\",\"current_truncated\":true}";
         let conflict: Envelope = serde_json::from_str(conflict_wire).unwrap();
         match &conflict {
-            Envelope::EveFileWriteResult { status, current_content, current_sha256, current_truncated, .. } => {
+            Envelope::EveFileWriteResult {
+                status,
+                current_content,
+                current_sha256,
+                current_truncated,
+                ..
+            } => {
                 assert_eq!(status, "conflict");
                 assert_eq!(current_content.as_deref(), Some("actuel"));
                 assert_eq!(current_sha256.as_deref(), Some("cccc"));
@@ -753,13 +796,23 @@ mod tests {
             _ => panic!("mauvaise variante"),
         }
         let conflict_reser = serde_json::to_string(&conflict).unwrap();
-        assert!(conflict_reser.contains("\"current_truncated\":true"), "json={conflict_reser}");
+        assert!(
+            conflict_reser.contains("\"current_truncated\":true"),
+            "json={conflict_reser}"
+        );
 
         // eve_file_write_result error : forme serialisee relue puis reemise.
         let error_wire = "{\"type\":\"eve_file_write_result\",\"id\":\"y\",\"status\":\"error\",\"error\":\"ecriture refusee\"}";
         let err_env: Envelope = serde_json::from_str(error_wire).unwrap();
         match &err_env {
-            Envelope::EveFileWriteResult { status, error, new_sha256, current_content, current_truncated, .. } => {
+            Envelope::EveFileWriteResult {
+                status,
+                error,
+                new_sha256,
+                current_content,
+                current_truncated,
+                ..
+            } => {
                 assert_eq!(status, "error");
                 assert_eq!(error.as_deref(), Some("ecriture refusee"));
                 assert!(new_sha256.is_none());
@@ -769,18 +822,32 @@ mod tests {
             _ => panic!("mauvaise variante"),
         }
         let err_reser = serde_json::to_string(&err_env).unwrap();
-        assert!(err_reser.contains("\"status\":\"error\""), "json={err_reser}");
-        assert!(err_reser.contains("\"error\":\"ecriture refusee\""), "json={err_reser}");
+        assert!(
+            err_reser.contains("\"status\":\"error\""),
+            "json={err_reser}"
+        );
+        assert!(
+            err_reser.contains("\"error\":\"ecriture refusee\""),
+            "json={err_reser}"
+        );
         assert!(!err_reser.contains("current_content"), "json={err_reser}");
         assert!(!err_reser.contains("current_truncated"), "json={err_reser}");
         assert!(!err_reser.contains("new_sha256"), "json={err_reser}");
 
         // eve_file_write_result pending : demande en file, application
         // par Eve en attente ; aucun champ supplementaire.
-        let pending_wire = "{\"type\":\"eve_file_write_result\",\"id\":\"p1\",\"status\":\"pending\"}";
+        let pending_wire =
+            "{\"type\":\"eve_file_write_result\",\"id\":\"p1\",\"status\":\"pending\"}";
         let pending_env: Envelope = serde_json::from_str(pending_wire).unwrap();
         match &pending_env {
-            Envelope::EveFileWriteResult { id, status, new_sha256, current_content, error, .. } => {
+            Envelope::EveFileWriteResult {
+                id,
+                status,
+                new_sha256,
+                current_content,
+                error,
+                ..
+            } => {
                 assert_eq!(id, "p1");
                 assert_eq!(status, "pending");
                 assert!(new_sha256.is_none());
@@ -790,8 +857,14 @@ mod tests {
             _ => panic!("mauvaise variante"),
         }
         let pending_reser = serde_json::to_string(&pending_env).unwrap();
-        assert!(pending_reser.contains("\"status\":\"pending\""), "json={pending_reser}");
-        assert!(!pending_reser.contains("new_sha256"), "json={pending_reser}");
+        assert!(
+            pending_reser.contains("\"status\":\"pending\""),
+            "json={pending_reser}"
+        );
+        assert!(
+            !pending_reser.contains("new_sha256"),
+            "json={pending_reser}"
+        );
         assert!(!pending_reser.contains("\"error\""), "json={pending_reser}");
         // Format reel du bridge : queued_at additif sur le fil,
         // ignore au parse et absent de la reserialisation.
@@ -843,7 +916,15 @@ mod tests {
         let ok_wire = "{\"type\":\"eve_command_result\",\"id\":\"3f6b2c1e-0000-4000-8000-000000000002\",\"exit\":0,\"stdout\":\"ok\\n\",\"stderr\":\"\",\"duration_ms\":123,\"truncated\":false,\"error\":null}";
         let ok: Envelope = serde_json::from_str(ok_wire).unwrap();
         match &ok {
-            Envelope::EveCommandResult { id, exit, stdout, stderr, duration_ms, truncated, error } => {
+            Envelope::EveCommandResult {
+                id,
+                exit,
+                stdout,
+                stderr,
+                duration_ms,
+                truncated,
+                error,
+            } => {
                 assert_eq!(id, "3f6b2c1e-0000-4000-8000-000000000002");
                 assert_eq!(*exit, Some(0));
                 assert_eq!(stdout, "ok\n");
@@ -855,7 +936,10 @@ mod tests {
             _ => panic!("mauvaise variante"),
         }
         let ok_reser = serde_json::to_string(&ok).unwrap();
-        assert!(ok_reser.contains("\"type\":\"eve_command_result\""), "json={ok_reser}");
+        assert!(
+            ok_reser.contains("\"type\":\"eve_command_result\""),
+            "json={ok_reser}"
+        );
         assert!(ok_reser.contains("\"exit\":0"), "json={ok_reser}");
         assert!(ok_reser.contains("\"duration_ms\":123"), "json={ok_reser}");
         assert!(ok_reser.contains("\"truncated\":false"), "json={ok_reser}");
@@ -864,7 +948,12 @@ mod tests {
         let timeout_wire = "{\"type\":\"eve_command_result\",\"id\":\"t\",\"exit\":null,\"stdout\":\"\",\"stderr\":\"\",\"duration_ms\":30000,\"truncated\":false,\"error\":\"timeout 30 s\"}";
         let timeout: Envelope = serde_json::from_str(timeout_wire).unwrap();
         match &timeout {
-            Envelope::EveCommandResult { exit, duration_ms, error, .. } => {
+            Envelope::EveCommandResult {
+                exit,
+                duration_ms,
+                error,
+                ..
+            } => {
                 assert!(exit.is_none());
                 assert_eq!(*duration_ms, 30000);
                 assert_eq!(error.as_deref(), Some("timeout 30 s"));
@@ -876,7 +965,13 @@ mod tests {
         let trunc_wire = "{\"type\":\"eve_command_result\",\"id\":\"u\",\"exit\":3,\"stdout\":\"partiel\",\"stderr\":\"boom\",\"duration_ms\":7,\"truncated\":true,\"error\":null}";
         let trunc: Envelope = serde_json::from_str(trunc_wire).unwrap();
         match &trunc {
-            Envelope::EveCommandResult { exit, stdout, stderr, truncated, .. } => {
+            Envelope::EveCommandResult {
+                exit,
+                stdout,
+                stderr,
+                truncated,
+                ..
+            } => {
                 assert_eq!(*exit, Some(3));
                 assert_eq!(stdout, "partiel");
                 assert_eq!(stderr, "boom");
@@ -889,7 +984,15 @@ mod tests {
         let minimal: Envelope =
             serde_json::from_str("{\"type\":\"eve_command_result\",\"id\":\"m\"}").unwrap();
         match &minimal {
-            Envelope::EveCommandResult { exit, stdout, stderr, duration_ms, truncated, error, .. } => {
+            Envelope::EveCommandResult {
+                exit,
+                stdout,
+                stderr,
+                duration_ms,
+                truncated,
+                error,
+                ..
+            } => {
                 assert!(exit.is_none());
                 assert_eq!(stdout, "");
                 assert_eq!(stderr, "");
@@ -928,7 +1031,10 @@ mod tests {
         assert_eq!(default_dir(), PathBuf::from(r"C:\Users\Public\eve-chat"));
         // Canal exécuteur non migrant : EVE_CHAT_DIR historique, jamais
         // déplacé par EVE_DATA_DIR.
-        assert_eq!(resolve_runtime_dir(Some(r"C:\ancien")), PathBuf::from(r"C:\ancien"));
+        assert_eq!(
+            resolve_runtime_dir(Some(r"C:\ancien")),
+            PathBuf::from(r"C:\ancien")
+        );
         assert_eq!(resolve_runtime_dir(None), default_dir());
         assert_eq!(resolve_runtime_dir(Some(" ")), default_dir());
     }
@@ -938,7 +1044,11 @@ mod tests {
         let runtime = PathBuf::from(r"C:\Users\Public\eve-chat");
         // EVE_LOG_DIR explicite gagne.
         assert_eq!(
-            resolve_log_dir(Some(r"C:\ProgramData\Eve\logs"), Some(r"C:\ProgramData\Eve\data"), &runtime),
+            resolve_log_dir(
+                Some(r"C:\ProgramData\Eve\logs"),
+                Some(r"C:\ProgramData\Eve\data"),
+                &runtime
+            ),
             PathBuf::from(r"C:\ProgramData\Eve\logs")
         );
         // Sinon, data = ...\data -> logs frère : ...\logs.
@@ -1076,9 +1186,15 @@ mod tests {
     fn noms_expediteurs_generiques() {
         assert_eq!(parse_sender_name(None, DEFAULT_USER_NAME), "user");
         assert_eq!(parse_sender_name(Some("  "), DEFAULT_AGENT_NAME), "agent");
-        assert_eq!(parse_sender_name(Some(" alice "), DEFAULT_USER_NAME), "alice");
+        assert_eq!(
+            parse_sender_name(Some(" alice "), DEFAULT_USER_NAME),
+            "alice"
+        );
         assert_eq!(parse_sender_name(Some("a b"), DEFAULT_USER_NAME), "user");
-        assert_eq!(parse_sender_name(Some(&"x".repeat(33)), DEFAULT_USER_NAME), "user");
+        assert_eq!(
+            parse_sender_name(Some(&"x".repeat(33)), DEFAULT_USER_NAME),
+            "user"
+        );
         assert_eq!(display_name("alice"), "Alice");
         // Historique : un ancien nom d'agent reste cote agent, tel quel.
         assert!(is_user_sender("user", "alice"));
@@ -1172,13 +1288,25 @@ mod tests {
         assert_eq!(resolve_host(None, 8765), "127.0.0.1:8765");
         assert_eq!(resolve_host(Some(""), 8766), "127.0.0.1:8766");
         assert_eq!(resolve_host(Some("192.0.2.10"), 8765), "192.0.2.10:8765");
-        assert_eq!(resolve_host(Some("192.0.2.10:9000"), 8765), "192.0.2.10:9000");
-        assert_eq!(resolve_host(Some("ws://192.0.2.10:9000/"), 8765), "192.0.2.10:9000");
+        assert_eq!(
+            resolve_host(Some("192.0.2.10:9000"), 8765),
+            "192.0.2.10:9000"
+        );
+        assert_eq!(
+            resolve_host(Some("ws://192.0.2.10:9000/"), 8765),
+            "192.0.2.10:9000"
+        );
         assert_eq!(resolve_host(Some("hote invalide"), 8765), "127.0.0.1:8765");
         assert_eq!(resolve_host(Some("192.0.2.10:0"), 8765), "127.0.0.1:8765");
         assert_eq!(resolve_bind(None, 8765).to_string(), "127.0.0.1:8765");
-        assert_eq!(resolve_bind(Some("192.0.2.10:9000"), 8765).to_string(), "192.0.2.10:9000");
-        assert_eq!(resolve_bind(Some("pas-une-ip:9000"), 8765).to_string(), "127.0.0.1:8765");
+        assert_eq!(
+            resolve_bind(Some("192.0.2.10:9000"), 8765).to_string(),
+            "192.0.2.10:9000"
+        );
+        assert_eq!(
+            resolve_bind(Some("pas-une-ip:9000"), 8765).to_string(),
+            "127.0.0.1:8765"
+        );
     }
 
     #[test]
@@ -1186,16 +1314,5 @@ mod tests {
         assert_eq!(env_token(None), None);
         assert_eq!(env_token(Some("  ")), None);
         assert_eq!(env_token(Some(" abc ")).as_deref(), Some("abc"));
-    }
-}
-
-/// Parse un timestamp RFC3339 et le formate en HH:MM local.
-pub fn hhmm(ts: &str) -> String {
-    match chrono::DateTime::parse_from_rfc3339(ts) {
-        Ok(dt) => dt
-            .with_timezone(&chrono::Local)
-            .format("%H:%M")
-            .to_string(),
-        Err(_) => "--:--".to_string(),
     }
 }

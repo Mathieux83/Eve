@@ -290,6 +290,7 @@ fn cancelled_result(start: std::time::Instant) -> CommandResult {
     }
 }
 
+#[cfg(test)]
 pub fn run_command(cmd: &str) -> CommandResult {
     run_with_program("bash", cmd, None, std::time::Instant::now())
 }
@@ -411,16 +412,12 @@ fn capped_lossy(bytes: &[u8], max_bytes: usize, truncated: bool) -> (String, boo
 /// la grâce ; un processus détaché et redirigé (`nohup … >f 2>&1 &`)
 /// ne tient aucun pipe et survit — sémantique bash standard. À
 /// l'annulation, le kill de groupe complet s'applique immédiatement.
-fn collect_drain(
-    rx: std::sync::mpsc::Receiver<(Vec<u8>, bool)>,
-    pid: i32,
-) -> (Vec<u8>, bool) {
+fn collect_drain(rx: std::sync::mpsc::Receiver<(Vec<u8>, bool)>, pid: i32) -> (Vec<u8>, bool) {
     match rx.recv_timeout(Duration::from_millis(500)) {
         Ok(v) => v,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             kill_group(pid);
-            rx.recv_timeout(Duration::from_secs(2))
-                .unwrap_or_default()
+            rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default()
         }
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => (Vec::new(), false),
     }
@@ -674,7 +671,11 @@ mod tests {
         // (sortie ASCII "a\n" répétée : 16384 est pair, aucune perte).
         let start = Instant::now();
         let r = run_command("yes a | head -c 100000");
-        assert!(start.elapsed() < Duration::from_secs(5), "drainage continu : terminaison rapide attendue, durée {:?}", start.elapsed());
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "drainage continu : terminaison rapide attendue, durée {:?}",
+            start.elapsed()
+        );
         assert_eq!(r.exit, Some(0));
         assert!(r.truncated);
         assert_eq!(r.stdout.len(), 16384, "len={}", r.stdout.len());
@@ -697,9 +698,7 @@ mod tests {
         // 'a' + 'é'×30000 = 60001 octets. Plafond 16384 : le dernier
         // caractère complet est le 8191e 'é' → 1 + 8191×2 = 16383 octets,
         // jamais de '�' issu de la coupe, jamais plus que le plafond.
-        let r = run_command(
-            "python3 -c \"import sys; sys.stdout.write('a' + 'é' * 30000)\""
-        );
+        let r = run_command("python3 -c \"import sys; sys.stdout.write('a' + 'é' * 30000)\"");
         assert_eq!(r.exit, Some(0));
         assert!(r.truncated);
         assert!(r.stdout.len() <= 16384, "len={}", r.stdout.len());
@@ -714,9 +713,7 @@ mod tests {
     #[test]
     fn troncature_multibyte_stderr_frontiere_caractere() {
         // 'a' + 'é'×10000 sur stderr. Plafond 4096 : 1 + 2047×2 = 4095.
-        let r = run_command(
-            "python3 -c \"import sys; sys.stderr.write('a' + 'é' * 10000)\""
-        );
+        let r = run_command("python3 -c \"import sys; sys.stderr.write('a' + 'é' * 10000)\"");
         assert_eq!(r.exit, Some(0));
         assert!(r.truncated);
         assert!(r.stderr.len() <= 4096, "len={}", r.stderr.len());
@@ -731,9 +728,7 @@ mod tests {
     #[test]
     fn shell_login() {
         // Spec §F3b : `bash -lc` (login shell).
-        let r = run_command(
-            "shopt -q login_shell && echo LOGIN || echo NONLOGIN"
-        );
+        let r = run_command("shopt -q login_shell && echo LOGIN || echo NONLOGIN");
         assert_eq!(r.exit, Some(0));
         assert_eq!(r.stdout.trim(), "LOGIN", "stdout={:?}", r.stdout);
     }
@@ -780,7 +775,12 @@ mod tests {
 
     #[test]
     fn home_invalide_refuse_sans_execution() {
-        for home in [None, Some(""), Some("relatif"), Some("/nonexistent-home-xyz")] {
+        for home in [
+            None,
+            Some(""),
+            Some("relatif"),
+            Some("/nonexistent-home-xyz"),
+        ] {
             let r = run_with_home("bash", "echo hi", None, Instant::now(), home);
             assert_eq!(r.exit, None, "home={home:?}");
             let err = r.error.expect("erreur HOME attendue");
@@ -823,7 +823,11 @@ mod tests {
         let cmd = format!("sleep 30 & echo $! > {}; echo done", pid_file.display());
         let start = Instant::now();
         let r = run_command(&cmd);
-        assert!(start.elapsed() < Duration::from_secs(5), "durée {:?}", start.elapsed());
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "durée {:?}",
+            start.elapsed()
+        );
         assert_eq!(r.exit, Some(0));
         assert!(r.stdout.contains("done"));
         let pid: i32 = std::fs::read_to_string(&pid_file)
@@ -966,7 +970,10 @@ mod tests {
         let runner = Arc::new(CommandRunner::new());
         let handle = {
             let runner = runner.clone();
-            let cmd = format!("echo debut; sleep 60 & echo $! > {}; wait", pid_file.display());
+            let cmd = format!(
+                "echo debut; sleep 60 & echo $! > {}; wait",
+                pid_file.display()
+            );
             std::thread::spawn(move || runner.run("a-arreter", &cmd))
         };
         // Attendre que le descendant existe avant d'annuler.
@@ -975,12 +982,20 @@ mod tests {
             assert!(Instant::now() < deadline, "descendant jamais lancé");
             std::thread::sleep(Duration::from_millis(20));
         }
-        let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
         assert!(runner.cancel("a-arreter"));
         let r = handle.join().unwrap();
         assert_eq!(r.exit, None);
         assert_eq!(r.error.as_deref(), Some("arrêtée par l'utilisateur"));
-        assert!(r.stdout.contains("debut"), "sortie partielle: {:?}", r.stdout);
+        assert!(
+            r.stdout.contains("debut"),
+            "sortie partielle: {:?}",
+            r.stdout
+        );
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline && std::path::Path::new(&format!("/proc/{pid}")).exists() {
             std::thread::sleep(Duration::from_millis(20));
@@ -1027,7 +1042,10 @@ mod tests {
         // la commande en file est enregistrée.
         let deadline = Instant::now() + Duration::from_secs(5);
         while !runner.cancel("en-file") {
-            assert!(Instant::now() < deadline, "commande en file jamais enregistrée");
+            assert!(
+                Instant::now() < deadline,
+                "commande en file jamais enregistrée"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
         let r2 = second.join().unwrap();
@@ -1147,7 +1165,8 @@ mod tests {
         assert_eq!(v["id"], "abc");
         assert!(v["exit"].is_null());
         assert!(v["error"].as_str().unwrap().contains("4 Mio"));
-        let small = serde_json::json!({"type": "eve_command", "id": "a", "cmd": "echo"}).to_string();
+        let small =
+            serde_json::json!({"type": "eve_command", "id": "a", "cmd": "echo"}).to_string();
         assert!(oversized_eve_command_error(&small).is_none());
         let chat = serde_json::json!({
             "type": "msg",

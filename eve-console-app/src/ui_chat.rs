@@ -1,4 +1,4 @@
-﻿//! Rendu du chat : bulles alignées, avatars, saisie (spec-ui-v4, ticket 04).
+//! Rendu du chat : bulles alignées, avatars, saisie (spec-ui-v4, ticket 04).
 //! v5 (T07) : largeur au contenu mesurée, méta visible, fondu haut,
 //! police de secours DejaVu, tokens longs coupés par le layout
 //! (texte copiable brut), anneau de focus.
@@ -294,8 +294,7 @@ fn send_button_width(ui: &Ui) -> f32 {
 }
 
 /// Placeholder du champ de chat (UTF-8, non-régression mojibake T15).
-const CHAT_PLACEHOLDER: &str =
-    "Écris à Eve… Entrée pour envoyer, Alt+Entrée nouvelle ligne";
+const CHAT_PLACEHOLDER: &str = "Écris à Eve… Entrée pour envoyer, Alt+Entrée nouvelle ligne";
 
 /// Champ de saisie arrondi + bouton Envoyer (actif si texte non vide).
 /// Round 2 (review Spec) : la rangée est bornée à la zone visible
@@ -379,7 +378,10 @@ mod tests {
 
     #[test]
     fn placeholder_chat_utf8_sans_mojibake() {
-        assert_eq!(CHAT_PLACEHOLDER, "Écris à Eve… Entrée pour envoyer, Alt+Entrée nouvelle ligne");
+        assert_eq!(
+            CHAT_PLACEHOLDER,
+            "Écris à Eve… Entrée pour envoyer, Alt+Entrée nouvelle ligne"
+        );
         // Autres chaînes visibles : littéraux inline egui, sans const
         // ni fonction d'accès, donc contrôle source-level. Échappements
         // Unicode : ni auto-correspondance ni motifs mojibake dans le test.

@@ -11,10 +11,9 @@ use std::path::Path;
 // EVE_USER_NAME / EVE_AGENT_NAME (defauts `user` / `agent`)
 // et hotes `hote:port` a defaut local. La production pose ses
 // valeurs par l'environnement ; aucun nom/IP personnel en dur.
-pub use eve_chat_common::{
-    agent_name, display_name, is_agent_sender, parse_sender_name, resolve_host, user_name,
-    DEFAULT_AGENT_NAME, DEFAULT_USER_NAME,
-};
+pub use eve_chat_common::{agent_name, display_name, is_agent_sender, resolve_host, user_name};
+#[cfg(test)]
+use eve_chat_common::{parse_sender_name, DEFAULT_AGENT_NAME, DEFAULT_USER_NAME};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentStatus {
@@ -1271,7 +1270,10 @@ struct RawChatMsg {
 fn raw_to_chat(m: &RawChatMsg) -> Option<ChatMsg> {
     let id = m.id.clone().filter(|i| !i.is_empty())?;
     let text = m.text.clone()?;
-    let from = m.from.as_deref().filter(|f| !f.is_empty() && *f != "system")?;
+    let from = m
+        .from
+        .as_deref()
+        .filter(|f| !f.is_empty() && *f != "system")?;
     let from_eve = is_agent_sender(from, &user_name());
     Some(ChatMsg {
         id,
@@ -2086,6 +2088,7 @@ pub fn git_keys_conflict(a: &[String], b: &[String]) -> bool {
 }
 
 /// Sépare les lignes valides des erreurs (lignes vides ignorées).
+#[cfg(test)]
 pub fn parse_command_lines(jsonl: &str) -> (Vec<CommandLine>, Vec<String>) {
     let mut valid = Vec::new();
     let mut errors = Vec::new();
@@ -3642,7 +3645,10 @@ mod tests {
     #[test]
     fn config_generique_noms_et_hotes() {
         assert_eq!(parse_sender_name(None, DEFAULT_USER_NAME), "user");
-        assert_eq!(parse_sender_name(Some(" alice "), DEFAULT_AGENT_NAME), "alice");
+        assert_eq!(
+            parse_sender_name(Some(" alice "), DEFAULT_AGENT_NAME),
+            "alice"
+        );
         assert_eq!(parse_sender_name(Some("a b"), DEFAULT_USER_NAME), "user");
         assert_eq!(resolve_host(None, 8766), "127.0.0.1:8766");
         assert_eq!(resolve_host(Some("192.0.2.10"), 8765), "192.0.2.10:8765");
@@ -3661,5 +3667,4 @@ mod tests {
         let chat = "{\"type\":\"msg\",\"id\":\"h2\",\"from\":\"ancien-agent\",\"ts\":\"2026-12-20T21:00:00+01:00\",\"text\":\"yo\"}\n";
         assert!(parse_chat(chat, 10)[0].from_eve);
     }
-
 }

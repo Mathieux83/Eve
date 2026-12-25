@@ -40,7 +40,7 @@ pub(crate) const VIOLET: Color32 = Color32::from_rgb(0xA3, 0x7D, 0xE8);
 pub(crate) const VIOLET_TEXT: Color32 = Color32::from_rgb(0xC4, 0xA8, 0xF5);
 pub(crate) const ON_ACCENT: Color32 = Color32::WHITE;
 /// Liseré de survol de carte (S15) : blend(ACCENT, ACCENT_TEXT, 0,35),
-/// >= 3:1 sur PANEL/SURFACE/RAISED à pleine opacité (ACCENT seul
+/// contraste >= 3:1 sur PANEL/SURFACE/RAISED à pleine opacité (ACCENT seul
 /// tombe à 2,99 sur RAISED). Le survol échec garde RED.
 pub(crate) const CARD_HOVER: Color32 = Color32::from_rgb(0x6D, 0x7A, 0xDB);
 /// Pouce scrollbar (S9/M4) : egui 0.32 peint le handle avec
@@ -165,7 +165,7 @@ pub(crate) const AGENTS_FLOOR_H: f32 = 64.0;
 /// dimensionnée sur le libellé réel le plus long de chaque famille,
 /// mesuré en strong SIZE_META (job de `widgets::draw_badge`) +
 /// chrome pilule mesuré 33 px (marges 16 + icône 11 + espacement 4
-/// + contour 2), arrondi au supérieur + marge 4 px. Mesures :
+/// plus contour 2), arrondi au supérieur + marge 4 px. Mesures :
 /// présence « Données anciennes · il y a 59 min » 172,59 -> 210 ;
 /// chat « Chat · reconnexion… » 109,56 -> 148 ;
 /// exécuteur « Exécuteur détenu par une autre instance » 210,34

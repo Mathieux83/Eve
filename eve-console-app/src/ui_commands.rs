@@ -505,12 +505,14 @@ mod tests {
         let mut card_rect = egui::Rect::NOTHING;
         let mut has_focus = false;
         for frame in 0..2 {
-            let mut input = egui::RawInput::default();
-            input.time = Some(1.0 + frame as f64);
-            input.screen_rect = Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::Vec2::new(800.0, 600.0),
-            ));
+            let input = egui::RawInput {
+                time: Some(1.0 + frame as f64),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(800.0, 600.0),
+                )),
+                ..Default::default()
+            };
             let _ = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let resp =

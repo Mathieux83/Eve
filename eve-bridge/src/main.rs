@@ -111,13 +111,11 @@ async fn connect_ws(token: &str) -> Result<Ws, String> {
         .append_pair("token", token)
         .append_pair("role", "bridge");
     let stream = connect_tunnel().await?;
-    let (ws, _resp) = tokio::time::timeout(
-        Duration::from_secs(30),
-        client_async(url.as_str(), stream),
-    )
-    .await
-    .map_err(|_| "websocket handshake timed out".to_string())?
-    .map_err(|e| format!("websocket handshake failed: {e}"))?;
+    let (ws, _resp) =
+        tokio::time::timeout(Duration::from_secs(30), client_async(url.as_str(), stream))
+            .await
+            .map_err(|_| "websocket handshake timed out".to_string())?
+            .map_err(|e| format!("websocket handshake failed: {e}"))?;
     Ok(ws)
 }
 
@@ -1144,7 +1142,9 @@ mod tests {
     #[test]
     fn snapshot_wraps_source_and_survives_missing_source() {
         let s = build_snapshot(
-            Some(r#"{"agents":[{"task":"Console","status":"running"}],"tasks":[{"label":"x","done":false}]}"#),
+            Some(
+                r#"{"agents":[{"task":"Console","status":"running"}],"tasks":[{"label":"x","done":false}]}"#,
+            ),
             Some("2026-01-14T22:00:00+01:00"),
         );
         assert_eq!(s["agents"][0]["task"], "Console");
