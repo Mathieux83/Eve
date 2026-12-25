@@ -83,7 +83,19 @@ pub fn measure_tools() -> Vec<ToolVersion> {
     MEASURED_TOOLS
         .iter()
         .filter_map(|(label, bin, arg)| {
-            let out = std::process::Command::new(bin).arg(arg).output().ok()?;
+            // PATH de l'agent (watchdog) sans ~/.cargo/bin ni ~/.local/bin :
+            // repli explicite sur ces dossiers, sinon rustc/cargo/uv
+            // seraient omis alors qu'ils sont installés et mesurables.
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            let candidates = [
+                Some(std::path::PathBuf::from(bin)),
+                home.as_ref().map(|h| h.join(".cargo/bin").join(bin)),
+                home.as_ref().map(|h| h.join(".local/bin").join(bin)),
+            ];
+            let out = candidates
+                .into_iter()
+                .flatten()
+                .find_map(|path| std::process::Command::new(path).arg(arg).output().ok())?;
             if !out.status.success() {
                 return None;
             }
