@@ -15,6 +15,7 @@ export type Props = {
 	setChatPref: (v: boolean) => void;
 	onSeeBlocked: (agentId: number) => void;
 	theme: "dark" | "light";
+	readOnly: boolean;
 };
 export const match = (q: string, ...parts: string[]) =>
 	!q.trim() || parts.join(" ").toLowerCase().includes(q.trim().toLowerCase());

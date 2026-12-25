@@ -35,7 +35,7 @@ type Phase = "edit" | "diff" | "conflict";
 
 interface DiffBase { content: string; sha256: string; label: string }
 
-export function CorePanel({ query, toast }: { query: string; toast: (m: string) => void }) {
+export function CorePanel({ query, toast, readOnly = false }: { query: string; toast: (m: string) => void; readOnly?: boolean }) {
 	const [panel, setPanel] = useState<CorePanelState>(() => getCorePanelState());
 	useEffect(() => subscribeCorePanel(setPanel), []);
 	const [apiFiles, setApiFiles] = useState<PanelFileMeta[] | null>(null);
@@ -79,6 +79,7 @@ export function CorePanel({ query, toast }: { query: string; toast: (m: string) 
 	// Liste réelle dès que la connexion Core est là (snapshot WSS donne
 	// l'allowlist + agent_online, l'API donne hash/taille par fichier).
 	useEffect(() => {
+				{readOnly && <p className="muted small">Lecture seule iPhone : liste et contenu si le canal panel est accorde par Core, aucune ecriture.</p>}
 		if (!panel.connected || panel.subscribed === false) return;
 		const key = `${panel.connected}:${panel.subscribed}:${panel.agentOnline}`;
 		if (fetchedForRef.current === key) return;
@@ -245,7 +246,7 @@ export function CorePanel({ query, toast }: { query: string; toast: (m: string) 
 				</p>
 				{panel.subscribed === false && (
 					<p className='alert' role='alert'>
-						Canal panel refusé : scope panel:read absent pour dashboard-pc
+						Canal panel non accorde par Eve Core (scopes de cet appareil) : lecture panneau indisponible, aucune donnee inventee.
 						{panel.lastError ? ` (${panel.lastError})` : ""}. Provisionnement shadow requis, aucune donnée inventée.
 					</p>
 				)}
@@ -319,6 +320,7 @@ export function CorePanel({ query, toast }: { query: string; toast: (m: string) 
 						data-testid='core-panel-editor'
 						className='core-panel-editor mono'
 						value={draft}
+						readOnly={readOnly}
 						spellCheck={false}
 						rows={24}
 						onChange={(e) => {
@@ -335,11 +337,11 @@ export function CorePanel({ query, toast }: { query: string; toast: (m: string) 
 						</button>
 						<button type='button' className='btn' data-testid='core-panel-discard'
 							onClick={() => { setDraft(loaded.content); setPhase("edit"); setConflictCurrent(null); setError(null); }}
-							disabled={!dirty || busy}>
+							disabled={readOnly || !dirty || busy}>
 							Annuler mes modifications
 						</button>
 						<button type='button' className='btn btn-accent' data-testid='core-panel-diff-btn'
-							onClick={showDiff} disabled={!dirty || Boolean(validation) || busy}>
+							onClick={showDiff} disabled={readOnly || !dirty || Boolean(validation) || busy}>
 							Voir le diff avant écriture
 						</button>
 						<button type='button' className='btn' data-testid='core-panel-close'
@@ -397,7 +399,7 @@ export function CorePanel({ query, toast }: { query: string; toast: (m: string) 
 											Retour à l'édition
 										</button>
 										<button type='button' className='btn btn-accent' data-testid='core-panel-confirm'
-											onClick={() => void confirmWrite()} disabled={busy || offline}>
+											onClick={() => void confirmWrite()} disabled={readOnly || busy || offline}>
 											{busy ? "Écriture…" : "Confirmer l'écriture (shadow)"}
 										</button>
 									</div>

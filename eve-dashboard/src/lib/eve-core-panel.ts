@@ -270,7 +270,7 @@ export function subscribeCorePanel(cb: (s: CorePanelState) => void): () => void 
 }
 
 /* Transport API panneau : enregistré par la connexion monitor vivante. */
-export interface CorePanelTransport { apiBase: string; token: string }
+export interface CorePanelTransport { apiBase: string; token: string; readOnly?: boolean }
 let transport: CorePanelTransport | null = null;
 // Pile restaurable (meme patron que run/pty) : sidebar + section montent
 // chacune leur connexion monitor ; le demontage de la derniere restaure
@@ -378,6 +378,7 @@ export async function writePanelFile(
   commandId: string,
   fetchFn?: FetchFn,
 ): Promise<PanelWriteResult> {
+  if (transport?.readOnly) throw new PanelApiError(403, "lecture_seule", "Panneau en lecture seule sur iPhone : aucune ecriture.", null);
   const invalid = validatePanelContent(content);
   if (invalid) throw new PanelApiError(422, 'validation_failed', invalid, null);
   const result = await panelApi(`/api/v1/panel/files/${encodeURIComponent(pathKey)}`, {

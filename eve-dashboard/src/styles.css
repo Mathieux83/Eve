@@ -2065,3 +2065,66 @@ ul {
 
 /* Eve Run allege (2.2) : historique groupe, conteneur scrollable borne. */
 .run-history-scroll { max-height: 420px; overflow: auto; }
+
+/* Dashboard mobile iPhone (point 5.3) : navigation sections en bas,
+   safe-area, appairage, lecture seule. Desktop/Tauri inchanges. */
+.mobile-tabs { display: none; }
+.iphone-pairing {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px 20px calc(24px + env(safe-area-inset-bottom));
+  max-width: 480px;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+.iphone-pairing h1 { margin: 0; font-size: 28px; }
+.iphone-pairing form { display: flex; flex-direction: column; gap: 12px; }
+.iphone-pairing input {
+  min-height: 52px;
+  padding: 12px;
+  font-size: 17px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+.iphone-pairing .btn { min-height: 52px; justify-content: center; font-size: 16px; }
+.iphone-chat-section .core-chat { min-height: 60dvh; }
+@media (max-width: 640px) {
+  .app[data-iphone] .content { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .mobile-tabs {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 56;
+    gap: 2px;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .mobile-tabs::-webkit-scrollbar { display: none; }
+  .mobile-tab {
+    flex: 1 0 58px;
+    min-height: 52px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .mobile-tab.active { background: var(--surface-hover); color: var(--text); }
+  .mobile-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+}

@@ -34,6 +34,7 @@ export function PanelSection({
 	chatPref,
 	setChatPref,
 	theme,
+	readOnly,
 }: Props) {
 	const [cards, setCards] = useState<CoreAgentCard[]>(() => getCoreRegistryCards());
 	useEffect(() => subscribeCoreRegistry(setCards), []);
@@ -63,7 +64,7 @@ export function PanelSection({
 					? "Panneau Eve branché Eve Core shadow : les 7 fichiers de configuration ci-dessous sont réels (agent VM, diff + confirmation avant écriture, write-queue v5 fallback conservée). Skills = registre Core, outils = versions mesurées par l'agent VM."
 					: "Template navigateur : le panneau Core shadow ci-dessous tente la connexion réelle ; skills et outils viennent de Core quand il répond, rien n'est inventé sinon."}
 			</p>
-			<CorePanel query={query} toast={toast} />
+			<CorePanel query={query} toast={toast} readOnly={readOnly} />
 			{nothing && (
 				<Panel title='Panneau Eve'>
 					<EmptyState

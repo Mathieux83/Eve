@@ -7,10 +7,10 @@ import type { Props } from "./shared";
  * Liste template (runPlans) sont supprimés ; l'executor v5 prod reste
  * intact et jamais fermé, il n'est simplement plus lancé depuis ici.
  */
-export function EveRun({ query, toast }: Props) {
+export function EveRun({ query, toast, readOnly }: Props) {
 	return (
 		<div className='stack'>
-			<CoreRun query={query} toast={toast} />
+			<CoreRun query={query} toast={toast} readOnly={readOnly} />
 		</div>
 	);
 }

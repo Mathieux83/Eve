@@ -1,8 +1,8 @@
 //! Integration page iPhone (point 5.3, ticket/iphone-appairage) :
-//! GET /iphone minimal servi avant auth (aucun secret dans la page),
+//! GET /iphone vrai Eve Dashboard embarque servi avant auth (aucun secret),
 //! token colle ou fragment QR `#...` jamais envoye au serveur ni
-//! journalise (localStorage cote navigateur), WSS canal chat lecture
-//! seule avec les scopes iphone existants, origine meme-site autorisee
+//! journalise (localStorage navigateur), WSS meme origine lecture
+//! seule sections completes, origine meme-site autorisee
 //! (page servie par Core), origine etrangere refusee.
 use eve_core::auth::{hash_token, AuthStore, ClientRecord};
 use eve_core::config::Config;
@@ -97,7 +97,7 @@ async fn http_raw(f: &Fixture, request: &str) -> String {
 }
 
 #[tokio::test]
-async fn page_iphone_sans_auth_aucun_secret_token_local() {
+async fn dashboard_iphone_vrai_dashboard_ou_503_honnete() {
     let f = fixture().await;
     let resp = http_raw(
         &f,
@@ -108,30 +108,74 @@ async fn page_iphone_sans_auth_aucun_secret_token_local() {
     )
     .await;
     let lower = resp.to_lowercase();
-    assert!(resp.starts_with("HTTP/1.1 200"), "{resp:.200}");
-    assert!(lower.contains("content-type: text/html"), "{resp:.300}");
+    // Jamais ancienne page chat lecture seule refusee par Mathieux.
+    assert!(
+        !resp.contains("chat (lecture seule)"),
+        "ancienne page chat servie"
+    );
+    assert!(!resp.contains("tok-iphone-test"), "token dans la page");
+    assert!(!resp.contains("?token"), "token en query");
     assert!(lower.contains("cache-control: no-store"), "{resp:.300}");
     assert!(
         lower.contains("referrer-policy: no-referrer"),
         "{resp:.300}"
     );
-    // Appairage : coller le token ou fragment QR, stockage local seul.
-    assert!(resp.contains("localStorage"), "localStorage absent");
-    assert!(resp.contains("location.hash"), "fragment QR absent");
-    assert!(resp.contains("replaceState"), "fragment non efface");
-    assert!(resp.contains("type=\"password\""), "champ token absent");
-    // Canal chat lecture seule, hello protocole v1.
-    assert!(resp.contains("sys.hello"), "hello absent");
-    assert!(resp.contains("\"chat\""), "canal chat absent");
-    // Jamais de secret ni de token en query/log dans la page servie.
-    assert!(!resp.contains("tok-iphone-test"), "token dans la page !");
-    assert!(!resp.contains("?token"), "token en query !");
-    assert!(!resp.contains("console.log"), "log navigateur present");
-    // Lecture seule : aucun envoi de message dans la page.
-    assert!(!resp.contains("chat.post"), "ecriture chat dans la page !");
+    assert!(
+        lower.contains("x-content-type-options: nosniff"),
+        "{resp:.300}"
+    );
+    if resp.starts_with("HTTP/1.1 200") {
+        // Build dashboard embarque : vrai Eve Dashboard, assets meme origine.
+        assert!(lower.contains("content-type: text/html"), "{resp:.300}");
+        assert!(resp.contains("id=\"root\""), "root React absent");
+        assert!(resp.contains("/assets/"), "assets dashboard absents");
+        assert!(resp.contains("Eve Dashboard"), "titre dashboard absent");
+        assert!(
+            lower.contains("script-src 'self'"),
+            "CSP script self absente: {resp:.400}"
+        );
+        assert!(
+            !lower.contains("script-src 'unsafe-inline'"),
+            "CSP inline script"
+        );
+    } else {
+        // Core compile avant le build dashboard : 503 honnete, ordre de build dit.
+        assert!(resp.starts_with("HTTP/1.1 503"), "{resp:.200}");
+        assert!(
+            resp.contains("npm run build"),
+            "ordre de build absent: {resp:.300}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 
+#[tokio::test]
+async fn assets_dashboard_exact_match_aucune_traversee() {
+    let f = fixture().await;
+    for path in [
+        "/assets/inexistant.js",
+        "/assets/../clients.json",
+        "/../clients.json",
+        "/theme-init.js/..",
+    ] {
+        let resp = http_raw(
+            &f,
+            &format!(
+                "GET {path} HTTP/1.1\r\nhost: {}\r\nconnection: close\r\n\r\n",
+                f.addr
+            ),
+        )
+        .await;
+        assert!(
+            resp.starts_with("HTTP/1.1 404")
+                || resp.starts_with("HTTP/1.1 503")
+                || resp.starts_with("HTTP/1.1 401"),
+            "{path}: {resp:.200}"
+        );
+        assert!(!resp.contains("tok-iphone-test"), "{path} fuite token");
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
 #[tokio::test]
 async fn page_iphone_origine_etrangere_refusee() {
     let f = fixture().await;
@@ -198,7 +242,7 @@ async fn ws_iphone_meme_origine_snapshot_chat_ecriture_refusee() {
         "sys",
         "iphone",
         json!({"client_id": "iphone", "token": "tok-iphone-test",
-               "protocol_versions": [1], "channels": ["sys", "chat"]}),
+               "protocol_versions": [1], "client_kind": "iphone", "channels": ["sys", "agents", "monitor", "plans", "chat", "panel", "run"]}),
     );
     ws.send(Message::Text(serde_json::to_string(&hello).unwrap().into()))
         .await
@@ -209,6 +253,22 @@ async fn ws_iphone_meme_origine_snapshot_chat_ecriture_refusee() {
         .unwrap()
         .iter()
         .any(|c| c == "chat"));
+    let granted: Vec<&str> = welcome.payload["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c.as_str())
+        .collect();
+    for want in ["agents", "monitor", "plans", "chat"] {
+        assert!(granted.contains(&want), "canal {want} absent: {granted:?}");
+    }
+    // Scopes fixture sans run:read/panel:read : Core refuse, frontend affiche etat honnete.
+    for denied in ["pty", "run", "panel"] {
+        assert!(
+            !granted.contains(&denied),
+            "canal {denied} accorde a tort: {granted:?}"
+        );
+    }
     let snap = next_env(&mut ws, "chat.snapshot").await;
     assert_eq!(snap.payload["messages"].as_array().unwrap().len(), 1);
     assert_eq!(snap.payload["messages"][0]["text"], "salut Mathieux");

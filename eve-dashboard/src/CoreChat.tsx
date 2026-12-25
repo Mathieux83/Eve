@@ -94,7 +94,7 @@ function AttachmentView({ attachment }: { attachment: CoreChatAttachment }) {
 	);
 }
 
-export function CoreChat() {
+export function CoreChat({ readOnly = false }: { readOnly?: boolean } = {}) {
 	const [state, setState] = useState<CoreChatState>(() => getCoreChatState());
 	const [older, setOlder] = useState<CoreChatMessage[]>([]);
 	const [hasMore, setHasMore] = useState<boolean | null>(null);
@@ -373,7 +373,7 @@ export function CoreChat() {
 						{!m.deleted && m.attachments.map((a) => (
 							<AttachmentView key={a.file_id} attachment={a} />
 						))}
-						{m.author === "mathieux" && !m.deleted && editingId !== m.id && (
+						{!readOnly && m.author === "mathieux" && !m.deleted && editingId !== m.id && (
 							<div className="core-chat-actions">
 								<button
 									type="button" className="btn btn-ghost btn-small"
@@ -431,6 +431,8 @@ export function CoreChat() {
 					))}
 				</div>
 			)}
+			{readOnly && <p className="muted small core-chat-foot">Lecture seule iPhone : historique Core en direct, aucun envoi ni edition.</p>}
+			{!readOnly && (
 			<form className="chat-form core-chat-form" onSubmit={(e) => { e.preventDefault(); send(); }}>
 				<label className="sr-only" htmlFor="core-chat-input">Écrire un message shadow à Eve</label>
 				<textarea
@@ -471,9 +473,10 @@ export function CoreChat() {
 					<Send size={16} aria-hidden="true" /> Envoyer
 				</button>
 			</form>
-			<p className="muted small core-chat-foot">
+			)}
+			{!readOnly && <p className="muted small core-chat-foot">
 				Shadow uniquement : ce message ne part pas dans le chat v5 prod. {draft.length}/8000
-			</p>
+			</p>}
 		</div>
 	);
 }

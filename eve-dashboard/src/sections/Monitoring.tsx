@@ -98,11 +98,11 @@ export function VmConsole({ theme }: { theme: "dark" | "light" }) {
 		</Panel>
 	);
 }
-export function Monitoring({ query, setQuery, theme }: Props) {
+export function Monitoring({ query, setQuery, theme, readOnly }: Props) {
 	return (
 		<div className='stack'>
 			<MonitoringCore query={query} setQuery={setQuery} />
-			<VmConsole theme={theme} />
+			{readOnly ? null : <VmConsole theme={theme} />}
 		</div>
 	);
 }

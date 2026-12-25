@@ -339,7 +339,7 @@ export function subscribeCoreRun(cb: (s: CoreRunState) => void): () => void {
 }
 
 /* Transport API run : enregistré par la connexion monitor vivante. */
-export interface CoreRunTransport { apiBase: string; token: string }
+export interface CoreRunTransport { apiBase: string; token: string; readOnly?: boolean }
 let transport: CoreRunTransport | null = null;
 // Pile : plusieurs connexions monitor coexistent (sidebar toujours
 // montée, Vue d'ensemble) ; la fermeture de l'une restaure le
@@ -420,6 +420,7 @@ export async function submitRun(
   fetchFn?: FetchFn,
   lane = 'dashboard-ui',
 ): Promise<CoreRun> {
+  if (transport?.readOnly) throw new RunApiError(403, "lecture_seule", "Eve Run en lecture seule sur iPhone : aucun lancement.");
   if (!cmd.trim()) {
     throw new RunApiError(422, 'validation_failed', 'Commande vide refusée : rien à soumettre.');
   }
@@ -427,5 +428,6 @@ export async function submitRun(
 }
 
 export async function cancelRun(id: string, fetchFn?: FetchFn): Promise<CoreRun> {
+  if (transport?.readOnly) throw new RunApiError(403, "lecture_seule", "Eve Run en lecture seule sur iPhone : aucune annulation.");
   return runCommand('run.cancel', `cancel-${id}`, { id }, fetchFn);
 }

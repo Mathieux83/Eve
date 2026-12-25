@@ -304,6 +304,7 @@ export function CoreAgents({
 			config.clientId,
 			config.token,
 			(monitor) => setState(monitor.agents),
+			{ kind: config.kind, readOnly: config.readOnly },
 		);
 		return () => connection.close();
 	}, [config]);
