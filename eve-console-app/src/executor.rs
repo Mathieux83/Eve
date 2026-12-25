@@ -285,7 +285,7 @@ fn plan_cached(
     let get = |cmd: &CommandLine| cache.get(&cmd.id).cloned().unwrap_or_else(|| facts_of(cmd));
     let pending_facts: Vec<CmdFacts> = pending.iter().map(&get).collect();
     let running_facts: Vec<Option<CmdFacts>> =
-        lanes.iter().map(|l| l.running.as_ref().map(&get)).collect();
+        lanes.iter().map(|l| l.running.as_ref().map(get)).collect();
     plan_facts(
         pending,
         &pending_facts,
