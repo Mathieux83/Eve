@@ -42,9 +42,11 @@ fn snapshot_payload() -> Value {
 }
 
 async fn fixture() -> (std::net::SocketAddr, std::path::PathBuf) {
+    static FIXTURE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "eve-core-monitor-vm-{}-{}",
+        "eve-core-monitor-vm-{}-{}-{}",
         std::process::id(),
+        FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -148,7 +150,7 @@ async fn ws_hello(addr: std::net::SocketAddr, client: &str, token: &str, channel
         if seen_welcome {
             break;
         }
-        let msg = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        let msg = tokio::time::timeout(Duration::from_secs(30), ws.next())
             .await
             .expect("timeout welcome")
             .unwrap()
@@ -176,7 +178,7 @@ async fn ws_hello(addr: std::net::SocketAddr, client: &str, token: &str, channel
 
 async fn next_env(ws: &mut Ws, want: &str) -> Envelope {
     for _ in 0..30 {
-        let msg = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        let msg = tokio::time::timeout(Duration::from_secs(30), ws.next())
             .await
             .unwrap_or_else(|_| panic!("timeout en attendant {want}"))
             .unwrap()

@@ -32,9 +32,11 @@ const V5_LINES: &str = concat!(
 );
 
 async fn fixture() -> Fixture {
+    static FIXTURE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "eve-core-chat-{}-{}",
+        "eve-core-chat-{}-{}-{}",
         std::process::id(),
+        FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -546,7 +548,7 @@ async fn next_env(
     >,
     want: &str,
 ) -> Envelope {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match ws.next().await {
                 Some(Ok(Message::Text(t))) => {

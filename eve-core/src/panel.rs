@@ -617,9 +617,11 @@ impl PanelExecutor {
 mod tests {
     use super::*;
     fn temp_executor(tag: &str) -> (PanelExecutor, PathBuf) {
+        static FIXTURE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "eve-panel-{tag}-{}-{}",
+            "eve-panel-{tag}-{}-{}-{}",
             std::process::id(),
+            FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

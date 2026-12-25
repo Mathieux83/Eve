@@ -22,15 +22,21 @@ struct Fixture {
     dir: std::path::PathBuf,
 }
 
-async fn fixture() -> Fixture {
-    let dir = std::env::temp_dir().join(format!(
-        "eve-core-iphone-{}-{}",
+fn fixture_dir() -> std::path::PathBuf {
+    static FIXTURE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "eve-core-iphone-{}-{}-{}",
         std::process::id(),
+        FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
-    ));
+    ))
+}
+
+async fn fixture() -> Fixture {
+    let dir = fixture_dir();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("status.json"),
@@ -89,7 +95,10 @@ async fn http_raw(f: &Fixture, request: &str) -> String {
     let mut stream = tokio::net::TcpStream::connect(f.addr).await.unwrap();
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut buf = String::new();
-    tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut buf))
+    // 30 s et non 5 s : budget d attente sous charge PC parallele,
+    // pas une assertion de latence (flaky audit Should 3, suite
+    // iphone_scopes mesuree a 37 s sous charge, Elapsed a 5 s).
+    tokio::time::timeout(Duration::from_secs(30), stream.read_to_string(&mut buf))
         .await
         .unwrap()
         .unwrap();
@@ -197,7 +206,7 @@ async fn next_env(
     >,
     want: &str,
 ) -> Envelope {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match ws.next().await {
                 Some(Ok(Message::Text(t))) => {
@@ -309,4 +318,25 @@ async fn ws_origine_etrangere_refusee_avant_upgrade() {
         "upgrade origine etrangere accepte !"
     );
     let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[test]
+fn fixture_dirs_uniques_en_parallele() {
+    // Regression flaky audit Should 3 : pid + SystemTime nanos ne suffit
+    // pas, la resolution horloge Windows fait collisionner des fixtures
+    // demarrees en parallele (meme dossier partage, le remove_dir_all
+    // d un test supprime les fichiers de l autre, ex. status.json).
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(65));
+    let mut handles = Vec::new();
+    for _ in 0..64 {
+        let b = barrier.clone();
+        handles.push(std::thread::spawn(move || {
+            b.wait();
+            fixture_dir()
+        }));
+    }
+    barrier.wait();
+    let dirs: std::collections::HashSet<_> =
+        handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(dirs.len(), 64, "collisions fixture_dir: {dirs:?}");
 }

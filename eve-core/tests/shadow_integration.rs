@@ -189,7 +189,7 @@ async fn next_env(
     >,
 ) -> Envelope {
     loop {
-        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+        let msg = tokio::time::timeout(Duration::from_secs(30), ws.next())
             .await
             .expect("timeout WS")
             .expect("flux fermé")
