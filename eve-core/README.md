@@ -200,18 +200,50 @@ pondérés prouvés, plafond 99 avant validation de l'étage supérieur, `null`
 sans point ; estimation déclarée séparée 0-99 jamais agrégée ; parents,
 plans et mini-cartes sur l'officielle uniquement ; blocked/failed figés.
 
-### Adapter CLI (compatible status-agent.sh)
+### Adapter CLI (compatible status-agent.sh) et processus agents (2.2, 3bis)
 
 ```powershell
 $env:EVE_CORE_TOKEN_FILE = "<data-dir>\agent-vm.token"
-eve-core agent upsert --name Bob --task "Supervision étape 2" --status running --started-at 2026-12-24T22:00:00+01:00 --progress "40 %" --parent Eve --project eve-core --repo Eve
-eve-core agent set-status --name Bob --status done --progress "99 %"
+$env:EVE_AGENTS_REGISTRY_DIR = "<registre-agents>"  # ou --registry-dir a chaque appel
+eve-core agent spawn-brief --identity-id 8
+eve-core agent upsert --identity-id 8 --task "Processus agents" --stage implementation --parent-identity-id 1 --project eve-core --repo Eve --progress "40 %"
+eve-core agent upsert --select-family workers --select-subcategory backend/api-serveur --select-tags api --task "API" --stage implementation
+eve-core agent set-status --identity-id 8 --status blocked --progress "en attente"
+eve-core agent finish --identity-id 8 --outcome done --summary "points prouves" --lesson "timeout global"
 eve-core agent command agents.prove_point '{"agent_id":1,"point_id":"2.1","evidence":"cargo test ok"}'
 eve-core agent export-v5
-eve-core agent memory 1
+eve-core agent memory 8
 ```
 
-Nom inconnu du registre = refus `not_found` (aucun agent fantôme).
+- Inscription : `--name` (compat `status-agent.sh`), `--identity-id`/`--agent-id`,
+  ou sélection libre `--select-family/--select-subcategory/--select-specialty/--select-role/--select-tags`
+  (3bis.4). Nom inconnu = refus `not_found`, aucun agent fantôme ; une seule
+  affectation active par identité, refus typé `already_assigned` côté Core ;
+  aucun libre = `no_free_agent` (escalade au coordinateur, jamais d'usurpation).
+  Sans dossier registre, la sélection est atomique dans Core (`select`) ;
+  avec `--registry-dir`, la CLI essaie les candidats libres par ID croissant
+  et passe au suivant sur `already_assigned`.
+- Spawn chargé (3bis.3) : avec un dossier registre, `upsert` lit
+  `registry.json` puis `AGENTS.md`, `PROFILE.md`, `HISTORY.md` du dossier
+  identité, joint les empreintes sha256 au brief (`spawn`) et Core vérifie la
+  cohérence id/nom/rôle/famille/sous-catégorie/dossier (`proof_missing` sinon).
+  `spawn-brief` imprime ce brief en local, sans Core ni jeton. Sans dossier
+  registre, l'inscription reste possible (compat) mais `identity_loaded=false`.
+- Skills injectés (3bis.5), calculés par Core : socle + `model_invoked`
+  (ou sous-ensemble `--skills`), `--manual-skills` seulement si `manual_named`,
+  `--user-skills` seulement avec `--mathieux-demand true` et skill
+  `user_invoked_on_mathieux_demand` ; Ponytail seulement en
+  `--stage implementation|review|audit`, jamais en grill/spec. Refus typés
+  `skill_not_authorized` / `user_invoked_requires_mathieux`, identité laissée libre.
+- Fin de run (3bis.7) : `finish` libère l'affectation (`done|failed|blocked`),
+  journalise résumé, `--lesson` et `--delegations` ; `agent memory <id>`
+  relit `PROFILE.md`/`HISTORY.md` générés, historique séparé par projet/repo,
+  échec noté comme échec. `set-status done` seul ne libère pas.
+- Surfaces (3bis.6) : cartes API/WSS et export v5 exposent
+  famille/sous-catégorie/spécialité/tags/skills, `free`, `identity_loaded`,
+  `injected_skills` ; Dashboard Liste et Pyramide affichent badges
+  famille/sous-catégorie et filtres famille/sous-catégorie/statut/tag sur la
+  même source push, zéro polling.
 
 ### Export v5 et rollback
 

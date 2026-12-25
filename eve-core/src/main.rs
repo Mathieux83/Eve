@@ -116,7 +116,7 @@ async fn main() {
         );
         println!("  eve-core                                  sert HTTP /api/v1 + WS /ws");
         println!("  eve-core init-client <id> <kind> <scopes> crée un jeton scopé (fichier ACL)");
-        println!("  eve-core agent upsert|set-status ...    inscription compatible status-agent (loopback)");
+        println!("  eve-core agent upsert|set-status|finish|spawn-brief ...  inscription processus agents (loopback)");
         println!("  eve-core agent command <agents.*> '<json>' | export-v5 | memory <id> | list");
         println!("Env: EVE_CORE_BIND (loopback/tailnet), EVE_CORE_DATA_DIR, EVE_CORE_ALLOW,");
         println!("     EVE_CORE_ORIGINS, EVE_CORE_TLS_CERT/KEY, EVE_CORE_V5_STATUS/CHAT/COMMANDS,");
