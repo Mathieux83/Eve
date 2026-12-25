@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   RunApiError,
+  activeRunLanes,
   cancelRun,
   deferredLabel,
   groupRunsPyramid,
@@ -140,4 +141,20 @@ test('transport pile : fermeture Overview restaure le transport sidebar', async 
   assert.equal(urls[0], 'https://sidebar:2027/api/v1/run/commands');
   unregisterSidebar();
   await assert.rejects(() => submitRun('hostname', 'pile', fetchFn), /indisponible/);
+});
+
+test('voies actives accueil : file/en cours par voie reelle, terminees exclues, vide honnete', () => {
+  const runs = [
+    run('1', 'running', { lane: 'bob' }),
+    run('2', 'queued', { lane: 'bob', deferred_reason: 'voies_pleines' }),
+    run('3', 'queued', { lane: null }),
+    run('4', 'finished', { lane: 'bob', exit_code: 0 }),
+  ].map((r) => reduceCoreRun(initialCoreRunState, env('run.queued', { run: r })).runs[0]);
+  const lanes = activeRunLanes(runs);
+  assert.deepEqual(lanes.map((l) => [l.lane, l.running, l.queued, l.deferred]), [
+    ['bob', 1, 1, 1],
+    ['sans voie', 0, 1, 0],
+  ]);
+  assert.equal(lanes[0].runs.length, 2);
+  assert.deepEqual(activeRunLanes([]), []);
 });

@@ -7,10 +7,13 @@ import {
 	subscribeCoreAgentsState,
 	type CoreAgentsState,
 } from "../lib/eve-core-agents";
-import { agentPlans } from "../data";
-import { lanes } from "../data";
-import { nextSteps } from "../data";
-import { runPlans } from "../data";
+import {
+	activeRunLanes,
+	getCoreRunState,
+	runCounts,
+	subscribeCoreRun,
+	type CoreRunState,
+} from "../lib/eve-core-run";
 import { Kpi } from "../components";
 import { Panel } from "../components";
 import { ToneBadge } from "../components";
@@ -18,23 +21,18 @@ import { formatDuration } from "../components";
 import { OverviewCore } from "../CoreOverview";
 import type { Props } from "./shared";
 import { match } from "./shared";
-import { flattenNodes } from "./shared";
-import { runPlanMatches } from "./shared";
 
-export function Overview({
-	query,
-	setQuery,
-	toast,
-	go,
-	alerts,
-	onSeeBlocked,
-}: Props) {
+export function Overview({ query, go, alerts, onSeeBlocked }: Props) {
 	// Point 1.2 : compteurs accueil depuis Eve Core seul (store publié par
 	// le singleton monitor R1), plus aucun polling v5 getAgents à l'accueil.
 	const [coreAgents, setCoreAgents] = useState<CoreAgentsState>(() =>
 		getCoreAgentsState(),
 	);
 	useEffect(() => subscribeCoreAgentsState(setCoreAgents), []);
+	// Point 2.1 : carte Voies Eve Run réelle, consommateur du même store
+	// run Core que la section Eve Run (source unique, aucun second calcul).
+	const [coreRun, setCoreRun] = useState<CoreRunState>(() => getCoreRunState());
+	useEffect(() => subscribeCoreRun(setCoreRun), []);
 	const [nowMs, setNowMs] = useState(() => Date.now());
 	useEffect(() => {
 		const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -48,16 +46,14 @@ export function Overview({
 	const blockedAgents = coreAgents.connected
 		? blockedCoreAgents(coreAgents.cards)
 		: [];
-	const shownPlans = agentPlans.filter(
-		(p) =>
-			match(query, p.title, p.root.task) ||
-			flattenNodes(p.root).some((n) => match(query, n.name, n.role, n.task)),
+	const runTotals = runCounts(coreRun.runs);
+	const shownLanes = activeRunLanes(coreRun.runs).filter((l) =>
+		match(
+			query,
+			l.lane,
+			...l.runs.map((r) => `${r.cmd_redacted} ${r.submitted_by} ${r.status}`),
+		),
 	);
-	const shownRunPlans = runPlans.filter((p) => runPlanMatches(p, query));
-	const shownLanes = lanes.filter((l) =>
-		match(query, l.name, l.state, l.detail),
-	);
-	const shownSteps = nextSteps.filter((s) => match(query, s.label, s.detail));
 	return (
 		<div className='stack'>
 			{alerts && blockedAgents.length > 0 && (
@@ -107,66 +103,58 @@ export function Overview({
 				<Kpi
 					label='Durée moyenne du jour'
 					value={counters.avgDoneSec === null ? "—" : formatDuration(counters.avgDoneSec)}
-					detail='par affectation terminée aujourd’hui (Paris)'
+					detail="par affectation terminée aujourd'hui (Paris)"
 				/>
 			</div>
 			<OverviewCore query={query} go={go} />
-			<div className='grid-2'>
-				<Panel
-					title='Voies Eve Run (fictif)'
-					action={
-						<button
-							type='button'
-							className='btn btn-ghost panel-action'
-							onClick={() => go("run")}
-						>
-							Tout voir
-						</button>
-					}
-				>
-					{shownLanes.length ? (
-						<ul className='rows'>
-							{shownLanes.map((l) => (
-								<li key={l.name} className='row'>
-									<span className='row-main'>
-										<strong>{l.name}</strong>
-										<span className='muted ellipsis' title={l.detail}>
-											{l.detail}
-										</span>
+			<Panel
+				title='Voies Eve Run (Core)'
+				action={
+					<button
+						type='button'
+						className='btn btn-ghost panel-action'
+						onClick={() => go("run")}
+					>
+						Tout voir
+					</button>
+				}
+			>
+				<p className='muted small' aria-live='polite'>
+					{!coreRun.snapshotReceived
+						? "Pas encore de snapshot Eve Run Core : aucune voie affichée, rien d'inventé."
+						: `${coreRun.lanes !== null ? `${coreRun.lanes} voie${coreRun.lanes > 1 ? "s" : ""} parallèle${coreRun.lanes > 1 ? "s" : ""}` : "Nombre de voies inconnu"} · ${runTotals.queued} en file${runTotals.deferred ? ` (dont ${runTotals.deferred} différée${runTotals.deferred > 1 ? "s" : ""})` : ""} · ${runTotals.running} en cours${coreRun.connected ? "" : " · Eve Core déconnecté, derniers reçus"}`}
+				</p>
+				{shownLanes.length ? (
+					<ul className='rows'>
+						{shownLanes.map((l) => (
+							<li key={l.lane} className='row'>
+								<span className='row-main'>
+									<strong>{l.lane}</strong>
+									<span
+										className='muted ellipsis'
+										title={l.runs[0].cmd_redacted}
+									>
+										{l.runs[0].cmd_redacted}
 									</span>
-									<ToneBadge tone={l.state === "Libre" ? "success" : "info"}>
-										{l.state}
-									</ToneBadge>
-								</li>
-							))}
-						</ul>
-					) : (
-						<p className='muted'>Aucune voie ne correspond à la recherche.</p>
-					)}
-				</Panel>
-				<Panel title='Prochaines étapes'>
-					{shownSteps.length ? (
-						<ul className='rows'>
-							{shownSteps.map((s) => (
-								<li key={s.label} className='row'>
-									<span className='row-main'>
-										<strong className='ellipsis' title={s.label}>
-											{s.label}
-										</strong>
-										<span className='muted ellipsis' title={s.detail}>
-											{s.detail}
-										</span>
-									</span>
-								</li>
-							))}
-						</ul>
-					) : (
-						<p className='muted'>Aucune étape ne correspond à la recherche.</p>
-					)}
-				</Panel>
-			</div>
+								</span>
+								<ToneBadge tone={l.running ? "info" : "neutral"}>
+									{l.running ? `${l.running} en cours` : ""}
+									{l.running && l.queued ? " · " : ""}
+									{l.queued ? `${l.queued} en file` : ""}
+								</ToneBadge>
+							</li>
+						))}
+					</ul>
+				) : (
+					<p className='muted'>
+						{!coreRun.snapshotReceived
+							? "En attente du premier snapshot Eve Run Core."
+							: query.trim()
+								? "Aucune voie active ne correspond à la recherche."
+								: "Aucune commande en file ou en cours dans Eve Run Core."}
+					</p>
+				)}
+			</Panel>
 		</div>
 	);
 }
-
-/** Vue Pyramide : une carte par plan actif, coordinateur → superviseurs → workers. */

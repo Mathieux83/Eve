@@ -251,6 +251,40 @@ export const runStatusLabel = (status: RunStatus): string => ({
   interrupted: 'interrompue',
 }[status]);
 
+export interface ActiveRunLane {
+  lane: string;
+  queued: number;
+  running: number;
+  deferred: number;
+  runs: CoreRun[];
+}
+
+/**
+ * Voies actives reelles pour la carte accueil : uniquement les commandes
+ * en file ou en cours, groupees par voie (lane du run, 'sans voie' si
+ * absente, jamais inventee). Aucune commande active = tableau vide :
+ * l'etat vide honnete est affiche par la vue, pas de voie fictive.
+ */
+export function activeRunLanes(runs: CoreRun[]): ActiveRunLane[] {
+  const lanes: ActiveRunLane[] = [];
+  for (const run of runs) {
+    if (run.status !== 'queued' && run.status !== 'running') continue;
+    const name = run.lane ?? 'sans voie';
+    let lane = lanes.find((l) => l.lane === name);
+    if (!lane) {
+      lane = { lane: name, queued: 0, running: 0, deferred: 0, runs: [] };
+      lanes.push(lane);
+    }
+    lane.runs.push(run);
+    if (run.status === 'running') lane.running += 1;
+    else {
+      lane.queued += 1;
+      if (run.deferred_reason) lane.deferred += 1;
+    }
+  }
+  return lanes;
+}
+
 export interface RunPyramidLane { lane: string; runs: CoreRun[] }
 export interface RunPyramidGroup { executor: string; lanes: RunPyramidLane[]; total: number }
 
