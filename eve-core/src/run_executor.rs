@@ -13,8 +13,9 @@
 //! prod reste v5 tant que Mathieux n'a pas donné le go.
 //!
 //! Scopes shadow : dashboard-pc `run:read`/`run:write`, agent-vm
-//! `run:read`/`run:write` (soumission), iPhone aucun accès même si un
-//! scope fuit. Sans TLS, soumission loopback uniquement (exécution de
+//! `run:read`/`run:write` (soumission), iPhone `run:read` lecture seule
+//! (vues rédigées), écriture refusée même si un scope fuit. Sans TLS,
+//! soumission loopback uniquement (exécution de
 //! code : plus strict que le panneau).
 //!
 //! Reprise après restart sans double exécution : les records sont
@@ -497,7 +498,8 @@ pub fn git_keys_conflict(a: &[String], b: &[String]) -> bool {
 fn kind_gate(principal: &Principal, scope: &str) -> Result<(), ApiError> {
     if principal.kind == "iphone" {
         return Err(ApiError::forbidden_scope(scope).with_details(json!({
-            "reason": "iphone_aucun_acces_run", "client_kind": principal.kind
+            "reason": "iphone_read_only", "client_kind": principal.kind,
+            "required_scope": scope
         })));
     }
     if principal.kind != "dashboard-pc" && principal.kind != "agent-vm" {
@@ -508,9 +510,20 @@ fn kind_gate(principal: &Principal, scope: &str) -> Result<(), ApiError> {
     principal.require(scope)
 }
 
-/// Lecture run : dashboard/agent-vm `run:read`, iPhone aucun accès.
+/// Lecture run : dashboard/agent-vm/iphone `run:read` (vues rédigées
+/// cmd/output, jamais la commande brute). Écriture : kind_gate ci-dessus,
+/// iPhone refusé `iphone_read_only` même si `run:write` fuit.
 pub fn read_gate(principal: &Principal) -> Result<(), ApiError> {
-    kind_gate(principal, "run:read")
+    if !matches!(
+        principal.kind.as_str(),
+        "dashboard-pc" | "agent-vm" | "iphone"
+    ) {
+        return Err(ApiError::forbidden_scope("run:read").with_details(json!({
+            "reason": "dashboard_agent_iphone_only_run",
+            "client_kind": principal.kind
+        })));
+    }
+    principal.require("run:read")
 }
 
 /// Soumission/annulation : dashboard/agent-vm `run:write` ; sans TLS,
@@ -1440,9 +1453,15 @@ mod tests {
         assert!(write_gate(&vm, peer(), true).is_ok());
         assert_eq!(
             write_gate(&iphone, peer(), true).unwrap_err().details["reason"],
-            "iphone_aucun_acces_run"
+            "iphone_read_only"
         );
-        assert_eq!(read_gate(&iphone).unwrap_err().code, "forbidden_scope");
+        // Lecture run iPhone : vues redigees seulement, scope run:read requis.
+        assert!(read_gate(&iphone).is_ok());
+        let iphone_sans_scope = principal("iphone", &[]);
+        assert_eq!(
+            read_gate(&iphone_sans_scope).unwrap_err().code,
+            "forbidden_scope"
+        );
         assert_eq!(read_gate(&none).unwrap_err().code, "forbidden_scope");
         let tailnet: SocketAddr = std::net::SocketAddr::from(([100, 100, 1, 1], 40000));
         assert_eq!(

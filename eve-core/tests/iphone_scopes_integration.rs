@@ -1,0 +1,416 @@
+//! Integration scopes iPhone Dashboard mobile (correction 5.3, Sara ID33) :
+//! lecture agents/plans/monitor/chat/run (vues redigees), refus fail-closed
+//! de toute ecriture et du panneau/PTY meme si des scopes d'ecriture, panel,
+//! pty ou admin ont fuite dans la config du client iphone. Le panneau est
+//! refuse en totalite (contenu config personnel/infra, liste agent =
+//! size+sha256 oracle, evenements panel = sha256) : aucun acces iPhone.
+use eve_core::auth::{hash_token, AuthStore, ClientRecord, IPHONE_READ_SCOPES};
+use eve_core::config::Config;
+use eve_core::hub::Hub;
+use eve_core::protocol::{Envelope, Kind};
+use eve_core::store::MemoryStore;
+use eve_core::transport::{start, AppState};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::json;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::Message;
+
+const TOKEN: &str = "tok-iphone-scopes-test";
+
+struct Fixture {
+    addr: std::net::SocketAddr,
+    dir: std::path::PathBuf,
+}
+
+async fn fixture() -> Fixture {
+    let dir = std::env::temp_dir().join(format!(
+        "eve-core-iphone-scopes-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("status.json"),
+        r#"{"generated_at":"2026-12-25T03:00:00+01:00","agents":[]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("chat.jsonl"),
+        "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"from\":\"eve\",\"text\":\"salut Mathieux\",\"ts\":\"2026-12-20T20:33:00.000+00:00\",\"type\":\"msg\"}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("commands.jsonl"), "").unwrap();
+    let cfg = Config {
+        port: 0,
+        binds: vec!["127.0.0.1".parse().unwrap()],
+        data_dir: dir.clone(),
+        clients_file: dir.join("clients.json"),
+        allow: vec![],
+        origins: vec!["tauri://localhost".into()],
+        tls_cert: None,
+        tls_key: None,
+        heartbeat_ms: 5_000,
+        v5_status: Some(dir.join("status.json")),
+        v5_chat: Some(dir.join("chat.jsonl")),
+        v5_commands: Some(dir.join("commands.jsonl")),
+        poll_ms: 100,
+        registry_seed: None,
+        v5_export_shadow: dir.join("status-source.core-shadow.json"),
+        plans_snapshot: None,
+        plans_files: vec![],
+    };
+    // Pire cas : tous les scopes sensibles ont fuite dans la config iphone.
+    // Seuls les 5 scopes de lecture doivent etre effectifs.
+    let leaked = [
+        "agents:read",
+        "plans:read",
+        "monitor:read",
+        "chat:read",
+        "run:read",
+        "admin",
+        "agents:write",
+        "plans:write",
+        "monitor:write",
+        "chat:write",
+        "run:write",
+        "panel:read",
+        "panel:write",
+        "panel:execute",
+        "pty:read",
+        "pty:write",
+        "pty:execute",
+    ];
+    let auth = AuthStore::from_records(vec![ClientRecord {
+        client_id: "iphone".into(),
+        kind: "iphone".into(),
+        token_sha256: hash_token(TOKEN),
+        scopes: leaked.iter().map(|s| s.to_string()).collect(),
+        revoked: false,
+    }]);
+    let state = AppState::new(cfg, auth, Hub::new(Arc::new(MemoryStore::default())));
+    state.refresh_shadow(false).unwrap();
+    let addrs = start(state).await.unwrap();
+    Fixture {
+        addr: addrs[0],
+        dir,
+    }
+}
+
+async fn http(f: &Fixture, method: &str, path: &str, body: Option<&str>) -> String {
+    let body = body.unwrap_or("");
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nhost: {}\r\nauthorization: Bearer {TOKEN}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        f.addr,
+        body.len()
+    );
+    let mut stream = tokio::net::TcpStream::connect(f.addr).await.unwrap();
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = String::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        buf.to_lowercase().contains("cache-control: no-store"),
+        "no-store absent {method} {path}: {:.300}",
+        buf
+    );
+    assert!(!buf.contains(TOKEN), "token reflete {method} {path}");
+    buf
+}
+
+fn assert_status(resp: &str, status: u16, what: &str) {
+    assert!(
+        resp.starts_with(&format!("HTTP/1.1 {status}")),
+        "{what}: attendu {status}, recu {:.300}",
+        resp
+    );
+}
+
+#[tokio::test]
+async fn http_iphone_lecture_dashboard_complete() {
+    let f = fixture().await;
+    for path in [
+        "/api/v1/agents",
+        "/api/v1/plans",
+        "/api/v1/monitor/vm",
+        "/api/v1/chat/channels",
+        "/api/v1/run",
+    ] {
+        let resp = http(&f, "GET", path, None).await;
+        assert_status(&resp, 200, path);
+    }
+    // Commande lecture run via API commandes.
+    let resp = http(
+        &f,
+        "POST",
+        "/api/v1/run/commands",
+        Some(r#"{"id":"r1","type":"run.list","payload":{}}"#),
+    )
+    .await;
+    assert_status(&resp, 200, "run.list");
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[tokio::test]
+async fn http_iphone_refus_ecritures_panel_pty_admin() {
+    let f = fixture().await;
+    // Panneau : refus total, liste comprise (decision fail-closed).
+    for path in [
+        "/api/v1/panel/files",
+        "/api/v1/panel/files/agents",
+        "/api/v1/files?path=agents",
+        "/api/v1/plans/source-files",
+        "/api/v1/pty",
+    ] {
+        let resp = http(&f, "GET", path, None).await;
+        assert_status(&resp, 403, path);
+        assert!(resp.contains("forbidden_scope"), "{path}: {resp:.300}");
+    }
+    let posts: [(&str, &str); 11] = [
+        (
+            "/api/v1/run/commands",
+            r#"{"id":"x1","type":"run.submit","payload":{"cmd":"Write-Output interdit"}}"#,
+        ),
+        (
+            "/api/v1/run/commands",
+            r#"{"id":"x2","type":"run.cancel","payload":{"id":"run-1"}}"#,
+        ),
+        (
+            "/api/v1/panel/commands",
+            r#"{"id":"x3","type":"panel.list","payload":{}}"#,
+        ),
+        (
+            "/api/v1/panel/commands",
+            r#"{"id":"x4","type":"panel.read","payload":{"path_key":"agents"}}"#,
+        ),
+        (
+            "/api/v1/panel/commands",
+            r#"{"id":"x5","type":"panel.write","payload":{"path_key":"agents","content":"x","base_sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}"#,
+        ),
+        (
+            "/api/v1/pty/commands",
+            r#"{"id":"x6","type":"pty.list","payload":{}}"#,
+        ),
+        (
+            "/api/v1/agents/commands",
+            r#"{"id":"x7","type":"agents.create","payload":{"agent_id":99,"name":"X","role":"worker"}}"#,
+        ),
+        (
+            "/api/v1/agents/commands",
+            r#"{"id":"x8","type":"monitor.vm_publish","payload":{}}"#,
+        ),
+        (
+            "/api/v1/plans/commands",
+            r#"{"id":"x9","type":"plans.node_upsert","payload":{}}"#,
+        ),
+        (
+            "/api/v1/chat/commands",
+            r#"{"id":"x10","type":"chat.post","payload":{"channel":"main","text":"interdit"}}"#,
+        ),
+        (
+            "/api/v1/chat/attachments",
+            r#"{"channel":"main","filename":"x.txt","content_base64":"eA=="}"#,
+        ),
+    ];
+    for (path, body) in posts {
+        let resp = http(&f, "POST", path, Some(body)).await;
+        assert_status(&resp, 403, body);
+        assert!(resp.contains("forbidden_scope"), "{body}: {resp:.300}");
+    }
+    let resp = http(
+        &f,
+        "PUT",
+        "/api/v1/panel/files/agents",
+        Some(r#"{"id":"x11","content":"x","base_sha256":"0000000000000000000000000000000000000000000000000000000000000000"}"#),
+    )
+    .await;
+    assert_status(&resp, 403, "PUT panel");
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[tokio::test]
+async fn page_iphone_fragment_efface_avant_stockage_no_store() {
+    let f = fixture().await;
+    let req = format!(
+        "GET /iphone HTTP/1.1\r\nhost: {}\r\nconnection: close\r\n\r\n",
+        f.addr
+    );
+    let mut stream = tokio::net::TcpStream::connect(f.addr).await.unwrap();
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = String::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_status(&buf, 200, "GET /iphone");
+    assert!(buf.to_lowercase().contains("cache-control: no-store"));
+    assert!(!buf.contains(TOKEN), "token dans la page");
+    assert!(!buf.contains("console.log"), "log navigateur");
+    // Fragment QR efface de l'URL avant tout stockage/utilisation.
+    let erase = buf.find("replaceState").expect("replaceState absent");
+    let store = buf.find("stocker(fragment)").expect("stocker absent");
+    assert!(erase < store, "fragment stocke avant effacement URL");
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+async fn next_env(
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    want: &str,
+) -> Envelope {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(t))) => {
+                    let env: Envelope = serde_json::from_str(&t).unwrap();
+                    if env.typ == want {
+                        return env;
+                    }
+                }
+                Some(Ok(Message::Ping(d))) => {
+                    let _ = ws.send(Message::Pong(d)).await;
+                }
+                other => panic!("WS ferme en attendant {want}: {other:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timeout en attendant {want}"))
+}
+
+#[tokio::test]
+async fn ws_iphone_canaux_lecture_refus_panel_pty_ecritures() {
+    let f = fixture().await;
+    let req = tokio_tungstenite::tungstenite::http::Request::builder()
+        .uri(format!("ws://{}/ws", f.addr))
+        .header("origin", format!("http://{}", f.addr))
+        .header("host", f.addr.to_string())
+        .header("connection", "Upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header(
+            "sec-websocket-key",
+            tokio_tungstenite::tungstenite::handshake::client::generate_key(),
+        )
+        .body(())
+        .unwrap();
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    let hello = Envelope::new(
+        Kind::Control,
+        "sys.hello",
+        "sys",
+        "iphone",
+        json!({"client_id": "iphone", "token": TOKEN,
+               "protocol_versions": [1],
+               "channels": ["sys", "agents", "plans", "monitor", "chat", "run", "panel", "pty"]}),
+    );
+    ws.send(Message::Text(serde_json::to_string(&hello).unwrap().into()))
+        .await
+        .unwrap();
+    let welcome = next_env(&mut ws, "sys.welcome").await;
+    let channels: Vec<&str> = welcome.payload["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c.as_str())
+        .collect();
+    for want in ["sys", "agents", "plans", "monitor", "chat", "run"] {
+        assert!(
+            channels.contains(&want),
+            "canal {want} absent: {channels:?}"
+        );
+    }
+    for denied in ["panel", "pty"] {
+        assert!(
+            !channels.contains(&denied),
+            "canal {denied} accorde a iphone: {channels:?}"
+        );
+    }
+    // Scopes effectifs exposes au client : exactement les 5 lectures.
+    let scopes: Vec<&str> = welcome.payload["scopes"]
+        .as_array()
+        .expect("scopes absents du welcome")
+        .iter()
+        .filter_map(|s| s.as_str())
+        .collect();
+    assert_eq!(scopes, IPHONE_READ_SCOPES.to_vec());
+    assert_eq!(welcome.payload["client_kind"], "iphone");
+    // Refus panel + pty signales, snapshots lecture recus.
+    let mut reasons = Vec::new();
+    for _ in 0..2 {
+        let err = next_env(&mut ws, "sys.error").await;
+        assert_eq!(err.payload["code"], "forbidden_scope");
+        reasons.push(
+            err.payload["details"]["reason"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+        );
+    }
+    assert!(
+        reasons.iter().any(|r| r == "iphone_aucun_acces_panel"),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons.iter().any(|r| r == "iphone_aucun_acces_pty"),
+        "{reasons:?}"
+    );
+    let _ = next_env(&mut ws, "agents.snapshot").await;
+    let _ = next_env(&mut ws, "plans.snapshot").await;
+    let _ = next_env(&mut ws, "chat.snapshot").await;
+    let _ = next_env(&mut ws, "run.snapshot").await;
+    let _ = next_env(&mut ws, "monitor.pc_snapshot").await;
+    let _ = next_env(&mut ws, "monitor.vm_snapshot").await;
+
+    // Lecture run par commande.
+    for (typ, channel, want) in [("run.list", "run", "run.command_result")] {
+        let cmd = Envelope::new(Kind::Command, typ, channel, "iphone", json!({}));
+        ws.send(Message::Text(serde_json::to_string(&cmd).unwrap().into()))
+            .await
+            .unwrap();
+        let _ = next_env(&mut ws, want).await;
+    }
+    // Ecritures / panel / pty / admin : 403 forbidden_scope systematique.
+    for (typ, channel, payload) in [
+        ("run.submit", "run", json!({"cmd": "Write-Output interdit"})),
+        ("run.cancel", "run", json!({"id": "run-1"})),
+        ("panel.list", "panel", json!({})),
+        ("panel.read", "panel", json!({"path_key": "agents"})),
+        ("pty.list", "pty", json!({})),
+        ("pty.open", "pty", json!({"target": "vm"})),
+        (
+            "chat.post",
+            "chat",
+            json!({"channel": "main", "text": "interdit"}),
+        ),
+        (
+            "agents.create",
+            "agents",
+            json!({"agent_id": 99, "name": "X", "role": "worker"}),
+        ),
+        ("monitor.vm_publish", "monitor", json!({})),
+        // Commandes monitor refusees a iphone meme en lecture : la lecture
+        // monitor passe par le canal (push) et GET /api/v1/monitor/*.
+        ("monitor.pc_snapshot", "monitor", json!({})),
+        ("monitor.vm_snapshot", "monitor", json!({})),
+    ] {
+        let cmd = Envelope::new(Kind::Command, typ, channel, "iphone", payload);
+        ws.send(Message::Text(serde_json::to_string(&cmd).unwrap().into()))
+            .await
+            .unwrap();
+        let err = next_env(&mut ws, "sys.error").await;
+        assert_eq!(
+            err.payload["code"], "forbidden_scope",
+            "{typ}: {}",
+            err.payload
+        );
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
