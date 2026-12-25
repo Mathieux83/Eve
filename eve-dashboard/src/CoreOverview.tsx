@@ -156,8 +156,10 @@ function CoreOfflineNote({
 	if (!state.connected) {
 		return (
 			<p className='muted' role='alert'>
-				Eve Core injoignable ou refusé{state.lastError ? ` : ${state.lastError}` : ""}.
-				Reconnexion automatique en cours (port 2027) ; les dernières mesures connues restent
+				{state.lastError === "unauthorized"
+					? "Token refusé par Eve Core (unauthorized) : nouvel appairage requis, aucune reconnexion avec ce token."
+					: `Eve Core injoignable ou refusé${state.lastError ? ` : ${state.lastError}` : ""}. Reconnexion automatique en cours (port 2027).`}
+				{" "}Les dernières mesures connues restent
 				affichées avec leur fraîcheur.
 			</p>
 		);

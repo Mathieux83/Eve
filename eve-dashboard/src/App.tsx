@@ -27,7 +27,7 @@ import {
 	PanelSection,
 } from "./sections";
 import { Plans } from "./CorePlans";
-import { forgetIphoneToken, isIphoneMode, storeIphoneToken, storedIphoneToken } from "./lib/iphone-mode";
+import { forgetIphoneToken, IPHONE_UNAUTHORIZED_EVENT, isIphoneMode, normalizeIphoneTokenInput, storeIphoneToken, storedIphoneToken } from "./lib/iphone-mode";
 import { CoreChat } from "./CoreChat";
 import { SidebarStatus } from "./CoreOverview";
 import {
@@ -121,6 +121,18 @@ export default function App() {
 	const iphone = isIphoneMode();
 	const [paired, setPaired] = useState(() => !iphone || storedIphoneToken() !== "");
 	const [pairingToken, setPairingToken] = useState("");
+	const [pairingError, setPairingError] = useState("");
+	// Token refuse par Core : deja oublie par le client WSS, retour
+	// honnete a l'appairage au lieu d'un Dashboard deconnecte compteurs 0.
+	useEffect(() => {
+		if (!iphone) return;
+		const onUnauthorized = () => {
+			setPairingError("Token refuse par Eve Core (unauthorized) : rescanne le QR affiche sur le PC ou colle le nouveau token.");
+			setPaired(false);
+		};
+		window.addEventListener(IPHONE_UNAUTHORIZED_EVENT, onUnauthorized);
+		return () => window.removeEventListener(IPHONE_UNAUTHORIZED_EVENT, onUnauthorized);
+	}, [iphone]);
 	const visibleSections = iphone ? sections : sections.filter((s) => s.id !== "chat");
 	const [theme, setTheme] = useState<Theme>(initialTheme);
 	const [section, setSection] = useState<SectionId>("overview");
@@ -351,7 +363,8 @@ export default function App() {
 			<main className="iphone-pairing" data-theme={theme}>
 				<h1>Eve Dashboard</h1>
 				<p className="muted">Appairage iPhone : colle le token, ou ouvre le lien QR (token apres le # : jamais envoye au serveur, efface de adresse, garde sur cet iPhone). Lecture seule.</p>
-				<form onSubmit={(e) => { e.preventDefault(); const token = pairingToken.trim(); if (!token) return; storeIphoneToken(token); setPairingToken(""); setPaired(true); }}>
+				{pairingError && <p className="muted" role="alert">{pairingError}</p>}
+				<form onSubmit={(e) => { e.preventDefault(); const token = normalizeIphoneTokenInput(pairingToken); if (!token) return; storeIphoneToken(token); setPairingToken(""); setPairingError(""); setPaired(true); }}>
 					<label htmlFor="iphone-token">Token iPhone</label>
 					<input id="iphone-token" type="password" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={pairingToken} onChange={(e) => setPairingToken(e.target.value)} placeholder="Coller le token" />
 					<button type="submit" className="btn btn-accent">Appairer et ouvrir le Dashboard</button>

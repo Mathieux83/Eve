@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { IPHONE_CHANNELS, isIphonePath, sameOriginWsUrl, tokenFromFragment } from "../src/lib/iphone-mode.ts";
+import { IPHONE_CHANNELS, decideIphoneFragment, isIphonePath, normalizeIphoneTokenInput, sameOriginWsUrl, tokenFromFragment } from "../src/lib/iphone-mode.ts";
 import { resolveCoreConfig } from "../src/lib/eve-core-config.ts";
-import { buildMonitorHello, initialCoreMonitorState, reduceCoreMonitor } from "../src/lib/eve-core-monitor.ts";
+import { buildMonitorHello, initialCoreMonitorState, monitorSingletonKey, reduceCoreMonitor } from "../src/lib/eve-core-monitor.ts";
 import { fetchPanelFile, fetchPanelFiles, registerCorePanelTransport, writePanelFile } from "../src/lib/eve-core-panel.ts";
 import { fetchPlanSourceFiles } from "../src/lib/eve-core-plans.ts";
 import { cancelRun, registerCoreRunTransport, submitRun } from "../src/lib/eve-core-run.ts";
@@ -113,4 +113,35 @@ test("shell iphone: sections completes, chat Core lecture seule, aucun PTY ni ac
   const css = src("styles.css");
   assert.match(css, /\.mobile-tabs/);
   assert.match(css, /env\(safe-area-inset-bottom\)/);
+});
+test("fragment QR robuste: parametres apres token ignores, URL collee normalisee", () => {
+  assert.equal(tokenFromFragment("#token=abc123&x=1"), "abc123");
+  assert.equal(tokenFromFragment("#abc123&x=1"), "abc123");
+  assert.equal(normalizeIphoneTokenInput(" https://pc.exemple.ts.net:2027/iphone#token=abc123 "), "abc123");
+  assert.equal(normalizeIphoneTokenInput("https://pc.exemple.ts.net:2027/iphone#abc123"), "abc123");
+  assert.equal(normalizeIphoneTokenInput(" abc123\n"), "abc123");
+});
+test("QR scanne onglet deja ouvert: nouveau fragment remplace ancien token, meme token efface seul", () => {
+  assert.deepEqual(decideIphoneFragment("#nouveau", "ancien"), { action: "store-reload", token: "nouveau" });
+  assert.deepEqual(decideIphoneFragment("#token=nouveau&x=1", "ancien"), { action: "store-reload", token: "nouveau" });
+  assert.deepEqual(decideIphoneFragment("#ancien", "ancien"), { action: "erase", token: "ancien" });
+  assert.deepEqual(decideIphoneFragment("", "ancien"), { action: "ignore", token: "" });
+  assert.deepEqual(decideIphoneFragment("#", "ancien"), { action: "ignore", token: "" });
+});
+test("singleton monitor: un nouveau token ne reutilise jamais la connexion ancien token", () => {
+  const a = monitorSingletonKey("wss://pc/ws", "iphone", "iphone", "token-ancien-secret");
+  const b = monitorSingletonKey("wss://pc/ws", "iphone", "iphone", "token-nouveau-secret");
+  assert.notEqual(a, b);
+  assert.equal(a, monitorSingletonKey("wss://pc/ws", "iphone", "iphone", "token-ancien-secret"));
+  assert.ok(!a.includes("token-ancien-secret"), "cle singleton sans token en clair");
+});
+test("unauthorized iphone: retry coupe, token oublie, retour appairage, hashchange surveille", () => {
+  const monitor = src("lib/eve-core-monitor.ts");
+  assert.match(monitor, /authFailed/);
+  assert.match(monitor, /IPHONE_UNAUTHORIZED_EVENT/);
+  const main = src("main.tsx");
+  assert.match(main, /watchIphoneFragment/);
+  const app = src("App.tsx");
+  assert.match(app, /IPHONE_UNAUTHORIZED_EVENT/);
+  assert.match(app, /normalizeIphoneTokenInput/);
 });
