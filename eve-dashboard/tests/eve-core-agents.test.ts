@@ -194,3 +194,22 @@ test('bloqués vivants Core : dédupliqués, archivés exclus, aucun mock', asyn
   assert.deepEqual(blockedCoreAgents(cards).map((c) => c.agent_id), [29]);
   assert.deepEqual(blockedCoreAgents([card({ status: 'running' })]), []);
 });
+
+test('journal agent Core : assignments + memory, chronologique, même ID', async () => {
+  const { agentJournal } = await import('../src/lib/eve-core-agents.ts');
+  const assignments = [
+    { assignment_id: 'a1', agent_id: 29, job: '1.1 publication', status: 'done',
+      outcome: 'done', summary: 'preuve live', started_at: '2026-12-25T10:20:00+00:00',
+      ended_at: '2026-12-25T10:40:00+00:00' },
+    { assignment_id: 'a2', agent_id: 2, job: 'autre agent', status: 'running',
+      outcome: null, started_at: '2026-12-25T10:00:00+00:00', ended_at: null },
+  ];
+  const memory = { '29': [
+    { kind: 'lesson', text: 'coalescing 1 s', ts: '2026-12-25T10:45:00+00:00' },
+  ] };
+  const entries = agentJournal(29, assignments as never, memory);
+  assert.deepEqual(entries.map((e) => e.kind), ['assign', 'done', 'lesson']);
+  assert.match(entries[0].text, /1\.1 publication/);
+  assert.match(entries[1].text, /preuve live/);
+  assert.deepEqual(agentJournal(51, assignments as never, memory), []);
+});

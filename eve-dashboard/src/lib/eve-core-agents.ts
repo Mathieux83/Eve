@@ -421,6 +421,49 @@ export function blockedCoreAgents(cards: CoreAgentCard[]): CoreAgentCard[] {
   });
 }
 
+export interface CoreJournalEntry {
+  ts: string;
+  kind: string;
+  text: string;
+}
+
+/**
+ * Journal réel d'un agent (point 15, spec R5) : historique assignments
+ * Core + entrées mémoire du registre, même ID permanent que la carte,
+ * ordre chronologique. Aucune entrée fictive : vide = liste vide.
+ */
+export function agentJournal(
+  agentId: number,
+  assignments: CoreAssignment[],
+  memory: Record<string, CoreMemoryEntry[]>,
+): CoreJournalEntry[] {
+  const entries: CoreJournalEntry[] = [];
+  for (const a of assignments.filter((x) => x.agent_id === agentId)) {
+    entries.push({
+      ts: a.started_at,
+      kind: 'assign',
+      text: `Affectation : ${a.job}${a.project_id ? ` (${a.project_id})` : ''}`,
+    });
+    if (a.ended_at) {
+      entries.push({
+        ts: a.ended_at,
+        kind: a.outcome ?? a.status,
+        text: `Issue ${a.outcome ?? a.status} : ${a.job}${a.summary ? ` — ${a.summary}` : ''}`,
+      });
+    } else if (a.status_reason) {
+      entries.push({
+        ts: a.started_at,
+        kind: a.status,
+        text: `Statut ${a.status} : ${a.status_reason}`,
+      });
+    }
+  }
+  for (const m of memory[String(agentId)] ?? []) {
+    entries.push({ ts: m.ts, kind: m.kind, text: m.text });
+  }
+  return entries.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+}
+
 let agentsState: CoreAgentsState = initialCoreAgentsState;
 const agentsStateListeners = new Set<(s: CoreAgentsState) => void>();
 
