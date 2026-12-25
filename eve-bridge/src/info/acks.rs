@@ -371,8 +371,8 @@ pub(super) fn file_aged(path: &Path, now_secs: i64) -> bool {
 /// Collecteur d'accusés avec mémoire de processus : accusés
 /// non supprimables déjà signalés, wakes ré-émis, échecs de
 /// ré-émission wake (backoff par empreinte meta). Vit dans le
-/// daemon (tâche bloquante dédiée) ; `collect_write_acks` en est
-/// la forme sans mémoire pour les appels ponctuels.
+/// daemon (tâche bloquante dédiée) ; `collect_write_acks`
+/// (tests uniquement) en est la forme sans mémoire.
 #[derive(Debug, Default)]
 pub struct AckCollector {
     pub(super) stuck: std::collections::HashSet<AckFingerprint>,
@@ -783,10 +783,9 @@ impl AckCollector {
     }
 }
 
-/// Collecte sans mémoire (appel ponctuel) : voir [`AckCollector`].
-/// Le daemon utilise le collecteur à mémoire ; cette forme sert
-/// aux appels ponctuels et aux tests.
-#[allow(dead_code)]
+/// Collecte sans mémoire, réservée aux tests : voir [`AckCollector`].
+/// Le daemon utilise le collecteur à mémoire.
+#[cfg(test)]
 pub fn collect_write_acks(roots: &Roots) -> Vec<AckDelivery> {
     AckCollector::new().collect(roots, chrono::Local::now())
 }
