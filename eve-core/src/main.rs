@@ -109,6 +109,20 @@ async fn main() {
         }
         return;
     }
+    if args.first().map(|s| s.as_str()) == Some("bascule") {
+        // Porte bascule 5.2/5.3 6.3 7.3 8.1/8.2 : check = manifeste JSON,
+        // apply refuse (geste operationnel supervise, jamais un flag).
+        let preuves = eve_core::bascule::preuves_from_flags(&args[1..]);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&eve_core::bascule::manifest_json(&preuves)).unwrap()
+        );
+        if args.get(1).map(|s| s.as_str()) == Some("apply") {
+            eprintln!("REFUS bascule apply : manifeste pret, geste operationnel supervise requis (verrou, observation, rollback rejoue). Prod v5 inchangee.");
+            std::process::exit(2);
+        }
+        return;
+    }
     if args.first().map(|s| s.as_str()) == Some("--help") {
         println!(
             "eve-core — étape 1 shadow + étape 2 registre/push (port {} configurable EVE_CORE_PORT)",
