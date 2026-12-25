@@ -335,6 +335,13 @@ jobs:
                   "eve-dashboard/src/lib/iphone-mode.ts:62": "7ff33770192e258e28ea51a1059bdc0ebf909b8c346a43210441d75a58d05e6e",
                   "eve-dashboard/src/lib/iphone-mode.ts:104": "5d4a0684dc17d9cb120a2fd8f4988e5cbad0b144896143e7f3bd56a5236b5218",
               },
+              # Fixtures PEM fictives tests parse TLS (Sara ID33,
+              # ticket rustls-pki-types, 25 dec 2026) : corps AQID
+              # (DER 01 02 03) et corps invalide !!!, aucune cle reelle.
+              "private_key": {
+                  "eve-core/src/transport/server.rs:166": "f3592ff1b47be5837594afa92618470c231f316f437d0cf8db27ba838fbdee0c",
+                  "eve-core/src/transport/server.rs:184": "a336248e79ba77b9f05bbc6c6d2272703572ecd2a3d572737d594ac59397068e",
+              },
           }
           # Identifiants machine/compte connus en empreintes SHA256 des
           # formes normalisees : valeurs reelles non recopiees ici. Le
