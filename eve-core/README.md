@@ -668,3 +668,32 @@ pas un flux interactif ; `target:"pc"` repond `not_implemented`
   dashboard rebascule sur le relay 8767/8768 et v5, sessions Core
   fermees par l'agent (zero orphelin), aucun etat prod touche.
 
+## Etape 9 - service/durcissement/bascule PREPARES, rien applique
+
+Preparation shadow uniquement (Alba ID35, 25/12/2026) : production v5
+intacte jamais fermee, Core supervise session utilisateur, aucun service
+installe, aucune bascule, aucun retrait v5, aucune rotation de secret.
+Courte liste STOP : installation service admin, bascule production,
+retrait v5, merge/push main, tag, rotation secrets = go explicite separe.
+
+- **Plan service** (`src/service.rs`, plan pur valide, aucun appel SCM) :
+  `EveCore` session 0, compte virtuel `NT SERVICE\EveCore` (jamais
+  LocalSystem), delayed-auto + dependance Tailscale, recovery restart
+  5/30/60 s reset 86400 s, donnees `C:\ProgramData\Eve\core`, logs
+  rotation 10 Mio/14 fichiers/30 j, ACL heritage coupe service+SYSTEM,
+  pare-feu programme exact TCP 2027 remoteip pairs /32, TLS requis sur
+  bind tailnet (D2), pont `eve-session-bridge` inchange en session
+  utilisateur (jamais dans le service, aucun schtasks).
+- **Scripts** : `scripts/service-evecore.ps1 -Plan|-Check` (texte/lecture
+  seule), `-Install|-Uninstall` refuses toujours (exit 2) ;
+  `scripts/etape9-shadow-check.ps1 [-Rehearse]` sante tous canaux +
+  coexistence mesuree + inventaire ports + rollback shadow rejoue.
+- **Durcissement config** : allowlist loopback/tailnet bornee (refus
+  `0.0.0.0/0`, LAN, vide), origines jamais `*`, port 0 refuse,
+  heartbeat/poll bornes avec erreur explicite (plus de defaut muet).
+- **SQLite WAL** : seam preparee non branchee (rusqlite absent du repo) :
+  schema/pragmas figes + `verify_and_backup_journal` sans perte
+  (corruption = refus, pas d'ecrasement, sha256 re-verifie). Bascule
+  store = bascule production, courte liste.
+- **Doc** : `docs/etape9-service-bascule.md` (checklists bascule/rollback,
+  inventaire retrait v5/ports 8765-8768, criteres go/no-go, blocages).

@@ -47,6 +47,54 @@ pub fn validate_v5_export_shadow(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+
+/// Durcissement étape 9 : allowlist jamais mondiale ni trop large.
+/// Shadow et production : pairs tailnet/loopback, préfixe v4 >= /24
+/// (la porte service exige /32, voir service::ServicePlan::validate).
+pub fn validate_allow_hardened(allow: &[Cidr]) -> Result<(), String> {
+    if allow.is_empty() {
+        return Err("EVE_CORE_ALLOW vide refusé (fail-closed)".into());
+    }
+    for c in allow {
+        let min_prefix = if c.base.is_ipv4() { 24 } else { 120 };
+        if c.prefix < min_prefix || !(c.base.is_loopback() || is_tailnet_ip(c.base)) {
+            return Err(format!(
+                "EVE_CORE_ALLOW refusé {:?}/{} : pairs loopback/tailnet bornés uniquement, jamais 0.0.0.0/0 ni LAN",
+                c.base, c.prefix
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Origines : jamais "*", schémas tauri/http/https seulement.
+pub fn validate_origins_hardened(origins: &[String]) -> Result<(), String> {
+    if origins.is_empty() {
+        return Err("EVE_CORE_ORIGINS vide refusé".into());
+    }
+    for o in origins {
+        if o == "*" || !(o.starts_with("tauri://") || o.starts_with("http://") || o.starts_with("https://")) {
+            return Err(format!("EVE_CORE_ORIGINS refusé {o} : origine explicite tauri/http/https, jamais *"));
+        }
+    }
+    Ok(())
+}
+
+/// Bornes numériques : une valeur présente mais invalide/hors bornes est
+/// une erreur explicite, jamais un défaut silencieux.
+pub fn parse_bounded_ms(raw: Option<String>, name: &str, lo: u64, hi: u64, default: u64) -> Result<u64, String> {
+    match raw {
+        None => Ok(default),
+        Some(v) => {
+            let n: u64 = v.parse().map_err(|_| format!("{name} invalide: {v}"))?;
+            if !(lo..=hi).contains(&n) {
+                return Err(format!("{name} hors bornes [{lo},{hi}]: {n}"));
+            }
+            Ok(n)
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub port: u16,
@@ -146,6 +194,9 @@ impl Config {
             .map(|v| v.parse().map_err(|_| "EVE_CORE_PORT invalide".to_string()))
             .transpose()?
             .unwrap_or(2027);
+        if port == 0 {
+            return Err("EVE_CORE_PORT 0 refusé".into());
+        }
         let binds_raw = get("EVE_CORE_BIND").unwrap_or_else(|| "127.0.0.1".into());
         let mut binds = Vec::new();
         for part in binds_raw.split(',') {
@@ -172,12 +223,14 @@ impl Config {
         for part in allow_raw.split(',').filter(|p| !p.trim().is_empty()) {
             allow.push(Cidr::parse(part.trim())?);
         }
-        let origins = get("EVE_CORE_ORIGINS")
+        validate_allow_hardened(&allow)?;
+        let origins: Vec<String> = get("EVE_CORE_ORIGINS")
             .unwrap_or_else(|| DEFAULT_ORIGINS.into())
             .split(',')
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
+        validate_origins_hardened(&origins)?;
         let tls_cert = get("EVE_CORE_TLS_CERT").map(PathBuf::from);
         let tls_key = get("EVE_CORE_TLS_KEY").map(PathBuf::from);
         if tls_cert.is_some() != tls_key.is_some() {
@@ -194,15 +247,11 @@ impl Config {
             origins,
             tls_cert,
             tls_key,
-            heartbeat_ms: get("EVE_CORE_HEARTBEAT_MS")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(15_000),
+            heartbeat_ms: parse_bounded_ms(get("EVE_CORE_HEARTBEAT_MS"), "EVE_CORE_HEARTBEAT_MS", 1_000, 120_000, 15_000)?,
             v5_status: get("EVE_CORE_V5_STATUS").map(PathBuf::from),
             v5_chat: get("EVE_CORE_V5_CHAT").map(PathBuf::from),
             v5_commands: get("EVE_CORE_V5_COMMANDS").map(PathBuf::from),
-            poll_ms: get("EVE_CORE_POLL_MS")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1_000),
+            poll_ms: parse_bounded_ms(get("EVE_CORE_POLL_MS"), "EVE_CORE_POLL_MS", 100, 60_000, 1_000)?,
             registry_seed: get("EVE_CORE_REGISTRY_SEED").map(PathBuf::from),
             v5_export_shadow: {
                 let path = get("EVE_CORE_V5_EXPORT_SHADOW")
@@ -322,5 +371,20 @@ mod tests {
         assert!(origins.contains(&"http://tauri.localhost"));
         assert!(origins.contains(&"tauri://localhost"));
         assert!(!origins.contains(&"https://evil.example"));
+    }
+
+    #[test]
+    fn durcissement_etape9_allow_origines_bornes() {
+        assert!(validate_allow_hardened(&[Cidr::parse("0.0.0.0/0").unwrap()]).is_err());
+        assert!(validate_allow_hardened(&[Cidr::parse("192.168.1.0/24").unwrap()]).is_err());
+        assert!(validate_allow_hardened(&[Cidr::parse("100.64.0.0/10").unwrap()]).is_err());
+        assert!(validate_allow_hardened(&[Cidr::parse("100.81.239.8").unwrap()]).is_ok());
+        assert!(validate_allow_hardened(&[]).is_err());
+        assert!(validate_origins_hardened(&["*".into()]).is_err());
+        assert!(validate_origins_hardened(&["javascript://x".into()]).is_err());
+        assert!(validate_origins_hardened(&["http://tauri.localhost".into()]).is_ok());
+        assert!(parse_bounded_ms(Some("abc".into()), "X", 100, 60_000, 1_000).is_err());
+        assert!(parse_bounded_ms(Some("1".into()), "X", 100, 60_000, 1_000).is_err());
+        assert_eq!(parse_bounded_ms(None, "X", 100, 60_000, 1_000).unwrap(), 1_000);
     }
 }

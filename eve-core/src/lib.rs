@@ -21,6 +21,7 @@ pub mod pty;
 pub mod pty_agent;
 pub mod registry;
 pub mod run_executor;
+pub mod service;
 pub mod session_bridge;
 pub mod store;
 pub mod transport;
