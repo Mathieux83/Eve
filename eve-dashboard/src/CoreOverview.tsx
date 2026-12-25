@@ -46,7 +46,7 @@ export function useCoreMonitor(): {
 	// R1 : singleton refcount, publieur unique des stores partagés.
 	useEffect(() => {
 		if (!config?.token) return;
-		const connection = acquireCoreMonitor(config.url, config.clientId, config.token, setState, { kind: config.kind, readOnly: config.readOnly });
+		const connection = acquireCoreMonitor(config.url, config.clientId, config.token, setState, { kind: config.kind, readOnly: config.readOnly, chatWrite: config.chatWrite });
 		return () => connection.close();
 	}, [config]);
 	// Horloge d'affichage de la fraîcheur uniquement (aucune requête réseau).

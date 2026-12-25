@@ -1,10 +1,12 @@
 /**
  * Mode iPhone (point 5.3 corrige par Mathieux) : le vrai Eve Dashboard
- * servi par Eve Core sur GET /iphone, responsive, lecture seule.
+ * servi par Eve Core sur GET /iphone, responsive : chat actionnable
+ * (envoi/edition/suppression douce de ses messages, scope chat:write),
+ * autres sections en lecture seule.
  * Le token arrive en fragment QR (#... ou #token=...), jamais envoye au
  * serveur : lu une fois, efface de URL (replaceState), garde en
  * localStorage sur iPhone seul. WSS meme origine (port 2027), client
- * iphone, scopes Sara : agents/plans/monitor/chat/run en lecture.
+ * iphone, scopes Sara : agents/plans/monitor/run en lecture, chat lecture+ecriture.
  * Panneau et PTY refuses en totalite cote Core : jamais demandes ici
  * (ni canal, ni fetch), refus explicite affiche sans requete.
  */

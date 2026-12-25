@@ -94,6 +94,28 @@ export const initialCoreChatState: CoreChatState = {
   lastCommand: null,
 };
 
+/**
+ * Erreur chat Core en francais actionnable (iPhone surtout) : unauthorized
+ * renvoie a l'appairage QR, un scope chat:write refuse explique que rien
+ * n'est parti, not_author rappelle que seuls les messages propres se
+ * modifient. Le code brut reste visible pour le diagnostic.
+ */
+export function chatErrorLabel(raw: string): string {
+  if (raw.includes('unauthorized')) {
+    return `Token refusé par Eve Core (unauthorized) : rescanne le QR affiché sur le PC ou colle le nouveau token. [${raw}]`;
+  }
+  if (raw.includes('not_author')) {
+    return `Refusé par Eve Core : seuls tes propres messages peuvent être modifiés ou supprimés. [${raw}]`;
+  }
+  if (raw.includes('chat:write')) {
+    return `Écriture chat refusée par Eve Core (scope chat:write manquant) : le message n'est pas parti, réessaie après la mise à jour de l'appairage iPhone. [${raw}]`;
+  }
+  if (raw.includes('forbidden')) {
+    return `Action chat refusée par Eve Core. [${raw}]`;
+  }
+  return `Core : ${raw}`;
+}
+
 export function chatAuthorLabel(author: string): string {
   if (author === 'mathieux') return 'Mathieux';
   if (author === 'eve') return 'Eve';
@@ -421,7 +443,7 @@ export async function uploadChatAttachment(
   file: { name: string; type: string; size: number; arrayBuffer: () => Promise<ArrayBuffer> },
   fetchFn?: FetchFn,
 ): Promise<CoreChatAttachment> {
-  if (transport?.readOnly) throw new Error("Chat en lecture seule sur iPhone : aucun envoi.");
+  if (transport?.readOnly) throw new Error("Chat en lecture seule : aucun envoi de pièce jointe.");
   const invalid = validateChatAttachment(file);
   if (invalid) throw new Error(invalid);
   const bytes = new Uint8Array(await file.arrayBuffer());

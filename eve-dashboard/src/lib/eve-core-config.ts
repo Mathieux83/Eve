@@ -19,7 +19,10 @@ export interface CoreConfig {
   clientId: string;
   token: string;
   kind: "dashboard-pc" | "iphone";
+  /** Lecture seule globale (Panneau/Run/PTY) ; le chat a son propre droit. */
   readOnly: boolean;
+  /** Envoi/edition/suppression douce des messages propres (scope chat:write). */
+  chatWrite: boolean;
 }
 
 const BUILD_CORE_HOST = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_EVE_CORE_HOST;
@@ -46,10 +49,10 @@ export async function resolveCoreConfig(deps: CoreConfigDeps): Promise<CoreConfi
     // Erreur Rust propagée telle quelle : état honnête, aucun repli
     // silencieux vers un ancien jeton du stockage local.
     const config = await deps.invoke('core_config');
-    return { url: config.url, clientId: config.client_id, token: config.token, kind: "dashboard-pc", readOnly: false };
+    return { url: config.url, clientId: config.client_id, token: config.token, kind: "dashboard-pc", readOnly: false, chatWrite: true };
   }
   if (deps.iphone) {
-    return { url: deps.iphone.url, clientId: "iphone", token: deps.iphone.token, kind: "iphone", readOnly: true };
+    return { url: deps.iphone.url, clientId: "iphone", token: deps.iphone.token, kind: "iphone", readOnly: true, chatWrite: true };
   }
   const stored = deps.stored ?? (() => '');
   const env = deps.env ?? {};
@@ -59,6 +62,7 @@ export async function resolveCoreConfig(deps: CoreConfigDeps): Promise<CoreConfi
     token: stored('eve-core-token') || env.VITE_EVE_CORE_TOKEN || '',
     kind: "dashboard-pc",
     readOnly: false,
+    chatWrite: true,
   };
 }
 

@@ -1,5 +1,5 @@
 /**
- * Onglet Chat Core shadow (étape 5) : historique importé v5 + messages
+ * Onglet Chat Core shadow (étape 5) + section Chat iPhone : historique importé v5 + messages
  * shadow, pagination before_id, envoi/édition/suppression douce par
  * l'auteur (mathieux), typing/présence/lecture, pièces jointes API.
  * Étiqueté shadow partout : le chat v5 prod (autre onglet) reste la source
@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download, Paperclip, Pencil, Send, Trash2, X } from "lucide-react";
 import {
 	chatAuthorLabel,
+	chatErrorLabel,
 	fetchChatAttachmentBlob,
 	fetchOlderChatMessages,
 	getCoreChatState,
@@ -94,7 +95,9 @@ function AttachmentView({ attachment }: { attachment: CoreChatAttachment }) {
 	);
 }
 
-export function CoreChat({ readOnly = false }: { readOnly?: boolean } = {}) {
+/** iphone : composer texte seul (envoi/édition/suppression douce de ses
+ * messages), pièces jointes réservées au PC, autres sections lecture seule. */
+export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 	const [state, setState] = useState<CoreChatState>(() => getCoreChatState());
 	const [older, setOlder] = useState<CoreChatMessage[]>([]);
 	const [hasMore, setHasMore] = useState<boolean | null>(null);
@@ -306,9 +309,9 @@ export function CoreChat({ readOnly = false }: { readOnly?: boolean } = {}) {
 	return (
 		<div className="core-chat" data-testid="core-chat-pane">
 			<div className="core-chat-banner" role="status">
-				<strong>Core shadow</strong>
+				<strong>{iphone ? "Chat Eve" : "Core shadow"}</strong>
 				<span className="muted small">
-					{statusLabel} · v5 prod inchangée (autre onglet), bascule étape 9 ·{" "}
+					{statusLabel} · {iphone ? "envoi, édition et suppression de tes messages" : "v5 prod inchangée (autre onglet), bascule étape 9"} ·{" "}
 					{state.counts.total} messages ({state.counts.imported} importés v5,{" "}
 					{state.counts.core_shadow} shadow, {state.counts.deleted} supprimés) ·{" "}
 					Eve {eveOnline ? "en ligne" : "hors ligne"}
@@ -320,7 +323,7 @@ export function CoreChat({ readOnly = false }: { readOnly?: boolean } = {}) {
 					Déconnecté de Core : l'historique affiché peut être périmé, les envois partent en file et seront renvoyés sans doublon.
 				</p>
 			)}
-			{state.lastError && <p className="core-chat-alert" role="alert">Core : {state.lastError}</p>}
+			{state.lastError && <p className="core-chat-alert" role="alert">{chatErrorLabel(state.lastError)}</p>}
 			{notice && <p className="core-chat-notice" role="status">{notice}</p>}
 			<div className="chat-list core-chat-list" role="log" aria-live="polite" aria-label="Messages du chat Core shadow" ref={listRef} data-testid="core-chat-list">
 				{canLoadOlder && (
@@ -363,7 +366,7 @@ export function CoreChat({ readOnly = false }: { readOnly?: boolean } = {}) {
 									data-testid="core-chat-edit-input"
 								/>
 								<div className="core-chat-actions">
-									<button type="button" className="btn btn-accent btn-small" onClick={() => saveEdit(m)} data-testid="core-chat-edit-save">Enregistrer</button>
+									<button type="button" className="btn btn-accent btn-small" onClick={() => saveEdit(m)} disabled={!editText.trim()} data-testid="core-chat-edit-save">Enregistrer</button>
 									<button type="button" className="btn btn-ghost btn-small" onClick={() => setEditingId(null)}>Annuler</button>
 								</div>
 							</div>
@@ -373,7 +376,7 @@ export function CoreChat({ readOnly = false }: { readOnly?: boolean } = {}) {
 						{!m.deleted && m.attachments.map((a) => (
 							<AttachmentView key={a.file_id} attachment={a} />
 						))}
-						{!readOnly && m.author === "mathieux" && !m.deleted && editingId !== m.id && (
+						{m.author === "mathieux" && !m.deleted && editingId !== m.id && (
 							<div className="core-chat-actions">
 								<button
 									type="button" className="btn btn-ghost btn-small"
@@ -431,10 +434,8 @@ export function CoreChat({ readOnly = false }: { readOnly?: boolean } = {}) {
 					))}
 				</div>
 			)}
-			{readOnly && <p className="muted small core-chat-foot">Lecture seule iPhone : historique Core en direct, aucun envoi ni edition.</p>}
-			{!readOnly && (
 			<form className="chat-form core-chat-form" onSubmit={(e) => { e.preventDefault(); send(); }}>
-				<label className="sr-only" htmlFor="core-chat-input">Écrire un message shadow à Eve</label>
+				<label className="sr-only" htmlFor="core-chat-input">Écrire un message à Eve</label>
 				<textarea
 					id="core-chat-input"
 					value={draft}
@@ -447,10 +448,12 @@ export function CoreChat({ readOnly = false }: { readOnly?: boolean } = {}) {
 							send();
 						}
 					}}
-					placeholder="Écrire à Eve (shadow)…"
+					placeholder={iphone ? "Écrire à Eve…" : "Écrire à Eve (shadow)…"}
 					autoComplete="off"
+					enterKeyHint="send"
 					data-testid="core-chat-input"
 				/>
+				{!iphone && (<>
 				<input
 					ref={fileRef}
 					type="file"
@@ -469,14 +472,16 @@ export function CoreChat({ readOnly = false }: { readOnly?: boolean } = {}) {
 				>
 					<Paperclip size={16} aria-hidden="true" />
 				</button>
-				<button type="submit" className="btn btn-accent" aria-label="Envoyer le message shadow" data-testid="core-chat-send">
+				</>)}
+				<button type="submit" className="btn btn-accent" disabled={uploading || (!draft.trim() && attached.length === 0)} aria-label="Envoyer le message" data-testid="core-chat-send">
 					<Send size={16} aria-hidden="true" /> Envoyer
 				</button>
 			</form>
-			)}
-			{!readOnly && <p className="muted small core-chat-foot">
-				Shadow uniquement : ce message ne part pas dans le chat v5 prod. {draft.length}/8000
-			</p>}
+			<p className="muted small core-chat-foot">
+				{iphone
+					? "Chat iPhone : envoi, édition et suppression douce de tes messages. Autres sections en lecture seule ; Panneau, PTY et lancement Run jamais actionnables ici."
+					: "Shadow uniquement : ce message ne part pas dans le chat v5 prod."} {draft.length}/8000
+			</p>
 		</div>
 	);
 }
