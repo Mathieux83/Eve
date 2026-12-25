@@ -436,3 +436,44 @@ async fn next_env(
         }
     }
 }
+
+#[tokio::test]
+async fn ws_reconnect_last_seq_recoit_agents_snapshot() {
+    // Regression etape 6 : l'agent VM ne publie status-source qu'apres
+    // agents.snapshot (seed). Une reconnexion avec last_seq > 0 (replay
+    // couvert ou deja a jour) doit donc recevoir le snapshot agents,
+    // sinon la publication meurt en silence apres un restart Core.
+    let f = fixture().await;
+    for last_seq in [1_u64, 999_999] {
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{}/ws", f.addr))
+            .await
+            .unwrap();
+        let hello = Envelope::new(
+            Kind::Control,
+            "sys.hello",
+            "sys",
+            "dashboard-pc",
+            json!({
+                "protocol_versions":[1],"client_id":"dashboard-pc","client_kind":"dashboard-pc",
+                "last_seq":last_seq,"token":"tok-read","channels":["sys","agents"]
+            }),
+        );
+        ws.send(Message::Text(serde_json::to_string(&hello).unwrap().into()))
+            .await
+            .unwrap();
+        let mut snapshot = None;
+        for _ in 0..15 {
+            let env = next_env(&mut ws).await;
+            if env.typ == "agents.snapshot" {
+                snapshot = Some(env);
+                break;
+            }
+        }
+        let snapshot = snapshot.unwrap_or_else(|| {
+            panic!("agents.snapshot absent a la reconnexion last_seq={last_seq}")
+        });
+        assert_eq!(snapshot.payload["agents"].as_array().unwrap().len(), 61);
+        let _ = ws.close(None).await;
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}

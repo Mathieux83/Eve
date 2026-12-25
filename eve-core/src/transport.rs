@@ -2902,9 +2902,11 @@ async fn ws_session<S>(
             }
         }
     }
-    // Snapshot registre (même source Liste/Pyramide) si canal agents abonné
-    // et pas de replay couvrant : snapshot + delta live ensuite (§5.3).
-    if channels.iter().any(|c| c == "agents") && last_seq == 0 {
+    // Snapshot registre (même source Liste/Pyramide) si canal agents abonné :
+    // toujours, même en reconnexion last_seq > 0. L'agent VM ne publie
+    // status-source qu'après ce seed ; sans snapshot au reconnect, sa
+    // publication meurt en silence (régression étape 6 prouvée en réel).
+    if channels.iter().any(|c| c == "agents") {
         let mut snap = state.registry.read().unwrap().snapshot();
         snap["seq_head"] = json!(state.hub.head_seq());
         let mut env = Envelope::new(Kind::Event, "agents.snapshot", "agents", "eve-core", snap);
@@ -3543,15 +3545,6 @@ async fn ws_session<S>(
                 "shadow": true,
             }),
         ));
-    }
-    // Snapshot registre (même source Liste/Pyramide) si canal agents abonné
-    // et pas de replay couvrant : snapshot + delta live ensuite (§5.3).
-    if channels.iter().any(|c| c == "agents") && last_seq == 0 {
-        let mut snap = state.registry.read().unwrap().snapshot();
-        snap["seq_head"] = json!(state.hub.head_seq());
-        let mut env = Envelope::new(Kind::Event, "agents.snapshot", "agents", "eve-core", snap);
-        env.seq = Some(state.hub.head_seq());
-        let _ = send_env(&mut sink, &env).await;
     }
     if let Err(e) = state.hub.publish(state.hub.event(
         "sys.presence_changed",
