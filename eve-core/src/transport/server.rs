@@ -119,16 +119,9 @@ pub(super) fn build_tls(cfg: &Config) -> Result<Option<tokio_rustls::TlsAcceptor
     };
     let cert_file =
         std::fs::File::open(cert_path).map_err(|e| format!("cert TLS illisible: {e}"))?;
-    let certs: Vec<_> = rustls_pemfile::certs(&mut std::io::BufReader::new(cert_file))
-        .collect::<Result<_, _>>()
-        .map_err(|e| format!("cert TLS invalide: {e}"))?;
-    if certs.is_empty() {
-        return Err("cert TLS vide".into());
-    }
+    let certs = parse_certs(cert_file)?;
     let key_file = std::fs::File::open(key_path).map_err(|e| format!("clé TLS illisible: {e}"))?;
-    let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(key_file))
-        .map_err(|e| format!("clé TLS invalide: {e}"))?
-        .ok_or("clé TLS absente du fichier")?;
+    let key = parse_key(key_file)?;
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
@@ -138,4 +131,62 @@ pub(super) fn build_tls(cfg: &Config) -> Result<Option<tokio_rustls::TlsAcceptor
     .with_single_cert(certs, key)
     .map_err(|e| format!("config TLS invalide: {e}"))?;
     Ok(Some(tokio_rustls::TlsAcceptor::from(Arc::new(config))))
+}
+
+/// Parse les certificats PEM (fail-closed : invalide ou vide = refus).
+fn parse_certs(
+    reader: impl std::io::Read,
+) -> Result<Vec<rustls_pki_types::CertificateDer<'static>>, String> {
+    use rustls_pki_types::pem::PemObject;
+    let certs: Vec<_> = rustls_pki_types::CertificateDer::pem_reader_iter(reader)
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("cert TLS invalide: {e}"))?;
+    if certs.is_empty() {
+        return Err("cert TLS vide".into());
+    }
+    Ok(certs)
+}
+
+/// Parse la premiére clé privée PEM (fail-closed : invalide ou absente = refus).
+fn parse_key(
+    reader: impl std::io::Read,
+) -> Result<rustls_pki_types::PrivateKeyDer<'static>, String> {
+    use rustls_pki_types::pem::{Error, PemObject};
+    rustls_pki_types::PrivateKeyDer::from_pem_reader(reader).map_err(|e| match e {
+        Error::NoItemsFound => "clé TLS absente du fichier".into(),
+        e => format!("clé TLS invalide: {e}"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_certs, parse_key};
+
+    const CERT_PEM: &[u8] = b"-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n";
+    const KEY_PEM: &[u8] = b"-----BEGIN PRIVATE KEY-----\nAQID\n-----END PRIVATE KEY-----\n";
+
+    #[test]
+    fn pem_cert_et_cle_valides_acceptes() {
+        let certs = parse_certs(CERT_PEM).unwrap();
+        assert_eq!(certs.len(), 1);
+        assert_eq!(certs[0].as_ref(), [1, 2, 3]);
+        let key = parse_key(KEY_PEM).unwrap();
+        assert_eq!(key.secret_der(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn pem_invalide_ou_absent_refuse_fail_closed() {
+        let cert_invalide: &[u8] = b"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n";
+        assert!(parse_certs(cert_invalide)
+            .unwrap_err()
+            .contains("cert TLS invalide"));
+        assert_eq!(parse_certs(&b""[..]).unwrap_err(), "cert TLS vide");
+        let cle_invalide: &[u8] = b"-----BEGIN PRIVATE KEY-----\n!!!\n-----END PRIVATE KEY-----\n";
+        assert!(parse_key(cle_invalide)
+            .unwrap_err()
+            .contains("TLS invalide"));
+        assert!(parse_key(&b""[..]).unwrap_err().contains("absente"));
+        let sans_fin: &[u8] = b"-----BEGIN CERTIFICATE-----\nAQID\n";
+        assert!(parse_certs(sans_fin).is_err());
+    }
 }
