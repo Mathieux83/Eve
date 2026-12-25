@@ -100,6 +100,8 @@ impl ApiError {
                 | "conflict"
                 | "panel_agent_offline"
                 | "panel_timeout"
+                | "pty_agent_offline"
+                | "pty_timeout"
         );
         Self {
             code: code.into(),
@@ -122,8 +124,8 @@ impl ApiError {
             "not_found" => 404,
             "already_assigned" | "name_taken" | "invalid_transition" | "conflict" => 409,
             "frame_too_large" | "content_too_large" => 413,
-            "panel_agent_offline" => 503,
-            "panel_timeout" => 504,
+            "panel_agent_offline" | "pty_agent_offline" => 503,
+            "panel_timeout" | "pty_timeout" => 504,
             "rate_limited" => 429,
             _ => 500,
         }
@@ -169,7 +171,7 @@ pub fn reserved_stage(typ: &str) -> Option<u32> {
         "chat" => None,  // Chat Core shadow branché étape 5
         "panel" => None, // Panneau Eve fichiers branché étape 6
         "run" => None,   // Eve Run executor shadow branché étape 7
-        "pty" => Some(8),
+        "pty" => None,   // PTY unifie shadow branche etape 8
         _ => None,
     }
 }
@@ -239,7 +241,7 @@ mod tests {
         assert_eq!(reserved_stage("chat.post"), None);
         assert_eq!(reserved_stage("panel.write"), None);
         assert_eq!(reserved_stage("run.submit"), None);
-        assert_eq!(reserved_stage("pty.open"), Some(8));
+        assert_eq!(reserved_stage("pty.open"), None);
         assert_eq!(reserved_stage("nimporte.quoi"), None);
     }
 }

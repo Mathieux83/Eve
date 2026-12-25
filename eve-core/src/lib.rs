@@ -16,6 +16,9 @@ pub mod monitor_vm;
 pub mod panel;
 pub mod plans;
 pub mod protocol;
+pub mod pty;
+#[cfg(unix)]
+pub mod pty_agent;
 pub mod registry;
 pub mod run_executor;
 pub mod session_bridge;

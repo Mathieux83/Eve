@@ -28,6 +28,9 @@ webpki-roots = "0.26"
 # déjà présent transitivement dans Cargo.lock.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# PTY etape 8 : PtySession/InputQueue eve-pty reutilisees par l'agent
+# VM (unix uniquement, aucun impact build Windows Core).
+eve-pty = { path = "../eve-pty" }
 
 [dev-dependencies]
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }

@@ -549,6 +549,32 @@ pub fn base64_decode(input: &str) -> Result<Vec<u8>, ApiError> {
     Ok(out)
 }
 
+/// Encodage base64 standard (octets PTY etape 8, pas de dependance).
+pub fn base64_encode(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let acc = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(B64[(acc >> 18) as usize & 63] as char);
+        out.push(B64[(acc >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            B64[(acc >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64[acc as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -620,6 +646,13 @@ mod tests {
     #[test]
     fn pieces_jointes_validation_base64_limites() {
         assert_eq!(base64_decode("Ym9uam91cg==").unwrap(), b"bonjour");
+        assert_eq!(base64_encode(b"bonjour"), "Ym9uam91cg==");
+        assert_eq!(base64_encode(b"ls\n"), "bHMK");
+        assert_eq!(base64_encode(&[0xff, 0x00, 0x03]), "/wAD");
+        assert_eq!(
+            base64_decode(&base64_encode(&[0u8, 1, 2, 250, 251])).unwrap(),
+            vec![0, 1, 2, 250, 251]
+        );
         assert_eq!(
             sha256_hex(b"bonjour"),
             "2cb4b1431b84ec15d35ed83bb927e27e8967d75f4bcd9cc4b25c8d879ae23e18"

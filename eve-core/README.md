@@ -595,3 +595,76 @@ Core shadow, v5 intacte.
   running, history_total, executor:"core-shadow",
   v5_executor:"prod-intacte", bascule:"preparee_non_appliquee",
   shadow:true}`.
+
+
+## Etape 8 - PTY unifie backend shadow (UI Jade ensuite)
+
+Perimetre shadow strict : canal `pty` du WSS Core, shell VM dans
+l'agent unique (`eve-vm-agent`, point 8.1), **relay separe
+8767/8768 conserve en fallback prod** (jamais ferme ni retire ici ;
+suppression = etape 9 sur go explicite), v5 intacte, aucun service
+Windows, aucune rotation de jeton. Point 8.2 (PTY PC ConPTY via pont
+session) **non branche** : le pont actuel est un dispatch fichiers,
+pas un flux interactif ; `target:"pc"` repond `not_implemented`
+`{stage:8, point:"8.2"}`. A faire en chantier dedie.
+
+- **Protocole WSS** (enveloppe v1, canal `pty`, alias
+  `pty:<session_id>` normalise) : commandes dashboard `pty.open`
+  `{session_id?, target:"vm", cols, rows}`, `pty.input`
+  `{session_id, data_b64}`, `pty.resize` `{session_id, cols, rows}`,
+  `pty.close` `{session_id}`, `pty.list`, `pty.get` ->
+  `pty.command_result` correle. Evenements : `pty.snapshot` a
+  l'abonnement, `pty.opened`, `pty.output` **unicast controleur
+  uniquement** `{session_id, pty_seq, data_b64, replay}`,
+  `pty.exited`, `pty.controller_detached`, `pty.agent_online`.
+  Octets en base64 dans l'enveloppe (precedent eve-pty/chat), chunks
+  sortie <= 24 Kio bruts, entree <= 32 Kio par commande, dimensions
+  cols 20-300 / rows 5-100. La sortie n'est **jamais journalisee**
+  ni diffusee aux abonnes : seuls les evenements d'etat (sans
+  contenu) passent par le hub.
+- **Session/controleur** : id client idempotent (8-64
+  `[A-Za-z0-9_-]`), un seul controleur (deuxieme connexion =
+  `conflict/single_controller`), deconnexion = detachement sans
+  tuer le shell, rattachement meme id = meme pid + rejeu scrollback
+  (anneau 256 Kio Core et agent, `replay:true`, aucun second
+  shell). Agent reconnecte : `pty.announce` + scrollback, adoption
+  si Core a redemarre, sessions absentes = `exited/agent_sans_session`.
+  Bornes 8 sessions / 4 par proprietaire, tombstone 10 min.
+- **Backpressure/priorites** (plan 5.2) : files bornees partout
+  (controleur 64, Core->agent 256, agent sortie 64), controleur
+  lent detache `slow_consumer` (session+scrollback survivent,
+  compteur `dropped_to_controller`), manager agent suspend la
+  lecture master quand sa file est pleine (le shell bloque, aucun
+  octet perdu), `InputQueue` agent bornee 64 Kio avec octets de
+  controle preserves (Ctrl+C passe pendant un flood). Envois Core
+  et agent en priorites bornees : controle > agents/chat/run >
+  panel/commandes > sortie PTY > monitoring coalesce, rafales
+  plafonnees + reset 5 ms pour ne jamais affamer l'entrant.
+  Flux `pty.input/output/scrollback` exemptes du compteur
+  generique 120 msg/10 s (bornes octets a la place).
+- **Agent VM executant** : thread manager dedie, `PtySession`
+  eve-pty reutilisee (openpty/fork/setsid, env nettoye, terminate
+  groupes shell+foreground, Drop SIGKILL, `PR_SET_PDEATHSIG`
+  SIGHUP si l'agent meurt = zero orphelin). Idle : detache
+  600 s (`EVE_VM_AGENT_PTY_DETACHED_IDLE_S`), attache sans
+  activite 3600 s (`EVE_VM_AGENT_PTY_IDLE_S`). Panel en tache,
+  writer WSS prioritaire haut/bas (panel/monitor jamais retardes
+  par un flood PTY).
+- **API** (Bearer, CORS WebView) : `GET /api/v1/pty`,
+  `GET /api/v1/pty/{id}`, `GET /api/v1/pty/{id}/scrollback`
+  (plan 5.3), `POST /api/v1/pty/commands` (close/list/get ;
+  open/input/resize WSS uniquement, connexion controleur).
+- **Scopes shadow a provisionner** (clients.json, sans rotation) :
+  dashboard-pc `pty:read,pty:write`, agent-vm `pty:execute`,
+  iphone aucun scope PTY et aucun acces meme si un scope fuit
+  (`iphone_aucun_acces_pty`). Sans TLS, ecriture loopback
+  uniquement. Dashboard qui envoie `pty.output` = spoof refuse
+  (`agent_vm_seul_executant`).
+- **Health** : `pty{agent_online, agent_client_id, sessions,
+  sessions_total, relay_fallback:"8767/8768_conserve", shadow}`.
+  Sonde live/latence : `examples/pty-probe.rs` (open, echo
+  p50/p95 plancher DERP, resize stty, flood+Ctrl+C, close).
+- **Rollback etape 8** : arreter le shadow Core et/ou l'agent VM,
+  dashboard rebascule sur le relay 8767/8768 et v5, sessions Core
+  fermees par l'agent (zero orphelin), aucun etat prod touche.
+

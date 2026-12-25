@@ -18,6 +18,8 @@
 //!                            SNI/certificat depuis l'URL wss)
 //!   EVE_VM_AGENT_PANEL_HOME  home panneau (défaut $HOME ; preuve sur copie)
 //!   EVE_VM_AGENT_PANEL_JOURNAL journal panneau (défaut eve-file-writes.jsonl)
+//!   EVE_VM_AGENT_PTY_DETACHED_IDLE_S idle sans controleur (defaut 600)
+//!   EVE_VM_AGENT_PTY_IDLE_S        idle attache (defaut 3600)
 //!   EVE_VM_AGENT_TARGET      optionnel host:port cible du CONNECT
 //!                            (défaut : hôte URL + port explicite ou
 //!                            port du schéma 443/80)
@@ -39,6 +41,8 @@ use eve_core::panel::PanelExecutor;
 #[cfg(unix)]
 use eve_core::protocol::{Envelope, Kind};
 #[cfg(unix)]
+use eve_core::pty_agent::{spawn_manager, PtyEvent, PtyManagerConfig, PtyManagerHandle};
+#[cfg(unix)]
 use eve_core::vm_agent::{backoff_delay, connect_ws, parse_agent_url};
 #[cfg(unix)]
 use futures_util::{SinkExt, StreamExt};
@@ -46,6 +50,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 #[cfg(unix)]
 use std::time::Duration;
+#[cfg(unix)]
+use tokio::sync::mpsc;
 #[cfg(unix)]
 use tokio_tungstenite::tungstenite::Message;
 
@@ -143,6 +149,15 @@ async fn main() {
             std::process::exit(2);
         }
     };
+    // Etape 8 : manager PTY persistant (shells survivants aux
+    // reconnexions WSS, annonce sans doublon a chaque welcome).
+    let pty_config = PtyManagerConfig::from_env();
+    eprintln!(
+        "eve-vm-agent: PTY actif idle_detache={}s idle_attache={}s",
+        pty_config.detached_idle.as_secs(),
+        pty_config.attached_idle.as_secs()
+    );
+    let (pty_handle, mut pty_events) = spawn_manager(pty_config);
     let mut last_seq: u64 = 0;
     let mut seen_chat: std::collections::HashSet<String> = std::collections::HashSet::new();
     loop {
@@ -159,6 +174,8 @@ async fn main() {
             &mut last_seq,
             &mut seen_chat,
             &panel,
+            &pty_handle,
+            &mut pty_events,
         )
         .await
         {
@@ -185,6 +202,8 @@ async fn run_session(
     last_seq: &mut u64,
     seen_chat: &mut std::collections::HashSet<String>,
     panel: &std::sync::Arc<PanelExecutor>,
+    pty: &PtyManagerHandle,
+    pty_events: &mut mpsc::Receiver<PtyEvent>,
 ) -> Result<(), String> {
     // Timeout global 10 s dans vm_agent::connect_ws (direct + proxy).
     let mut ws = connect_ws(url, proxy, target).await?;
@@ -197,7 +216,7 @@ async fn run_session(
             "client_id": client_id,
             "token": token,
             "protocol_versions": [1],
-            "channels": ["sys", "plans", "chat", "panel"],
+            "channels": ["sys", "plans", "chat", "panel", "pty"],
             "last_seq": *last_seq,
         }),
     );
@@ -244,35 +263,107 @@ async fn run_session(
     );
 
     let mut tick = tokio::time::interval(every);
-    loop {
+    // Etape 8 : writer prioritaire unique. Haut = controle/panel/
+    // monitor/chat/etat PTY, bas = sortie PTY/scrollback. Un flood
+    // PTY ne retarde jamais panel/monitor (plan 5.2), files bornees.
+    let (mut sink, mut source) = ws.split();
+    let (high_tx, mut high_rx) = mpsc::channel::<String>(128);
+    let (low_tx, mut low_rx) = mpsc::channel::<String>(64);
+    let (writer_done_tx, mut writer_done_rx) = tokio::sync::oneshot::channel::<()>();
+    let writer = tokio::spawn(async move {
+        loop {
+            let text = tokio::select! {
+                biased;
+                msg = high_rx.recv() => match msg {
+                    Some(t) => t,
+                    None => break,
+                },
+                msg = low_rx.recv() => match msg {
+                    Some(t) => t,
+                    None => break,
+                },
+            };
+            if sink.send(Message::Text(text.into())).await.is_err() {
+                break;
+            }
+        }
+        let _ = writer_done_tx.send(());
+    });
+    let env_text = |env: &Envelope| serde_json::to_string(env).unwrap_or_default();
+    // Annonce sessions PTY survivantes (adoption Core, anti-doublon).
+    pty.announce();
+    let mut pending_pty: Option<(bool, String)> = None;
+    let result: Result<(), String> = loop {
         tokio::select! {
+            biased;
+            _ = &mut writer_done_rx => {
+                break Err("writer WSS termine".into());
+            }
             _ = tick.tick() => {
                 if let Some(snap) = collector.collect() {
-                    let payload = serde_json::to_value(&snap).map_err(|e| e.to_string())?;
+                    let payload = serde_json::to_value(&snap).unwrap_or(json!(null));
                     let cmd = Envelope::new(Kind::Command, PUBLISH_TYPE, CHANNEL, client_id, payload);
-                    let text = serde_json::to_string(&cmd).map_err(|e| e.to_string())?;
-                    ws.send(Message::Text(text.into())).await
-                        .map_err(|e| format!("publish: {e}"))?;
+                    // File haute pleine : publish saute, le prochain
+                    // tick recoalesce (dernier etat gagne cote Core).
+                    let _ = high_tx.try_send(env_text(&cmd));
                 } else {
-                    eprintln!("eve-vm-agent: collecte ratée, publish sauté (pas de valeurs inventées)");
+                    eprintln!("eve-vm-agent: collecte ratee, publish saute (pas de valeurs inventees)");
                 }
             }
-            msg = ws.next() => {
+            event = pty_events.recv(), if pending_pty.is_none() => {
+                match event {
+                    Some((typ, payload, priority)) => {
+                        let env = Envelope::new(Kind::Event, &typ, "pty", client_id, payload);
+                        let text = env_text(&env);
+                        let sent = if priority {
+                            high_tx.try_send(text.clone()).is_ok()
+                        } else {
+                            low_tx.try_send(text.clone()).is_ok()
+                        };
+                        if !sent {
+                            // Backpressure : un evenement en attente,
+                            // le manager cesse de lire les masters.
+                            pending_pty = Some((priority, text));
+                        }
+                    }
+                    None => break Err("manager PTY termine".into()),
+                }
+            }
+            permit = high_tx.reserve(), if matches!(pending_pty, Some((true, _))) => {
+                match permit {
+                    Ok(permit) => {
+                        if let Some((_, text)) = pending_pty.take() {
+                            permit.send(text);
+                        }
+                    }
+                    Err(_) => break Err("file haute fermee".into()),
+                }
+            }
+            permit = low_tx.reserve(), if matches!(pending_pty, Some((false, _))) => {
+                match permit {
+                    Ok(permit) => {
+                        if let Some((_, text)) = pending_pty.take() {
+                            permit.send(text);
+                        }
+                    }
+                    Err(_) => break Err("file basse fermee".into()),
+                }
+            }
+            msg = source.next() => {
                 match msg {
                     Some(Ok(Message::Text(t))) => {
                         if let Ok(env) = serde_json::from_str::<Envelope>(&t) {
                             if env.typ == "sys.heartbeat" {
                                 let hb = Envelope::new(Kind::Control, "sys.heartbeat", "sys", client_id, json!({}));
-                                let text = serde_json::to_string(&hb).map_err(|e| e.to_string())?;
-                                ws.send(Message::Text(text.into())).await.map_err(|e| e.to_string())?;
+                                let _ = high_tx.try_send(env_text(&hb));
                             } else if env.typ == "sys.error" {
                                 let code = env.payload.get("code")
                                     .and_then(|v| v.as_str()).unwrap_or("?");
                                 eprintln!("eve-vm-agent: erreur Core: {code}");
                             }
-                            // Étape 6 : demande panneau unicast du Core,
-                            // exécution locale allowlist/CAS, réponse
-                            // corrélée. Jamais de contenu journalisé.
+                            // Etape 6 : demande panneau unicast, execution
+                            // en tache (jamais de blocage tete de file
+                            // pour l'entree PTY), reponse prioritaire.
                             if env.kind == Kind::Command
                                 && matches!(env.typ.as_str(), "panel.list" | "panel.read" | "panel.write")
                             {
@@ -285,32 +376,83 @@ async fn run_session(
                                 let panel = panel.clone();
                                 let typ = env.typ.clone();
                                 let payload = env.payload.clone();
-                                let result = tokio::task::spawn_blocking(move || {
-                                    panel.execute(&typ, &payload, &command_id, &actor)
-                                }).await;
-                                let payload = match result {
-                                    Ok(Ok(value)) => json!({ "ok": true, "result": value }),
-                                    Ok(Err(e)) => {
-                                        eprintln!("eve-vm-agent: {} {} refusé {}", env.typ, path_key, e.code);
-                                        json!({ "ok": false, "error": serde_json::to_value(&e).unwrap_or(json!(null)) })
+                                let correlation = env.id.clone();
+                                let high_tx = high_tx.clone();
+                                let client_id = client_id.to_string();
+                                tokio::spawn(async move {
+                                    let typ_exec = typ.clone();
+                                    let result = tokio::task::spawn_blocking(move || {
+                                        panel.execute(&typ_exec, &payload, &command_id, &actor)
+                                    }).await;
+                                    let payload = match result {
+                                        Ok(Ok(value)) => json!({ "ok": true, "result": value }),
+                                        Ok(Err(e)) => {
+                                            eprintln!("eve-vm-agent: {} {} refuse {}", typ, path_key, e.code);
+                                            json!({ "ok": false, "error": serde_json::to_value(&e).unwrap_or(json!(null)) })
+                                        }
+                                        Err(e) => json!({ "ok": false, "error": { "code": "internal", "message": format!("executant panneau interrompu: {e}"), "retryable": true, "details": null } }),
+                                    };
+                                    let mut resp = Envelope::new(
+                                        Kind::Response, "panel.result", "panel", &client_id, payload);
+                                    resp.correlation_id = Some(correlation);
+                                    let text = serde_json::to_string(&resp).unwrap_or_default();
+                                    let _ = high_tx.send(text).await;
+                                    eprintln!("eve-vm-agent: {} {} traite", typ, path_key);
+                                });
+                            }
+                            // Etape 8 : commandes PTY du Core (validees
+                            // ici aussi : id, dimensions, base64 borne).
+                            if env.kind == Kind::Command && env.typ.starts_with("pty.") {
+                                let sid = env.payload.get("session_id")
+                                    .and_then(|v| v.as_str()).unwrap_or("");
+                                if eve_core::pty::valid_session_id(sid) {
+                                    match env.typ.as_str() {
+                                        "pty.open" => {
+                                            if let Ok((cols, rows)) =
+                                                eve_core::pty::parse_dims(&env.payload)
+                                            {
+                                                let owner = env.payload.get("owner")
+                                                    .and_then(|v| v.as_str())
+                                                    .unwrap_or("dashboard-pc");
+                                                pty.open(sid, owner, cols, rows);
+                                            }
+                                        }
+                                        "pty.input" => {
+                                            if let Ok(data) =
+                                                eve_core::pty::decode_input(&env.payload)
+                                            {
+                                                pty.input(sid, data);
+                                            }
+                                        }
+                                        "pty.resize" => {
+                                            if let Ok((cols, rows)) =
+                                                eve_core::pty::parse_dims(&env.payload)
+                                            {
+                                                pty.resize(sid, cols, rows);
+                                            }
+                                        }
+                                        "pty.close" => {
+                                            let reason = env.payload.get("reason")
+                                                .and_then(|v| v.as_str())
+                                                .unwrap_or("dashboard_close");
+                                            pty.close(sid, reason);
+                                        }
+                                        "pty.controller" => {
+                                            let attached = env.payload
+                                                .get("attached")
+                                                .and_then(|v| v.as_bool())
+                                                .unwrap_or(false);
+                                            pty.controller(sid, attached);
+                                        }
+                                        _ => {}
                                     }
-                                    Err(e) => json!({ "ok": false, "error": { "code": "internal", "message": format!("exécutant panneau interrompu: {e}"), "retryable": true, "details": null } }),
-                                };
-                                let mut resp = Envelope::new(
-                                    Kind::Response, "panel.result", "panel", client_id, payload);
-                                resp.correlation_id = Some(env.id.clone());
-                                let text = serde_json::to_string(&resp).map_err(|e| e.to_string())?;
-                                ws.send(Message::Text(text.into())).await
-                                    .map_err(|e| format!("panel.result: {e}"))?;
-                                eprintln!("eve-vm-agent: {} {} traité", env.typ, path_key);
+                                }
                             }
                             if let Some(seq) = env.seq {
                                 if seq > *last_seq {
                                     *last_seq = seq;
                                 }
                             }
-                            // Pont chat Eve shadow : type/auteur/id seulement,
-                            // jamais le texte ; doublon replay ignoré.
                             if env.typ.starts_with("chat.") {
                                 let msg = env.payload.get("message");
                                 let id = msg.and_then(|m| m.get("id"))
@@ -323,7 +465,7 @@ async fn run_session(
                                         .unwrap_or(0);
                                     eprintln!("eve-vm-agent: chat.snapshot {n} message(s) shadow");
                                 } else if !id.is_empty() && !seen_chat.insert(id.to_string()) {
-                                    eprintln!("eve-vm-agent: {} doublon ignoré id={id}", env.typ);
+                                    eprintln!("eve-vm-agent: {} doublon ignore id={id}", env.typ);
                                 } else {
                                     eprintln!("eve-vm-agent: {} auteur={author} id={id}", env.typ);
                                 }
@@ -334,13 +476,18 @@ async fn run_session(
                         }
                     }
                     Some(Ok(Message::Ping(data))) => {
-                        ws.send(Message::Pong(data)).await.map_err(|e| e.to_string())?;
+                        // Pong via file haute impossible (binaire) :
+                        // tungstenite repond seul aux ping en lecture
+                        // suivante ; aucun envoi direct (writer unique).
+                        let _ = data;
                     }
-                    Some(Ok(Message::Close(_))) | None => return Ok(()),
-                    Some(Err(e)) => return Err(format!("lecture WSS: {e}")),
+                    Some(Ok(Message::Close(_))) | None => break Ok(()),
+                    Some(Err(e)) => break Err(format!("lecture WSS: {e}")),
                     _ => {}
                 }
             }
         }
-    }
+    };
+    writer.abort();
+    result
 }

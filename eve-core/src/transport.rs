@@ -12,6 +12,7 @@ use crate::plans::Plans;
 use crate::protocol::{
     reserved_stage, ApiError, Envelope, Kind, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
+use crate::pty::PtyBroker;
 use crate::registry::Registry;
 use crate::run_executor::RunExecutor;
 use crate::v5::{read_shadow, ShadowSnapshot, V5Paths};
@@ -26,6 +27,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 pub struct AppState {
@@ -55,6 +57,9 @@ pub struct AppState {
     /// Eve Run executor unique shadow étape 7 : planificateur Core,
     /// pont session utilisateur séparé, file shadow dédiée, v5 prod intacte.
     pub run: Mutex<RunExecutor>,
+    /// PTY unifie shadow etape 8 : broker sessions/controleurs,
+    /// agent-vm executant, relay 8767/8768 fallback conserve.
+    pub pty: Mutex<PtyBroker>,
 }
 
 /// État monitoring : deltas CPU du collecteur et cadence du push périodique.
@@ -224,6 +229,7 @@ impl AppState {
             chat_v5_meta: Mutex::new(chat_v5_meta),
             panel: Mutex::new(PanelBroker::default()),
             run: Mutex::new(run),
+            pty: Mutex::new(PtyBroker::default()),
         });
         // Échec initial journalisé par persist_registry, jamais silencieux.
         let _ = state.persist_registry();
@@ -1062,6 +1068,201 @@ impl AppState {
         self.publish_run_events(events);
         Ok(response)
     }
+    /// Commande PTY etape 8 : dashboard controleur via WSS
+    /// (open/input/resize), close/list/get aussi via API. Scopes
+    /// pty:read/write dashboard, iPhone aucun acces, agent executant.
+    pub async fn apply_pty_command(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        typ: &str,
+        payload: &Value,
+        _command_id: &str,
+        conn: Option<(u64, mpsc::Sender<Envelope>)>,
+    ) -> Result<Value, ApiError> {
+        let tls = self.cfg.tls_cert.is_some();
+        let owner = principal.client_id.clone();
+        let session_id = payload
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        match typ {
+            "pty.open" => {
+                crate::pty::write_gate(principal, peer, tls)?;
+                crate::pty::parse_target(payload)?;
+                let (cols, rows) = crate::pty::parse_dims(payload)?;
+                let wanted = payload.get("session_id").and_then(|v| v.as_str());
+                let (conn_id, controller_tx) = conn.ok_or_else(|| {
+                    ApiError::new(
+                        "validation_failed",
+                        "pty.open via WSS uniquement (connexion controleur)",
+                    )
+                })?;
+                // Rattachement + rejeu scrollback sous le meme verrou :
+                // aucun chunk live ne peut passer avant le rejeu.
+                let plan = {
+                    let mut broker = self.pty.lock().unwrap();
+                    match broker.begin_open(
+                        &owner,
+                        wanted,
+                        cols,
+                        rows,
+                        conn_id,
+                        controller_tx.clone(),
+                    )? {
+                        crate::pty::OpenPlan::Reattached { view, replay } => {
+                            let chunks = replay.len();
+                            for env in replay {
+                                let _ = controller_tx.try_send(env);
+                            }
+                            let note = Envelope::new(
+                                Kind::Command,
+                                "pty.controller",
+                                crate::pty::CHANNEL,
+                                "eve-core",
+                                json!({
+                                    "session_id": view["session_id"],
+                                    "attached": true,
+                                }),
+                            );
+                            let _ = broker.send_agent(note);
+                            return Ok(json!({
+                                "ok": true, "session": view, "reattached": true,
+                                "replay_chunks": chunks, "shadow": true,
+                            }));
+                        }
+                        plan => plan,
+                    }
+                };
+                let crate::pty::OpenPlan::Forward {
+                    session_id,
+                    env,
+                    resp_rx,
+                } = plan
+                else {
+                    unreachable!("rattachement deja retourne");
+                };
+                if let Err(e) = self.pty.lock().unwrap().send_agent(*env) {
+                    self.pty.lock().unwrap().cancel_open(&session_id, false);
+                    return Err(e);
+                }
+                match tokio::time::timeout(Duration::from_secs(10), resp_rx).await {
+                    Ok(Ok(result)) => result,
+                    Ok(Err(_)) => Err(ApiError::new(
+                        "pty_agent_offline",
+                        "Agent VM deconnecte pendant l'ouverture PTY, relay conserve",
+                    )),
+                    Err(_) => {
+                        // Session conservee en opening : rattacher le
+                        // meme session_id, aucun second shell.
+                        self.pty.lock().unwrap().cancel_open(&session_id, true);
+                        Err(ApiError::new(
+                            "pty_timeout",
+                            "Agent VM sans reponse pty.opened sous 10 s : rattacher le meme session_id",
+                        )
+                        .with_details(json!({ "session_id": session_id })))
+                    }
+                }
+            }
+            "pty.input" => {
+                crate::pty::write_gate(principal, peer, tls)?;
+                let (conn_id, _) = conn.ok_or_else(|| {
+                    ApiError::new("validation_failed", "pty.input via WSS uniquement")
+                })?;
+                let data = crate::pty::decode_input(payload)?;
+                self.pty
+                    .lock()
+                    .unwrap()
+                    .input(&owner, conn_id, &session_id, &data)
+            }
+            "pty.resize" => {
+                crate::pty::write_gate(principal, peer, tls)?;
+                let (conn_id, _) = conn.ok_or_else(|| {
+                    ApiError::new("validation_failed", "pty.resize via WSS uniquement")
+                })?;
+                let (cols, rows) = crate::pty::parse_dims(payload)?;
+                self.pty
+                    .lock()
+                    .unwrap()
+                    .resize(&owner, conn_id, &session_id, cols, rows)
+            }
+            "pty.close" => {
+                crate::pty::write_gate(principal, peer, tls)?;
+                self.pty.lock().unwrap().close(&owner, &session_id)
+            }
+            "pty.list" => {
+                crate::pty::read_gate(principal)?;
+                Ok(self.pty.lock().unwrap().list(&owner))
+            }
+            "pty.get" => {
+                crate::pty::read_gate(principal)?;
+                self.pty.lock().unwrap().get(&owner, &session_id)
+            }
+            _ => Err(ApiError::new(
+                "validation_failed",
+                "Type de commande PTY inconnu",
+            )),
+        }
+    }
+    /// Publie les evenements d'etat PTY (canal pty, journalises, sans
+    /// contenu) ; detachement controleur notifie a l'agent (idle).
+    pub fn publish_pty_events(&self, events: Vec<(String, Value)>) {
+        for (typ, payload) in events {
+            if typ == "pty.controller_detached" {
+                if let Some(id) = payload.get("session_id").and_then(|v| v.as_str()) {
+                    let note = Envelope::new(
+                        Kind::Command,
+                        "pty.controller",
+                        crate::pty::CHANNEL,
+                        "eve-core",
+                        json!({ "session_id": id, "attached": false }),
+                    );
+                    let _ = self.pty.lock().unwrap().send_agent(note);
+                }
+            }
+            let event = self.hub.event(&typ, crate::pty::CHANNEL, payload);
+            if let Err(e) = self.hub.publish(event) {
+                log(&format!("publish {typ} echoue : {e}"));
+            }
+        }
+    }
+    /// Evenement agent PTY (opened/output/exited/error/announce/
+    /// scrollback) : executant agent-vm pty:execute seul, sinon spoof.
+    /// Retourne true si backpressure controleur : le transport met
+    /// la lecture de cette connexion agent en pause (TCP) jusqu'au
+    /// drainage ou detachement slow_consumer apres 2 s.
+    pub fn handle_pty_agent_event(
+        &self,
+        principal: &Principal,
+        env: &Envelope,
+    ) -> Result<bool, ApiError> {
+        crate::pty::executor_gate(principal)?;
+        let mut backpressure = false;
+        let events = {
+            let mut broker = self.pty.lock().unwrap();
+            match env.typ.as_str() {
+                "pty.opened" => broker.on_opened(&env.payload),
+                "pty.output" => {
+                    let (events, bp) = broker.on_output(&env.payload);
+                    backpressure = bp;
+                    events
+                }
+                "pty.exited" => broker.on_exited(&env.payload),
+                "pty.error" => broker.on_agent_error(&env.payload),
+                "pty.announce" => broker.on_announce(&env.payload),
+                "pty.scrollback" => broker.on_scrollback(&env.payload),
+                _ => {
+                    return Err(ApiError::new(
+                        "validation_failed",
+                        "Type evenement PTY agent inconnu",
+                    ))
+                }
+            }
+        };
+        self.publish_pty_events(events);
+        Ok(backpressure)
+    }
     pub fn refresh_shadow(&self, publish_delta: bool) -> Result<(), String> {
         self.reconcile_chat_v5(publish_delta);
         match read_shadow(&self.v5_paths) {
@@ -1158,6 +1359,7 @@ impl AppState {
                 "shadow": true, "write_queue_v5": "fallback_conserve",
             },
             "run": self.run.lock().map(|r| r.health()).unwrap_or_else(|_| json!({"shadow": true})),
+            "pty": self.pty.lock().map(|p| p.health()).unwrap_or_else(|_| json!({"shadow": true})),
             "write_policy": if self.cfg.tls_cert.is_none() { "loopback_only_tls_pending" } else { "tls_authenticated" },
         })
     }
@@ -1249,6 +1451,16 @@ pub async fn start(state: Arc<AppState>) -> Result<Vec<SocketAddr>, String> {
         });
     }
     crate::hub::spawn_coalescer(state.hub.clone());
+    // PTY etape 8 : purge tombstones sessions terminees (1 s).
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                state.pty.lock().unwrap().tick();
+            }
+        });
+    }
     // Eve Run shadow étape 7 : tick planificateur 200 ms (dispatch,
     // sortie, résultats du pont session, reprise sans doublon).
     {
@@ -1437,6 +1649,7 @@ fn is_cors_path(path: &str) -> bool {
     path.starts_with("/api/v1/chat/")
         || path.starts_with("/api/v1/panel/")
         || path.starts_with("/api/v1/run")
+        || path.starts_with("/api/v1/pty")
         || path == "/api/v1/files"
 }
 
@@ -1914,6 +2127,34 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                     "Type de commande inconnu",
                 ))
             }
+        } else if path == "/api/v1/pty/commands" {
+            // PTY etape 8 : close/list/get via API, open/input/resize
+            // WSS uniquement (connexion controleur).
+            let body: Value = match serde_json::from_slice(&head.body) {
+                Ok(v) => v,
+                Err(_) => {
+                    write_error_h(
+                        stream,
+                        &ApiError::new("validation_failed", "Corps JSON illisible"),
+                        &cors,
+                    )
+                    .await;
+                    return;
+                }
+            };
+            let typ = body.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            let command_id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let payload = body.get("payload").cloned().unwrap_or(json!({}));
+            if typ.starts_with("pty.") {
+                state
+                    .apply_pty_command(&principal, peer, typ, &payload, command_id, None)
+                    .await
+            } else {
+                Err(ApiError::new(
+                    "validation_failed",
+                    "Type de commande inconnu",
+                ))
+            }
         } else if path == "/api/monitor/vm" || path == "/api/v1/monitor/vm" {
             // Publish VM en HTTP : même gate monitor:write + kind agent-vm
             // que le WS (iPhone lecture seule = 403).
@@ -1956,6 +2197,32 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                 .with_details(json!({"stage": 2})),
         )
         .await;
+        return;
+    }
+    if path == "/api/v1/pty" || path.starts_with("/api/v1/pty/") {
+        // PTY etape 8 : liste/detail/scrollback, dashboard pty:read,
+        // iPhone aucun acces (read_gate), proprietaire uniquement.
+        let result = {
+            let broker = state.pty.lock().unwrap();
+            if path == "/api/v1/pty" {
+                crate::pty::read_gate(&principal).map(|_| broker.list(&principal.client_id))
+            } else {
+                let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+                if parts.len() == 4 {
+                    crate::pty::read_gate(&principal)
+                        .and_then(|_| broker.get(&principal.client_id, parts[3]))
+                } else if parts.len() == 5 && parts[4] == "scrollback" {
+                    crate::pty::read_gate(&principal)
+                        .and_then(|_| broker.scrollback(&principal.client_id, parts[3]))
+                } else {
+                    Err(ApiError::new("not_found", "Endpoint inconnu"))
+                }
+            }
+        };
+        match result {
+            Ok(body) => write_json_h(stream, 200, &body, &cors).await,
+            Err(e) => write_error_h(stream, &e, &cors).await,
+        }
         return;
     }
     if path == "/api/v1/run" || path.starts_with("/api/v1/run/") {
@@ -2350,12 +2617,22 @@ async fn ws_session<S>(
     let run_allowed = (principal.kind == "dashboard-pc" || principal.kind == "agent-vm")
         && principal.require("run:read").is_ok();
     let run_denied = requested.iter().any(|c| c == "run") && !run_allowed;
+    // PTY etape 8 : canal pty (alias pty:<session_id> normalise),
+    // dashboard pty:read ou agent-vm pty:execute ; iPhone aucun acces.
+    let pty_allowed = (principal.kind == "dashboard-pc" && principal.require("pty:read").is_ok())
+        || (principal.kind == "agent-vm" && principal.require("pty:execute").is_ok());
+    let pty_denied = requested
+        .iter()
+        .any(|c| c == "pty" || c.starts_with("pty:"))
+        && !pty_allowed;
     let mut channels: Vec<String> = Vec::new();
     for c in requested {
         let normalized = if c == "plans" || c.starts_with("plans:") {
             "plans".to_string()
         } else if c == "chat" || c.starts_with("chat:") {
             "chat".to_string()
+        } else if c == "pty" || c.starts_with("pty:") {
+            "pty".to_string()
         } else {
             c
         };
@@ -2365,7 +2642,8 @@ async fn ws_session<S>(
             || (normalized == "plans" && principal.require("plans:read").is_ok())
             || (normalized == "chat" && principal.require("chat:read").is_ok())
             || (normalized == "panel" && panel_allowed)
-            || (normalized == "run" && run_allowed);
+            || (normalized == "run" && run_allowed)
+            || (normalized == "pty" && pty_allowed);
         if allowed && !channels.contains(&normalized) {
             channels.push(normalized);
         }
@@ -2448,12 +2726,38 @@ async fn ws_session<S>(
         .await;
     }
     // Enregistrement exécutant panneau : agent-vm panel:execute seul.
+    if pty_denied {
+        send_error(
+            &mut sink,
+            &ApiError::forbidden_scope("pty:read").with_details(json!({
+                "reason": if principal.kind == "iphone" { "iphone_aucun_acces_pty" } else { "pty_scope_absent" },
+                "client_kind": principal.kind,
+            })),
+            Some(&hello_env),
+        )
+        .await;
+    }
     let (panel_session, mut panel_rx) = if crate::panel::executor_gate(&principal).is_ok() {
         let (session, rx) = state.panel.lock().unwrap().register(&principal.client_id);
         (Some(session), Some(rx))
     } else {
         (None, None)
     };
+    // Enregistrement executant PTY : agent-vm pty:execute seul.
+    let (pty_agent_session, mut pty_agent_rx) = if crate::pty::executor_gate(&principal).is_ok() {
+        let (gen, rx) = state
+            .pty
+            .lock()
+            .unwrap()
+            .register_agent(&principal.client_id);
+        (Some(gen), Some(rx))
+    } else {
+        (None, None)
+    };
+    let mut pty_agent_open = pty_agent_rx.is_some();
+    // File unicast sortie PTY vers ce controleur (bornee).
+    let (pty_ctrl_tx, mut pty_ctrl_rx) = mpsc::channel::<Envelope>(crate::pty::CONTROLLER_QUEUE);
+    let mut pty_ctrl_open = true;
     if channels.iter().any(|c| c == "monitor") {
         // Le snapshot initial ci-dessous compte pour la cadence 2 s :
         // pas de push périodique collé juste derrière.
@@ -2591,6 +2895,17 @@ async fn ws_session<S>(
         let _ = send_env(&mut sink, &env).await;
     }
     // Snapshot initial monitoring (point 3.1) puis push périodique serveur.
+    if channels.iter().any(|c| c == "pty") && last_seq == 0 {
+        let mut env = Envelope::new(
+            Kind::Event,
+            "pty.snapshot",
+            crate::pty::CHANNEL,
+            "eve-core",
+            state.pty.lock().unwrap().snapshot(),
+        );
+        env.seq = Some(state.hub.head_seq());
+        let _ = send_env(&mut sink, &env).await;
+    }
     if channels.iter().any(|c| c == "monitor") {
         match monitor_snapshot(&state).await {
             Ok(snap) => {
@@ -2635,9 +2950,21 @@ async fn ws_session<S>(
     let mut last_seen = Instant::now();
     let mut msg_window_start = Instant::now();
     let mut msg_count: u32 = 0;
+    // Priorites d'envoi bornees (plan 5.2) : controle > hub
+    // (agents/chat/run) > commandes agent/panel > sortie PTY >
+    // monitoring (coalesce hub), mais rafales plafonnees pour ne
+    // jamais affamer l'entrant (Ctrl+C pendant un flood PTY).
+    let mut pty_paused_since: Option<Instant> = None;
+    let mut hub_streak: u32 = 0;
+    let mut agent_streak: u32 = 0;
+    let mut pty_streak: u32 = 0;
     loop {
         tokio::select! {
+            biased;
             _ = tick.tick() => {
+                hub_streak = 0;
+                agent_streak = 0;
+                pty_streak = 0;
                 if last_seen.elapsed() > heartbeat * 2 + Duration::from_secs(1) {
                     log(&format!("WS heartbeat manqué, fermeture client {}", principal.client_id));
                     break;
@@ -2646,7 +2973,8 @@ async fn ws_session<S>(
                     json!({ "ts": crate::protocol::now_iso() }));
                 if !send_env(&mut sink, &env).await { break; }
             }
-            pushed = sub.rx.recv() => {
+            pushed = sub.rx.recv(), if hub_streak < 32 => {
+                hub_streak += 1;
                 match pushed {
                     Some(env) => {
                         if !send_env(&mut sink, &env).await { break; }
@@ -2670,21 +2998,66 @@ async fn ws_session<S>(
                     if !send_env(&mut sink, &env).await { break; }
                 }
             }
-            incoming = source.next() => {
+            pty_cmd = async {
+                match &mut pty_agent_rx {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            }, if pty_agent_open && agent_streak < 32 => {
+                agent_streak += 1;
+                match pty_cmd {
+                    Some(env) => {
+                        if !send_env(&mut sink, &env).await { break; }
+                    }
+                    None => pty_agent_open = false,
+                }
+            }
+            pty_out = pty_ctrl_rx.recv(), if pty_ctrl_open && pty_streak < 8 => {
+                pty_streak += 1;
+                match pty_out {
+                    Some(env) => {
+                        if !send_env(&mut sink, &env).await { break; }
+                    }
+                    None => pty_ctrl_open = false,
+                }
+            }
+            // Rafales epuisees et aucun entrant : reset temporise
+            // (sinon un flood PTY attendrait le heartbeat).
+            _ = tokio::time::sleep(Duration::from_millis(5)),
+                if hub_streak >= 32 || agent_streak >= 32 || pty_streak >= 8
+                    || pty_paused_since.is_some() =>
+            {
+                hub_streak = 0;
+                agent_streak = 0;
+                pty_streak = 0;
+                if let Some(since) = pty_paused_since {
+                    if since.elapsed() > Duration::from_secs(2) {
+                        let events =
+                            state.pty.lock().unwrap().detach_slow_controllers();
+                        state.publish_pty_events(events);
+                        pty_paused_since = None;
+                    } else if !state
+                        .pty
+                        .lock()
+                        .unwrap()
+                        .flush_pending_controllers()
+                    {
+                        pty_paused_since = None;
+                    }
+                }
+            }
+            incoming = source.next(), if pty_paused_since.is_none() => {
                 let msg = match incoming {
                     Some(Ok(m)) => m,
                     _ => break,
                 };
                 last_seen = Instant::now();
+                hub_streak = 0;
+                agent_streak = 0;
+                pty_streak = 0;
                 if msg_window_start.elapsed() > Duration::from_secs(10) {
                     msg_window_start = Instant::now();
                     msg_count = 0;
-                }
-                msg_count += 1;
-                if msg_count > 120 {
-                    send_error(&mut sink, &ApiError::new("rate_limited", "Trop de messages")
-                        .with_details(json!({ "retry_after_ms": 1000 })), None).await;
-                    break;
                 }
                 match msg {
                     Message::Text(text) => {
@@ -2695,10 +3068,31 @@ async fn ws_session<S>(
                         let env: Envelope = match serde_json::from_str(&text) {
                             Ok(e) => e,
                             Err(_) => {
+                                msg_count += 1;
+                                if msg_count > 120 {
+                                    send_error(&mut sink, &ApiError::new("rate_limited", "Trop de messages")
+                                        .with_details(json!({ "retry_after_ms": 1000 })), None).await;
+                                    break;
+                                }
                                 send_error(&mut sink, &ApiError::new("validation_failed", "Enveloppe illisible"), None).await;
                                 continue;
                             }
                         };
+                        // Flux PTY (frappe/sortie/scrollback) exemptes du
+                        // compteur generique 120/10 s : bornes octets et
+                        // files dediees a la place (flood sans coupure).
+                        let pty_stream = matches!(
+                            env.typ.as_str(),
+                            "pty.input" | "pty.output" | "pty.scrollback"
+                        );
+                        if !pty_stream {
+                            msg_count += 1;
+                            if msg_count > 120 {
+                                send_error(&mut sink, &ApiError::new("rate_limited", "Trop de messages")
+                                    .with_details(json!({ "retry_after_ms": 1000 })), None).await;
+                                break;
+                            }
+                        }
                         if text.len() > MAX_FRAME_BYTES && !env.typ.starts_with("panel.") {
                             send_error(&mut sink, &ApiError::new("frame_too_large", "Frame trop grande hors panneau"), None).await;
                             break;
@@ -2943,6 +3337,56 @@ async fn ws_session<S>(
                             continue;
                         }
                         // Types réservés étapes 8-9 : refus typé, aucun branchement.
+                        if env.typ.starts_with("pty.") && env.kind == Kind::Command {
+                            match state
+                                .apply_pty_command(
+                                    &principal,
+                                    peer,
+                                    &env.typ,
+                                    &env.payload,
+                                    &env.id,
+                                    Some((sub.id, pty_ctrl_tx.clone())),
+                                )
+                                .await
+                            {
+                                Ok(response) => {
+                                    let mut resp = Envelope::new(
+                                        Kind::Response,
+                                        "pty.command_result",
+                                        crate::pty::CHANNEL,
+                                        "eve-core",
+                                        response,
+                                    );
+                                    resp.correlation_id = Some(env.id.clone());
+                                    if !send_env(&mut sink, &resp).await { break; }
+                                }
+                                Err(e) => {
+                                    log(&format!("refus WS {} client {} depuis {}: {}", env.typ, principal.client_id, peer.ip(), e.code));
+                                    send_error(&mut sink, &e, Some(&env)).await;
+                                }
+                            }
+                            continue;
+                        }
+                        if matches!(
+                            env.typ.as_str(),
+                            "pty.opened" | "pty.output" | "pty.exited"
+                                | "pty.error" | "pty.announce" | "pty.scrollback"
+                        ) && env.kind == Kind::Event
+                        {
+                            match state.handle_pty_agent_event(&principal, &env) {
+                                Ok(true) => {
+                                    if pty_paused_since.is_none() {
+                                        pty_paused_since = Some(Instant::now());
+                                    }
+                                }
+                                Ok(false) => {}
+                                Err(e) => {
+                                    log(&format!("refus WS {} client {} depuis {}: {}", env.typ, principal.client_id, peer.ip(), e.code));
+                                    send_error(&mut sink, &e, Some(&env)).await;
+                                }
+                            }
+                            continue;
+                        }
                         let err = match reserved_stage(&env.typ) {
                             Some(stage) => ApiError::not_implemented(stage),
                             None => ApiError::new("validation_failed", "Type inconnu"),
@@ -2955,7 +3399,7 @@ async fn ws_session<S>(
                     }
                     Message::Close(_) => break,
                     _ => {
-                        send_error(&mut sink, &ApiError::new("validation_failed", "Binaire réservé étape 8"), None).await;
+                        send_error(&mut sink, &ApiError::new("validation_failed", "Binaire non utilise : octets PTY en base64 dans enveloppe"), None).await;
                     }
                 }
             }
@@ -2964,6 +3408,23 @@ async fn ws_session<S>(
     state.hub.unsubscribe(sub.id);
     if let Some(session) = panel_session {
         state.panel.lock().unwrap().unregister(session);
+    }
+    if let Some(gen) = pty_agent_session {
+        state.pty.lock().unwrap().unregister_agent(gen);
+    }
+    // Controleur parti : sessions conservees pour rattachement,
+    // agent notifie (timeout idle detache), aucun shell tue ici.
+    // Garde temporaire interdite ici : elle vivrait pendant tout le
+    // corps de boucle et publish_pty_events reverrouillerait le broker.
+    let detached_sessions = state.pty.lock().unwrap().detach_connection(sub.id);
+    for session_id in detached_sessions {
+        state.publish_pty_events(vec![(
+            "pty.controller_detached".into(),
+            json!({
+                "session_id": session_id, "reason": "disconnect",
+                "shadow": true,
+            }),
+        )]);
     }
     if channels.iter().any(|c| c == "chat") {
         state

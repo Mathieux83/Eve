@@ -18,6 +18,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -121,6 +127,7 @@ name = "eve-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "eve-pty",
  "futures-util",
  "libc",
  "rand",
@@ -133,6 +140,16 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "webpki-roots 0.26.11",
+]
+
+[[package]]
+name = "eve-pty"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "libc",
+ "serde_json",
+ "tungstenite",
 ]
 
 [[package]]

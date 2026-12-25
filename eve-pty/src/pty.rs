@@ -107,6 +107,7 @@ impl PtySession {
             libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK);
         }
 
+        let parent_pid = unsafe { libc::getpid() };
         let pid = unsafe { libc::fork() };
         if pid < 0 {
             let e = io::Error::last_os_error();
@@ -119,6 +120,13 @@ impl PtySession {
         if pid == 0 {
             unsafe {
                 libc::close(master);
+                // Zero orphelin : si l'agent meurt (meme SIGKILL), le
+                // shell recoit SIGHUP. Garde anti-course : parent deja
+                // mort entre fork et prctl = sortie immediate.
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGHUP);
+                if libc::getppid() != parent_pid {
+                    libc::_exit(129);
+                }
                 libc::setsid();
                 libc::ioctl(slave, libc::TIOCSCTTY, 0);
                 libc::dup2(slave, 0);
