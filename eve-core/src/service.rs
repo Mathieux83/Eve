@@ -57,6 +57,33 @@ pub struct ServicePlan {
     pub bridge_bin: PathBuf,
 }
 
+/// Binds du plan : EVE_CORE_BIND (loopback + IP tailnet reelle du PC),
+/// repli loopback seul. Valeur illisible = liste vide, validate() refuse.
+fn env_binds() -> Vec<IpAddr> {
+    match std::env::var("EVE_CORE_BIND") {
+        Ok(raw) if !raw.trim().is_empty() => raw
+            .split(",")
+            .map(|p| p.trim().parse::<IpAddr>())
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap_or_default(),
+        _ => vec![IpAddr::from([127, 0, 0, 1])],
+    }
+}
+
+/// Allow du plan : EVE_CORE_ALLOW (pairs tailnet reels en /32), repli
+/// loopback seul (DEFAULT_ALLOW). Valeur illisible = vide, refuse ensuite.
+fn env_allow() -> Vec<Cidr> {
+    let raw = std::env::var("EVE_CORE_ALLOW")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| crate::config::DEFAULT_ALLOW.to_string());
+    raw.split(",")
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| Cidr::parse(p.trim()))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap_or_default()
+}
+
 impl ServicePlan {
     pub fn eve_core() -> Self {
         Self {
@@ -69,15 +96,9 @@ impl ServicePlan {
             recovery_delays_s: vec![5, 30, 60],
             recovery_reset_s: 86_400,
             data_dir: PathBuf::from(r"C:\ProgramData\Eve\core"),
-            binds: vec![
-                "127.0.0.1".parse().unwrap(),
-                "100.108.146.3".parse().unwrap(),
-            ],
+            binds: env_binds(),
             port: 2027,
-            allow: crate::config::DEFAULT_ALLOW
-                .split(',')
-                .map(|p| Cidr::parse(p.trim()).unwrap())
-                .collect(),
+            allow: env_allow(),
             tls_required_on_tailnet: true,
             logs: LogPolicy {
                 dir: PathBuf::from(r"C:\ProgramData\Eve\core\logs"),
@@ -126,6 +147,9 @@ impl ServicePlan {
             return Err("bind tailnet sans TLS requis refusé en production (D2)".into());
         }
         // Porte production plus stricte que le shadow : /32 (v4) ou /128 (v6).
+        if self.allow.is_empty() {
+            return Err("allow vide refuse : au moins un pair tailnet en /32 (fail-closed, jamais remoteip vide)".into());
+        }
         for c in &self.allow {
             let host = if c.base.is_ipv4() { 32 } else { 128 };
             if c.prefix != host || !(c.base.is_loopback() || is_tailnet_ip(c.base)) {
@@ -214,6 +238,15 @@ impl ServicePlan {
                     .join(",")
             ),
             format!(
+                r#"reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\{}\\Environment\" /v EVE_CORE_ALLOW /t REG_SZ /d \"{}\" /f"#,
+                self.name,
+                self.allow
+                    .iter()
+                    .map(|c| c.base.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            format!(
                 r#"reg add "HKLM\SYSTEM\CurrentControlSet\Services\{}\Environment" /v EVE_CORE_DATA_DIR /t REG_SZ /d "{}" /f"#,
                 self.name,
                 self.data_dir.display()
@@ -241,13 +274,20 @@ mod tests {
     use super::*;
     #[test]
     fn plan_defaut_moindre_privilege_valide() {
-        let p = ServicePlan::eve_core();
+        // Deterministe malgre env process : repli loopback explicite.
+        let mut p = ServicePlan::eve_core();
+        p.binds = vec![IpAddr::from([127, 0, 0, 1])];
+        p.allow = vec![Cidr {
+            base: IpAddr::from([127, 0, 0, 1]),
+            prefix: 32,
+        }];
         assert_eq!(p.account, r"NT SERVICE\EveCore");
         p.validate().unwrap();
         let cmds = p.render_install_commands();
         assert!(cmds.iter().all(|c| !c.contains("LocalSystem")));
         assert!(cmds.iter().any(|c| c.contains("sc.exe failure EveCore")));
-        assert!(cmds.iter().any(|c| c.contains("remoteip=100.120.96.104")));
+        assert!(cmds.iter().any(|c| c.contains("remoteip=127.0.0.1")));
+        assert!(cmds.iter().any(|c| c.contains("EVE_CORE_ALLOW")));
         assert!(p
             .render_uninstall_commands()
             .iter()
@@ -262,13 +302,21 @@ mod tests {
         p.binds = vec!["0.0.0.0".parse().unwrap()];
         assert!(p.validate().is_err());
         let mut p = ServicePlan::eve_core();
-        p.allow = vec![Cidr::parse("100.64.0.0/10").unwrap()];
+        p.allow = vec![Cidr {
+            base: IpAddr::from([100, 64, 0, 0]),
+            prefix: 10,
+        }];
         assert!(p.validate().is_err());
         let mut p = ServicePlan::eve_core();
+        p.binds = vec![IpAddr::from([100, 108, 3, 3])];
         p.tls_required_on_tailnet = false;
         assert!(p.validate().is_err());
         let mut p = ServicePlan::eve_core();
         p.recovery_delays_s = vec![];
+        assert!(p.validate().is_err());
+        // Allow vide : jamais valide (pare-feu remoteip vide, fail-closed).
+        let mut p = ServicePlan::eve_core();
+        p.allow = vec![];
         assert!(p.validate().is_err());
     }
     #[test]

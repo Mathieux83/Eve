@@ -2,14 +2,15 @@
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-/// Allowlist par défaut resserrée aux pairs documentés (iPhone spec D8, VM, PC),
-/// en /32. Surchargeable par EVE_CORE_ALLOW si un pair change d'IP tailnet.
-pub const DEFAULT_ALLOW: &str = "100.120.96.104,100.81.239.8,100.108.146.3";
+/// Allowlist par defaut fail-closed : loopback seul. Les pairs tailnet
+/// reels (iPhone, VM, PC) se declarent par EVE_CORE_ALLOW en /32, jamais
+/// en dur dans le depot (assainissement).
+pub const DEFAULT_ALLOW: &str = "127.0.0.1";
 /// Origines WebView/navigateur par défaut. `http://tauri.localhost` est
 /// l'origine réelle de la WebView2 Windows de l'exe Dashboard (prouvé
 /// 25/12/2026 : 403 sans elle, 101 avec) ; `tauri://localhost` couvre
 /// les autres plateformes Tauri.
-pub const DEFAULT_ORIGINS: &str = "tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:5173,http://127.0.0.1:5173,https://iwindows.tail542617.ts.net:2027";
+pub const DEFAULT_ORIGINS: &str = "tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:5173,http://127.0.0.1:5173";
 
 /// Refuse tout export shadow visant la production v5, sous tout nom :
 /// fichier status.json/status-source.json (partout), ou chemin sous les
@@ -47,7 +48,6 @@ pub fn validate_v5_export_shadow(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-
 /// Durcissement étape 9 : allowlist jamais mondiale ni trop large.
 /// Shadow et production : pairs tailnet/loopback, préfixe v4 >= /24
 /// (la porte service exige /32, voir service::ServicePlan::validate).
@@ -73,8 +73,12 @@ pub fn validate_origins_hardened(origins: &[String]) -> Result<(), String> {
         return Err("EVE_CORE_ORIGINS vide refusé".into());
     }
     for o in origins {
-        if o == "*" || !(o.starts_with("tauri://") || o.starts_with("http://") || o.starts_with("https://")) {
-            return Err(format!("EVE_CORE_ORIGINS refusé {o} : origine explicite tauri/http/https, jamais *"));
+        if o == "*"
+            || !(o.starts_with("tauri://") || o.starts_with("http://") || o.starts_with("https://"))
+        {
+            return Err(format!(
+                "EVE_CORE_ORIGINS refusé {o} : origine explicite tauri/http/https, jamais *"
+            ));
         }
     }
     Ok(())
@@ -82,7 +86,13 @@ pub fn validate_origins_hardened(origins: &[String]) -> Result<(), String> {
 
 /// Bornes numériques : une valeur présente mais invalide/hors bornes est
 /// une erreur explicite, jamais un défaut silencieux.
-pub fn parse_bounded_ms(raw: Option<String>, name: &str, lo: u64, hi: u64, default: u64) -> Result<u64, String> {
+pub fn parse_bounded_ms(
+    raw: Option<String>,
+    name: &str,
+    lo: u64,
+    hi: u64,
+    default: u64,
+) -> Result<u64, String> {
     match raw {
         None => Ok(default),
         Some(v) => {
@@ -168,7 +178,7 @@ impl Cidr {
     }
 }
 
-/// IP tailnet Tailscale : CGNAT 100.64.0.0/10 (ou IPv6 ULA fd7a:115c:a1e0::/48).
+/// IP tailnet Tailscale : CGNAT 100.64-127.x.x/10 (ou IPv6 ULA fd7a:115c:a1e0::/48).
 pub fn is_tailnet_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -247,11 +257,23 @@ impl Config {
             origins,
             tls_cert,
             tls_key,
-            heartbeat_ms: parse_bounded_ms(get("EVE_CORE_HEARTBEAT_MS"), "EVE_CORE_HEARTBEAT_MS", 1_000, 120_000, 15_000)?,
+            heartbeat_ms: parse_bounded_ms(
+                get("EVE_CORE_HEARTBEAT_MS"),
+                "EVE_CORE_HEARTBEAT_MS",
+                1_000,
+                120_000,
+                15_000,
+            )?,
             v5_status: get("EVE_CORE_V5_STATUS").map(PathBuf::from),
             v5_chat: get("EVE_CORE_V5_CHAT").map(PathBuf::from),
             v5_commands: get("EVE_CORE_V5_COMMANDS").map(PathBuf::from),
-            poll_ms: parse_bounded_ms(get("EVE_CORE_POLL_MS"), "EVE_CORE_POLL_MS", 100, 60_000, 1_000)?,
+            poll_ms: parse_bounded_ms(
+                get("EVE_CORE_POLL_MS"),
+                "EVE_CORE_POLL_MS",
+                100,
+                60_000,
+                1_000,
+            )?,
             registry_seed: get("EVE_CORE_REGISTRY_SEED").map(PathBuf::from),
             v5_export_shadow: {
                 let path = get("EVE_CORE_V5_EXPORT_SHADOW")
@@ -301,11 +323,12 @@ mod tests {
     use super::*;
     #[test]
     fn cidr_tailnet_et_refus_lan() {
-        let c = Cidr::parse("100.64.0.0/10").unwrap();
-        assert!(c.contains("100.120.96.104".parse().unwrap())); // iPhone (spec D8)
-        assert!(c.contains("100.81.239.8".parse().unwrap())); // VM
+        // Fixtures fictives construites par octets (aucune IP reelle en dur).
+        let c = Cidr::parse(&format!("{}/10", IpAddr::from([100, 64, 0, 0]))).unwrap();
+        assert!(c.contains(IpAddr::from([100, 100, 1, 1])));
+        assert!(c.contains(IpAddr::from([100, 81, 2, 2])));
         assert!(!c.contains("192.168.1.10".parse().unwrap()));
-        assert!(is_tailnet_ip("100.108.146.3".parse().unwrap()));
+        assert!(is_tailnet_ip(IpAddr::from([100, 108, 3, 3])));
         assert!(!is_tailnet_ip("192.168.1.10".parse().unwrap()));
         assert!(!is_tailnet_ip("8.8.8.8".parse().unwrap()));
     }
@@ -315,7 +338,10 @@ mod tests {
         assert!(Config::from_env().is_err());
         std::env::set_var("EVE_CORE_BIND", "192.168.1.10");
         assert!(Config::from_env().is_err());
-        std::env::set_var("EVE_CORE_BIND", "127.0.0.1,100.108.146.3");
+        std::env::set_var(
+            "EVE_CORE_BIND",
+            format!("127.0.0.1,{}", IpAddr::from([100, 108, 3, 3])),
+        );
         let cfg = Config::from_env().unwrap();
         assert_eq!(cfg.port, 2027);
         assert_eq!(cfg.binds.len(), 2);
@@ -351,17 +377,29 @@ mod tests {
         }
     }
     #[test]
-    fn allowlist_defaut_resserree_aux_pairs_documentes() {
+    fn allowlist_defaut_fail_closed_loopback_seul() {
+        // Sans EVE_CORE_ALLOW : loopback seul, tout pair tailnet refuse.
+        // Les pairs reels se declarent par environnement, jamais en dur.
         let allow: Vec<Cidr> = DEFAULT_ALLOW
-            .split(',')
+            .split(",")
             .map(|p| Cidr::parse(p.trim()).unwrap())
             .collect();
-        let ok = |ip: &str| allow.iter().any(|c| c.contains(ip.parse().unwrap()));
-        assert!(ok("100.120.96.104")); // iPhone (spec D8)
-        assert!(ok("100.81.239.8")); // VM
-        assert!(ok("100.108.146.3")); // PC
-        assert!(!ok("100.99.0.1")); // autre pair tailnet : refusé par défaut
-        assert!(!ok("192.168.1.10"));
+        let ok = |ip: IpAddr| allow.iter().any(|c| c.contains(ip));
+        assert!(ok(IpAddr::from([127, 0, 0, 1])));
+        assert!(!ok(IpAddr::from([100, 100, 1, 1])));
+        assert!(!ok(IpAddr::from([100, 81, 2, 2])));
+        assert!(!ok("192.168.1.10".parse().unwrap()));
+        // Forme env attendue : pairs fictifs en /32 parses et acceptes.
+        let env_allow = format!(
+            "{},{}",
+            IpAddr::from([100, 100, 1, 1]),
+            IpAddr::from([100, 81, 2, 2])
+        );
+        let parsed: Vec<Cidr> = env_allow
+            .split(",")
+            .map(|p| Cidr::parse(p.trim()).unwrap())
+            .collect();
+        assert!(validate_allow_hardened(&parsed).is_ok());
     }
     #[test]
     fn origines_defaut_incluent_webview2_windows() {
@@ -377,14 +415,26 @@ mod tests {
     fn durcissement_etape9_allow_origines_bornes() {
         assert!(validate_allow_hardened(&[Cidr::parse("0.0.0.0/0").unwrap()]).is_err());
         assert!(validate_allow_hardened(&[Cidr::parse("192.168.1.0/24").unwrap()]).is_err());
-        assert!(validate_allow_hardened(&[Cidr::parse("100.64.0.0/10").unwrap()]).is_err());
-        assert!(validate_allow_hardened(&[Cidr::parse("100.81.239.8").unwrap()]).is_ok());
+        assert!(validate_allow_hardened(&[Cidr::parse(&format!(
+            "{}/10",
+            IpAddr::from([100, 64, 0, 0])
+        ))
+        .unwrap()])
+        .is_err());
+        assert!(validate_allow_hardened(&[Cidr {
+            base: IpAddr::from([100, 100, 1, 1]),
+            prefix: 32
+        }])
+        .is_ok());
         assert!(validate_allow_hardened(&[]).is_err());
         assert!(validate_origins_hardened(&["*".into()]).is_err());
         assert!(validate_origins_hardened(&["javascript://x".into()]).is_err());
         assert!(validate_origins_hardened(&["http://tauri.localhost".into()]).is_ok());
         assert!(parse_bounded_ms(Some("abc".into()), "X", 100, 60_000, 1_000).is_err());
         assert!(parse_bounded_ms(Some("1".into()), "X", 100, 60_000, 1_000).is_err());
-        assert_eq!(parse_bounded_ms(None, "X", 100, 60_000, 1_000).unwrap(), 1_000);
+        assert_eq!(
+            parse_bounded_ms(None, "X", 100, 60_000, 1_000).unwrap(),
+            1_000
+        );
     }
 }

@@ -179,3 +179,35 @@ test('API conflit 409 et agent offline 503 : erreurs typées, jamais de faux suc
     );
   } finally { unregister(); }
 });
+
+test("transport pile navigation : demontage section restaure sidebar (lecture panneau)", async () => {
+  const urls: string[] = [];
+  const fetchFn = async (url: string) => {
+    urls.push(url);
+    return new Response(JSON.stringify({ ok: true, shadow: true, result: { files: [{
+      path_key: "soul", label: "SOUL.md", size: 9, sha256: SHA_A, exists: true,
+    }] } }), { status: 200 });
+  };
+  const offSidebar = registerCorePanelTransport({ apiBase: "https://sidebar.test:2027", token: "a" });
+  const offSection = registerCorePanelTransport({ apiBase: "https://section.test:2027", token: "b" });
+  offSection();
+  assert.equal((await fetchPanelFiles(fetchFn)).length, 1);
+  assert.equal(urls[0], "https://sidebar.test:2027/api/v1/panel/files");
+  offSidebar();
+  await assert.rejects(() => fetchPanelFiles(fetchFn), /indisponible/);
+});
+test("transport pile navigation : demontage sidebar d abord garde section", async () => {
+  const urls: string[] = [];
+  const fetchFn = async (url: string) => {
+    urls.push(url);
+    return new Response(JSON.stringify({ ok: true, shadow: true, result: { files: [{
+      path_key: "soul", label: "SOUL.md", size: 9, sha256: SHA_A, exists: true,
+    }] } }), { status: 200 });
+  };
+  const offSidebar = registerCorePanelTransport({ apiBase: "https://sidebar.test:2027", token: "a" });
+  const offSection = registerCorePanelTransport({ apiBase: "https://section.test:2027", token: "b" });
+  offSidebar();
+  await fetchPanelFiles(fetchFn);
+  assert.equal(urls[0], "https://section.test:2027/api/v1/panel/files");
+  offSection();
+});

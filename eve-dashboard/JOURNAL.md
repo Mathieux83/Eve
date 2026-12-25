@@ -69,7 +69,7 @@ Production v5 / Eve Chat intactes, aucun merge/push/tag.
 - Correctifs : commande Tauri `core_config` (Rust lit
   `dashboard-pc.token` : `EVE_CORE_TOKEN_FILE`, `EVE_CORE_DATA_DIR`,
   `C:\ProgramData\Eve\core`, puis shadow sous le profil ; défaut
-  `wss://iwindows.tail542617.ts.net:2027/ws`, surcharge refusée hors
+  `wss://<nom-tailnet-pc>.ts.net:2027/ws`, surcharge refusée hors
   tailnet/loopback ; jeton mémoire frontend uniquement, jamais
   journalisé/persisté, journal `core-config.log` sans valeur) ;
   `DEFAULT_ORIGINS` Core inclut `http(s)://tauri.localhost` ;

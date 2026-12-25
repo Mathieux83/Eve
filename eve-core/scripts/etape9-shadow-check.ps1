@@ -5,9 +5,13 @@
 # Aucune bascule, aucun retrait, aucun service installe ici.
 param(
   [switch]$Rehearse,
-  [string]$CoreUrl = 'https://iwindows.tail542617.ts.net:2027',
-  [string]$DataDir = 'C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data'
+  [string]$CoreUrl = $env:EVE_CORE_URL,
+  [string]$DataDir = "$env:USERPROFILE\Documents\DEV\eve\work\eve-core-shadow-data"
 )
+if (-not $CoreUrl) {
+  if ($env:EVE_CORE_HOST) { $CoreUrl = "https://${env:EVE_CORE_HOST}:2027" }
+  else { throw "EVE_CORE_HOST ou EVE_CORE_URL requis (nom tailnet reel, jamais en dur)" }
+}
 $ErrorActionPreference = 'Continue'
 $fail = 0
 function Ok($label, $cond) {

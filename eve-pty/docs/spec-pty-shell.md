@@ -12,7 +12,7 @@ séparés.
   relais des frames, aucun log de contenu.
 - `eve-pty-agent` (VM Linux, `cfg(unix)`) : connexion sortante vers le relay
   via le proxy Tailscale (même route qu'eve-bridge : CONNECT HTTP vers
-  `100.108.146.3:8768`), PTY réel par session, reconnect backoff 1→30 s.
+  `<ip-tailnet-pc>:8768`), PTY réel par session, reconnect backoff 1→30 s.
 
 ## Protocole (JSON texte, frames ≤ 65 536 octets)
 
@@ -24,9 +24,9 @@ Auth, première frame sous 5 s, sinon fermeture 1008 :
 ```
 
 - Rôle obligatoirement celui du listener (`browser` sur 127.0.0.1:8767,
-  `agent` sur 100.108.146.3:8768 ; binds surchargeables par env pour tests,
+  `agent` sur <ip-tailnet-pc>:8768 ; binds surchargeables par env pour tests,
   mais restreints : browser loopback uniquement, agent loopback ou tailnet
-  100.64.0.0/10 — un override hors plage refuse le démarrage).
+  100.64-127.x.x/10 — un override hors plage refuse le démarrage).
 - Token comparé en temps constant, lu dans un fichier dédié
   (`EVE_PTY_TOKEN_FILE` ; défauts `C:\Users\Public\eve-chat\pty-token.txt`
   et `~/workspace/eve-chat-v2/pty-token.txt`). Absent/vide = refus de

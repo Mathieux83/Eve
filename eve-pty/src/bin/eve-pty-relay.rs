@@ -941,7 +941,7 @@ fn main() -> ExitCode {
         }
     };
     let browser_bind = config::addr("EVE_PTY_BROWSER_BIND", "127.0.0.1:8767");
-    let agent_bind = config::addr("EVE_PTY_AGENT_BIND", "100.108.146.3:8768");
+    let agent_bind = config::addr("EVE_PTY_AGENT_BIND", "127.0.0.1:8768");
     // Binds restreints loopback/tailnet, override compris.
     let browser_addr = match config::validate_bind("browser", &browser_bind) {
         Ok(a) => a,

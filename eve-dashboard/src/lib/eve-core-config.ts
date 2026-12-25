@@ -19,7 +19,10 @@ export interface CoreConfig {
   token: string;
 }
 
-export const DEFAULT_CORE_URL = 'wss://iwindows.tail542617.ts.net:2027/ws';
+const BUILD_CORE_HOST = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_EVE_CORE_HOST;
+export const DEFAULT_CORE_URL = BUILD_CORE_HOST && BUILD_CORE_HOST.endsWith(".ts.net")
+  ? "wss://" + BUILD_CORE_HOST + ":2027/ws"
+  : "ws://127.0.0.1:2027/ws";
 
 interface RustCoreConfig {
   url: string;

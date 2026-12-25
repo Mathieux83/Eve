@@ -10,8 +10,8 @@ processus.** Aucune donnée de production à restaurer.
 ## Surface
 
 Un seul port (2027 par défaut, `EVE_CORE_PORT`), écoute loopback + IP tailnet
-uniquement (`EVE_CORE_BIND=127.0.0.1,100.108.146.3`), jamais `0.0.0.0`/LAN/public
-(refusé à la config). Allowlist pairs `EVE_CORE_ALLOW` (défaut `100.120.96.104,100.81.239.8,100.108.146.3` iPhone/VM/PC en /32,
+uniquement (`EVE_CORE_BIND=127.0.0.1,<ip-tailnet-pc>`), jamais `0.0.0.0`/LAN/public
+(refuse a la config). Allowlist pairs `EVE_CORE_ALLOW` (defaut loopback seul fail-closed ; pairs reels iPhone/VM/PC en /32 declares par env,
 loopback toujours), origines `EVE_CORE_ORIGINS`.
 
 - `GET /api/v1/health` — authentifié, `{status, version, protocol, seq_head, uptime_s, tls, shadow}`
@@ -42,7 +42,7 @@ frame > 64 Kio, type réservé.
 
 Mathieux a activé « HTTPS Certificates » dans le dashboard Tailscale le
 24/12/2026. Certificat réel obtenu par `tailscale cert` pour
-`iwindows.tail542617.ts.net` (Let's Encrypt, SAN = ce seul nom, valide
+`<nom-tailnet-pc>.ts.net` (Let's Encrypt, SAN = ce seul nom, valide
 24/12/2026 -> 24/03/2027 au premier relevé), fichiers dans
 `eve/work/eve-core-shadow-data/tls/` (ACL restreinte : utilisateur + SYSTEM
 uniquement, clé privée jamais affichée/journalisée/commitée). TLS rustls
@@ -50,10 +50,11 @@ partout, loopback compris, aucun mode insecure, nom épinglé dans les clients
 (CLI et sondes valident les racines publiques pour ce nom exact).
 
 ```powershell
-$env:EVE_CORE_BIND = "127.0.0.1,100.108.146.3"
-$env:EVE_CORE_DATA_DIR = "C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data"
-$env:EVE_CORE_TLS_CERT = "$env:EVE_CORE_DATA_DIR\tls\iwindows.tail542617.ts.net.crt"
-$env:EVE_CORE_TLS_KEY  = "$env:EVE_CORE_DATA_DIR\tls\iwindows.tail542617.ts.net.key"
+$env:EVE_CORE_BIND = "127.0.0.1,$env:EVE_CORE_TAILNET_IP"
+$env:EVE_CORE_ALLOW = "<ip-iphone>,<ip-vm>,$env:EVE_CORE_TAILNET_IP"
+$env:EVE_CORE_DATA_DIR = "$env:USERPROFILE\Documents\DEV\eve\work\eve-core-shadow-data"
+$env:EVE_CORE_TLS_CERT = "$env:EVE_CORE_DATA_DIR\tls\<nom-tailnet-pc>.ts.net.crt"
+$env:EVE_CORE_TLS_KEY  = "$env:EVE_CORE_DATA_DIR\tls\<nom-tailnet-pc>.ts.net.key"
 $env:EVE_CORE_REGISTRY_SEED = "eve-core\registry-seed.json"
 eve-core
 ```
@@ -82,8 +83,8 @@ authentifiée HTTPS/WSS), `dashboard-pc` = `agents:read,plans:read`,
 `iphone` = `agents:read,plans:read,monitor:read` **lecture seule** (jamais
 `run:execute`/`pty:write`/`panel:write`/`admin`, écriture refusée
 `forbidden_scope`). Allowlist pairs /32 (PC, VM, iPhone), origine navigateur
-`https://iwindows.tail542617.ts.net:2027` autorisée par défaut, toute autre
-refusée. CLI : `EVE_CORE_URL=https://iwindows.tail542617.ts.net:2027` (défaut)
+`https://<nom-tailnet-pc>.ts.net:2027` autorisée par défaut, toute autre
+refusee. CLI : `EVE_CORE_HOST=<nom-tailnet-pc>.ts.net` (ou `EVE_CORE_URL=https://<nom-tailnet-pc>.ts.net:2027`), aucun nom en dur
 ou `https://127.0.0.1:2027` (même nom épinglé en vérification) ; HTTP clair
 hors loopback toujours refusé.
 
@@ -100,7 +101,7 @@ les fichiers `tls/` révoque l'usage local de la clé ; le certificat public
 reste émis jusqu'à expiration côté Let's Encrypt/Tailscale.
 
 iPhone (D8) : peer en ligne au relevé du 24/12/2026 soir (ping Tailscale
-direct OK), endpoint `https://iwindows.tail542617.ts.net:2027` + WSS `/ws`
+direct OK), endpoint `https://<nom-tailnet-pc>.ts.net:2027` + WSS `/ws`
 prêts, scopes lecture ; preuve sur l'appareil réel (ouverture + snapshot)
 reste à faire par Mathieux sur son iPhone, jamais simulée.
 
@@ -116,7 +117,7 @@ changera ni le protocole ni les appelants.
 
 Résolution identique au dashboard v5 : `status.json`/`chat.jsonl` via
 `EVE_DATA_DIR`, sinon `C:\ProgramData\Eve\data`, sinon
-`C:\Users\Public\eve-chat` ; `commands.jsonl` dans le dossier historique.
+`$env:USERPROFILE\eve-chat` ; `commands.jsonl` dans le dossier historique.
 Surcharge : `EVE_CORE_V5_STATUS/CHAT/COMMANDS`. Aucune écriture, aucun token lu,
 contenu chat/commandes jamais exposé (compteurs seuls). Poll 1 s
 (`EVE_CORE_POLL_MS`), delta coalescé 150 ms quand les compteurs changent.
@@ -124,8 +125,9 @@ contenu chat/commandes jamais exposé (compteurs seuls). Poll 1 s
 ## Lancer le shadow (temporaire, visible)
 
 ```powershell
-$env:EVE_CORE_BIND = "127.0.0.1,100.108.146.3"
-$env:EVE_CORE_DATA_DIR = "C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data"
+$env:EVE_CORE_BIND = "127.0.0.1,$env:EVE_CORE_TAILNET_IP"
+$env:EVE_CORE_ALLOW = "<ip-iphone>,<ip-vm>,$env:EVE_CORE_TAILNET_IP"
+$env:EVE_CORE_DATA_DIR = "$env:USERPROFILE\Documents\DEV\eve\work\eve-core-shadow-data"
 cargo run --release -- init-client dashboard-pc dashboard-pc agents:read
 cargo run --release
 ```
@@ -155,8 +157,9 @@ en silence (D5).
 Skills du seed resynchronisés au complet (25 déc. 2026) : 93 noms réels uniques = 93 dossiers ~/workspace/custom-skills, 0 manquant ; les 2 chaînes descriptives Eve (	ransversal_access, user_invoked_condition) sont des notes, pas des skills. Seed local privé uniquement, jamais artefact partagé/publié : il inclut les noms cargo-fuzz et harness-writing (Trail of Bits, CC BY-SA 4.0, usage privé décision Mathieux 25/12/2026), noms seuls sans aucun contenu Trail of Bits ; ne pas publier/partager un artefact contenant le contenu de ces skills sans re-décision explicite sur la licence.
 
 ```powershell
-$env:EVE_CORE_BIND = "127.0.0.1,100.108.146.3"
-$env:EVE_CORE_DATA_DIR = "C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data"
+$env:EVE_CORE_BIND = "127.0.0.1,$env:EVE_CORE_TAILNET_IP"
+$env:EVE_CORE_ALLOW = "<ip-iphone>,<ip-vm>,$env:EVE_CORE_TAILNET_IP"
+$env:EVE_CORE_DATA_DIR = "$env:USERPROFILE\Documents\DEV\eve\work\eve-core-shadow-data"
 $env:EVE_CORE_REGISTRY_SEED = "eve-core\registry-seed.json"
 cargo run --release -- init-client agent-vm agent-vm agents:read,agents:write
 cargo run --release -- init-client dashboard-pc dashboard-pc agents:read
@@ -200,7 +203,7 @@ plans et mini-cartes sur l'officielle uniquement ; blocked/failed figés.
 ### Adapter CLI (compatible status-agent.sh)
 
 ```powershell
-$env:EVE_CORE_TOKEN_FILE = "...\eve-core-shadow-data\agent-vm.token"
+$env:EVE_CORE_TOKEN_FILE = "<data-dir>\agent-vm.token"
 eve-core agent upsert --name Bob --task "Supervision étape 2" --status running --started-at 2026-12-24T22:00:00+01:00 --progress "40 %" --parent Eve --project eve-core --repo Eve
 eve-core agent set-status --name Bob --status done --progress "99 %"
 eve-core agent command agents.prove_point '{"agent_id":1,"point_id":"2.1","evidence":"cargo test ok"}'
@@ -267,8 +270,8 @@ reconstruit au démarrage, seed VM réimporté en rafraîchissant les métadonn�
   Client Core à créer : kind `agent-vm`, scope `monitor:write` seul.
   Depuis la VM Eve (pas de route directe tailnet), proxy CONNECT opt-in :
   `EVE_VM_AGENT_PROXY=hatch-egress-proxy:3130`,
-  `EVE_VM_AGENT_TARGET=100.108.146.3:2027`, URL
-  `wss://iwindows.tail542617.ts.net:2027/ws` (TLS bout-en-bout, certificat
+  `EVE_VM_AGENT_TARGET=<ip-tailnet-pc>:2027`, URL
+  `wss://<nom-tailnet-pc>.ts.net:2027/ws` (TLS bout-en-bout, certificat
   validé pour ce nom, le proxy ne voit que le CONNECT).
 - Intégration 3.1/3.3 : ne touche pas monitor PC ni dashboard ; les points
   d'intégration partagés sont `AppState.monitor_vm`, le filtre canal
@@ -337,7 +340,7 @@ Procédure sûre, shadow uniquement, prod v5 jamais touchée :
    trop dans la cible : vérifier deux fois que la cible est exactement le
    data dir shadow, jamais un chemin prod v5). Alternative équivalente :
    renommer le data dir courant en `<data>.avant-rollback-<date>` puis
-   recopier le backup. Réappliquer le grant ACL `Le M:(OI)(CI)F` récursif
+   recopier le backup. Réappliquer le grant ACL `<utilisateur>:(OI)(CI)F` récursif
    si le backup vient d'une session SYSTEM. Aucune rotation de token.
 5. **Relancer avec le seed de l'état restauré, pas le seed courant** :
    retour à l'état 51 = `EVE_CORE_REGISTRY_SEED` **absent** (aucun réimport,
@@ -426,7 +429,7 @@ du data_dir shadow, dédupliqués par id avant tout réimport éventuel.
 - **Import historique** au démarrage puis réconciliation à chaque poll
   (métadonnées taille/mtime) : source actuelle
   `C:\ProgramData\Eve\data\chat.jsonl` en lecture seule, ancien
-  `C:\Users\Public\eve-chat\chat.jsonl` seulement en contrôle de
+  `$env:USERPROFILE\eve-chat\chat.jsonl` seulement en contrôle de
   déduplication. Lignes `{id, from, text, ts, type:"msg"}` ; dédup par id,
   hash SHA-256 du contenu, divergence même id comptée et jamais écrasée,
   lignes invalides comptées. Compteurs dans `health.chat.last_import` et

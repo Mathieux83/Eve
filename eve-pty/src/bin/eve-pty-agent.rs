@@ -32,6 +32,7 @@ mod tests {
     }
 }
 
+#[allow(clippy::items_after_test_module)] // main not-unix apres les tests, structure par OS
 #[cfg(not(unix))]
 fn main() -> std::process::ExitCode {
     eprintln!("eve-pty-agent: Unix uniquement (PTY libc) — rien à lancer sur cet OS");
@@ -362,7 +363,7 @@ mod unix {
                 return ExitCode::from(2);
             }
         };
-        let target = config::addr("EVE_PTY_RELAY_ADDR", "100.108.146.3:8768");
+        let target = config::addr("EVE_PTY_RELAY_ADDR", "127.0.0.1:8768");
         let mut backoff = Duration::from_secs(1);
         loop {
             match connect_ws(&target, &token) {

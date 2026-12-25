@@ -258,6 +258,45 @@ pub struct JournalReport {
 /// écraser une cible existante, puis re-vérifie la copie (même sha256).
 /// C'est l'étape « sans perte » avant toute migration SQLite : la source
 /// n'est jamais modifiée. Refuse une cible dans le dossier source.
+/// Chemin absolu resolu sans exiger l existence de la cible : plus profond
+/// ancetre existant canonicalise (liens/jonctions suivis), puis composants
+/// restants appliques lexicalement (. ignore, .. remonte).
+fn resolved_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    };
+    let mut ancestor: &Path = &absolute;
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    while !ancestor.exists() {
+        match ancestor.file_name() {
+            Some(name) => rest.push(name.to_os_string()),
+            None => break,
+        }
+        match ancestor.parent() {
+            Some(parent) => ancestor = parent,
+            None => break,
+        }
+    }
+    let mut resolved = ancestor
+        .canonicalize()
+        .unwrap_or_else(|_| ancestor.to_path_buf());
+    for name in rest.iter().rev() {
+        match Path::new(name).components().next() {
+            Some(Component::ParentDir) => {
+                resolved.pop();
+            }
+            Some(Component::CurDir) | None => {}
+            _ => resolved.push(name),
+        }
+    }
+    resolved
+}
+
 pub fn verify_and_backup_journal(src_dir: &Path, dst_file: &Path) -> Result<JournalReport, String> {
     use sha2::{Digest, Sha256};
     let src = src_dir.join("events.jsonl");
@@ -290,18 +329,36 @@ pub fn verify_and_backup_journal(src_dir: &Path, dst_file: &Path) -> Result<Jour
         ));
     }
     let src_canon = src_dir.canonicalize().map_err(|e| e.to_string())?;
+    // Cible resolue (ancetre canonicalise + reste lexical, .. compris) : la
+    // source, ses sous-dossiers (crees ou non) et toute traversee qui y
+    // retombe sont refuses avant la moindre creation.
+    if resolved_path(dst_file).starts_with(&src_canon) {
+        return Err("sauvegarde refusee dans le dossier source du journal".into());
+    }
     if let Some(parent) = dst_file.parent() {
-        if parent.canonicalize().map(|p| p == src_canon).unwrap_or(false) {
-            return Err("sauvegarde refusée dans le dossier source du journal".into());
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
     }
-    if dst_file.exists() {
-        return Err(format!("sauvegarde refusée, cible existante: {}", dst_file.display()));
-    }
-    if let Some(parent) = dst_file.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(dst_file, &data).map_err(|e| format!("sauvegarde écriture: {e}"))?;
+    // create_new : anti-ecrasement atomique (pas de fenetre exists -> write).
+    use std::io::Write;
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dst_file)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                format!(
+                    "sauvegarde refusee, cible existante: {}",
+                    dst_file.display()
+                )
+            } else {
+                format!("sauvegarde ecriture: {e}")
+            }
+        })?;
+    out.write_all(&data)
+        .map_err(|e| format!("sauvegarde ecriture: {e}"))?;
+    drop(out);
     let copied = std::fs::read(dst_file).map_err(|e| e.to_string())?;
     let after = report(&copied);
     if after != before {
@@ -339,8 +396,52 @@ mod migration_tests {
         assert_eq!((r.events, r.head_seq, r.corrupt_lines), (3, 3, 0));
         assert!(verify_and_backup_journal(&src, &dst).is_err()); // pas d'écrasement
         assert!(verify_and_backup_journal(&src, &src.join("copie.jsonl")).is_err());
-        assert!(SQLITE_WAL_PRAGMAS.iter().any(|p| p.contains("journal_mode=WAL")));
+        assert!(SQLITE_WAL_PRAGMAS
+            .iter()
+            .any(|p| p.contains("journal_mode=WAL")));
         assert!(SQLITE_WAL_SCHEMA.contains("CREATE TABLE IF NOT EXISTS events"));
+    }
+    fn src_valide(tag: &str) -> PathBuf {
+        let src = tmp(tag);
+        let store = JsonlStore::open(src.clone()).unwrap();
+        let mut env = Envelope::new(
+            crate::protocol::Kind::Event,
+            "test.etape9",
+            "sys",
+            "test",
+            serde_json::json!({"i": 1}),
+        );
+        store.append(&mut env).unwrap();
+        drop(store);
+        src
+    }
+    #[test]
+    fn backup_refuse_sous_dossier_source_et_traversee() {
+        let src = src_valide("src-sub");
+        // Sous-dossier existant de la source.
+        let sub = src.join("archive");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert!(verify_and_backup_journal(&src, &sub.join("copie.jsonl")).is_err());
+        assert!(!sub.join("copie.jsonl").exists());
+        // Sous-dossier pas encore cree : refuse avant creation.
+        let deep = src.join("nouveau").join("profond").join("copie.jsonl");
+        assert!(verify_and_backup_journal(&src, &deep).is_err());
+        assert!(!src.join("nouveau").exists());
+        // Traversee .. qui retombe dans la source.
+        let via = src
+            .join("..")
+            .join(src.file_name().unwrap())
+            .join("copie.jsonl");
+        assert!(verify_and_backup_journal(&src, &via).is_err());
+        assert!(!src.join("copie.jsonl").exists());
+    }
+    #[test]
+    fn backup_cible_existante_contenu_preserve() {
+        let src = src_valide("src-keep");
+        let dst = tmp("dst-keep").join("events.backup.jsonl");
+        std::fs::write(&dst, "ancien contenu\n").unwrap();
+        assert!(verify_and_backup_journal(&src, &dst).is_err());
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "ancien contenu\n");
     }
     #[test]
     fn backup_refuse_journal_corrompu() {

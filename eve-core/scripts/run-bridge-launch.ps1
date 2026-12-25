@@ -7,8 +7,8 @@
 # run-shadow\bridge.stop. Rollback : arreter le pont + Eve Core
 # shadow, v5 intacte.
 param(
-  [string]$DataDir = 'C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data',
-  [string]$BridgeExe = 'C:\Users\Le M.IWINDOWS\Documents\DEV\eve\worktrees\mix-tauri-console\eve-core\target\release\eve-session-bridge.exe'
+  [string]$DataDir = "$env:USERPROFILE\Documents\DEV\eve\work\eve-core-shadow-data",
+  [string]$BridgeExe = (Join-Path (Split-Path (Split-Path $PSScriptRoot)) "eve-core\target\release\eve-session-bridge.exe")
 )
 $ErrorActionPreference = 'Continue'
 $dir = Join-Path $DataDir 'run-shadow'

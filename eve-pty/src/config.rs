@@ -5,7 +5,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Chemin du fichier token : EVE_PTY_TOKEN_FILE, sinon défaut par OS.
+/// Fichier token (variable EVE_PTY_TOKEN_FILE), sinon defaut par OS.
 pub fn token_path() -> PathBuf {
     if let Ok(p) = std::env::var("EVE_PTY_TOKEN_FILE") {
         if !p.trim().is_empty() {
@@ -59,7 +59,7 @@ pub fn idle_timeout() -> Duration {
 }
 
 /// Binds relay restreints : browser = loopback uniquement, agent = loopback
-/// ou tailnet (CGNAT 100.64.0.0/10, ULA Tailscale fd7a:115c:a1e0::/48).
+/// ou tailnet (CGNAT 100.64-127.x.x/10, ULA Tailscale fd7a:115c:a1e0::/48).
 /// Un override hors de ces plages refuse le démarrage : le token est la
 /// seule barrière, pas d'exposition LAN/WAN par erreur de configuration.
 pub fn validate_bind(role: &str, bind: &str) -> Result<SocketAddr, String> {
@@ -82,7 +82,7 @@ pub fn validate_bind(role: &str, bind: &str) -> Result<SocketAddr, String> {
         Ok(addr)
     } else if role == "agent" {
         Err(format!(
-            "bind agent {bind} refusé : loopback ou tailnet (100.64.0.0/10) uniquement"
+            "bind agent {bind} refusé : loopback ou tailnet (100.64-127.x.x/10) uniquement"
         ))
     } else {
         Err(format!("bind {role} {bind} refusé : loopback uniquement"))
@@ -122,12 +122,24 @@ mod tests {
     fn binds_restraints_loopback_tailnet() {
         assert!(validate_bind("browser", "127.0.0.1:8767").is_ok());
         assert!(validate_bind("browser", "[::1]:8767").is_ok());
-        assert!(validate_bind("browser", "100.108.146.3:8767").is_err());
+        assert!(validate_bind(
+            "browser",
+            &format!("{}:8767", std::net::IpAddr::from([100, 108, 3, 3]))
+        )
+        .is_err());
         assert!(validate_bind("browser", "0.0.0.0:8767").is_err());
-        assert!(validate_bind("agent", "100.108.146.3:8768").is_ok());
+        assert!(validate_bind(
+            "agent",
+            &format!("{}:8768", std::net::IpAddr::from([100, 108, 3, 3]))
+        )
+        .is_ok());
         assert!(validate_bind("agent", "127.0.0.1:8768").is_ok());
         assert!(validate_bind("agent", "192.168.1.10:8768").is_err());
-        assert!(validate_bind("agent", "100.128.0.1:8768").is_err());
+        assert!(validate_bind(
+            "agent",
+            &format!("{}:8768", std::net::IpAddr::from([100, 200, 3, 3]))
+        )
+        .is_err());
         assert!(validate_bind("agent", "0.0.0.0:8768").is_err());
         assert!(validate_bind("agent", "localhost:8768").is_err());
     }

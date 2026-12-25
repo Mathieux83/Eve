@@ -4,8 +4,8 @@
 # Aucun jeton affiché. Production v5 jamais écrite.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Net.Http
-$wt = 'C:\Users\Le M.IWINDOWS\Documents\DEV\eve\worktrees\eve-core'
-$work = 'C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work'
+$wt = Split-Path (Split-Path $PSScriptRoot)
+$work = Join-Path $env:USERPROFILE "Documents\DEV\eve\work"
 $data = "$work\eve-core-etape2-data"
 $results = [ordered]@{}
 function Check($name, $cond, $detail) {
@@ -30,7 +30,7 @@ function Count4625 {
 $prodBefore = ProdPids
 $results['prod_before'] = $prodBefore
 $results['4625_type2_before'] = Count4625
-$prodStatus = 'C:\Users\Public\eve-chat\status.json'
+$prodStatus = "$env:USERPROFILE\eve-chat\status.json"
 $prodHashBefore = if (Test-Path $prodStatus) { (Get-FileHash $prodStatus -Algorithm SHA256).Hash } else { $null }
 
 Set-Location "$wt\eve-core"
@@ -42,7 +42,10 @@ $probe = "$wt\eve-core\target\release\examples\registry-probe.exe"
 if (Test-Path $data) { Remove-Item -LiteralPath $data -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $data | Out-Null
 $env:EVE_CORE_DATA_DIR = $data
-$env:EVE_CORE_BIND = '127.0.0.1,100.108.146.3'
+$tailnetIp = $env:EVE_CORE_TAILNET_IP
+if (-not $tailnetIp) { throw "EVE_CORE_TAILNET_IP requis (IP tailnet reelle du PC, jamais en dur)" }
+if (-not $env:EVE_CORE_ALLOW) { $env:EVE_CORE_ALLOW = $tailnetIp }
+$env:EVE_CORE_BIND = "127.0.0.1,${tailnetIp}"
 $env:EVE_CORE_PORT = '2027'
 $env:EVE_CORE_REGISTRY_SEED = "$wt\eve-core\registry-seed.json"
 $env:EVE_CORE_ORIGINS = 'tauri://localhost,http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:5174'
@@ -73,7 +76,7 @@ function Req($method, $url, $token, $body) {
     return @{ status = [int]$resp.StatusCode; body = ($text | ConvertFrom-Json -ErrorAction SilentlyContinue) }
 }
 $base = 'http://127.0.0.1:2027'
-$tail = 'http://100.108.146.3:2027'
+$tail = "http://${tailnetIp}:2027"
 $health = $null
 foreach ($i in 1..40) {
     try { $health = Req 'GET' "$base/api/v1/health" $tokRead $null; if ($health.status -eq 200) { break } } catch {}
@@ -147,7 +150,7 @@ $r = Req 'POST' "$tail/api/v1/agents/commands" $tokWrite @{ type = 'agents.set_j
 Check 'tailnet_write_refused' ($r.status -eq 403 -and $r.body.details.reason -eq 'write_loopback_only_tls_pending') "status=$($r.status) reason=$($r.body.details.reason)"
 $r = Req 'GET' "$tail/api/v1/agents/1" $tokRead $null
 Check 'tailnet_read_scoped' ($r.status -eq 200 -and $r.body.name -eq 'Bob') "status=$($r.status)"
-$env:EVE_CORE_URL = 'http://100.108.146.3:2027'
+$env:EVE_CORE_URL = "http://${tailnetIp}:2027"
 $ErrorActionPreference = 'Continue'
 $cliOut = & $exe agent list 2>&1
 $cliExit = $LASTEXITCODE

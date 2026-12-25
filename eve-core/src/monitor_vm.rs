@@ -490,7 +490,7 @@ impl VmCollector {
             }
             if let Some(d) = disk_snapshot(&mount) {
                 // Dédup bind-mounts même fs : chemin le plus court gagne
-                // (/home/hatch plutôt que /run/hatch/resume).
+                // (/home/<utilisateur> plutôt que /run/<vm>/resume).
                 match out
                     .iter_mut()
                     .find(|e| e.total_bytes == d.total_bytes && e.used_bytes == d.used_bytes)
@@ -798,14 +798,14 @@ mod tests {
     #[test]
     fn mounts_reels_seulement() {
         let mounts = parse_mounts(include_str!("../tests/fixtures/monitor_vm/mounts"));
-        assert_eq!(mounts, vec!["/".to_string(), "/home/hatch".to_string()]);
+        assert_eq!(mounts, vec!["/".to_string(), "/mnt/donnees".to_string()]);
     }
 
     #[test]
     fn publish_gate_kind_scope_tls() {
         let mon = VmMonitor::new();
         let loopback: SocketAddr = "127.0.0.1:1234".parse().unwrap();
-        let remote: SocketAddr = "100.81.239.8:1234".parse().unwrap();
+        let remote: SocketAddr = std::net::SocketAddr::from(([100, 100, 1, 1], 1234));
         // iPhone read-only : 403 même avec un payload valide.
         let e = mon
             .publish(

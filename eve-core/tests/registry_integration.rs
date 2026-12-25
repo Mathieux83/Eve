@@ -405,7 +405,7 @@ async fn write_gate_tailnet_refuse_sans_certificat() {
         kind: "agent-vm".into(),
         scopes: vec!["agents:read".into(), "agents:write".into()],
     };
-    let tailnet_peer: std::net::SocketAddr = "100.81.239.8:40000".parse().unwrap();
+    let tailnet_peer: std::net::SocketAddr = std::net::SocketAddr::from(([100, 100, 1, 1], 40000));
     let err = f
         .state
         .write_gate(&principal, tailnet_peer, "agents.assign")

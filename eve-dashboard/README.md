@@ -41,7 +41,8 @@ exe Tauri v2, étape Prototype du plan du 24 décembre 2026
   typing, envoi confirmé par `send_ok` (le serveur ne rediffuse pas
   l'écho à l'émetteur), reconnexion automatique backoff 1 s → 10 s,
   aucun renvoi automatique. Cible : `EVE_CONSOLE_WS_HOST` si posé, sinon
-  `127.0.0.1:8765` puis l'IP tailnet du PC (bind production).
+  `127.0.0.1:8765` puis la cible tailnet injectee au build
+  (`EVE_CHAT_WS_HOST`, bind production).
 - Sections encore mock derrière le seam : Monitoring, Plans, Panneau et
   l'historique Eve Run du template, étiquetage fictif conservé.
 - Sécurité : CSP stricte sans aucune connexion WebSocket depuis la
@@ -57,6 +58,12 @@ npm test            # seam/mappings (node --test)
 npm run build       # tsc + vite build
 cargo test --manifest-path src-tauri/Cargo.toml
 npx tauri build --no-bundle   # exe portable seul, sans installeur
+# Exe reel (profil vierge connecte) : nom/IP tailnet injectes au build,
+# jamais en dur dans le depot (assainissement). Sans elles, repli loopback.
+$env:EVE_CORE_HOST = "<nom-tailnet-pc>.ts.net"   # WSS Core 2027 (Rust)
+$env:VITE_EVE_CORE_HOST = $env:EVE_CORE_HOST        # defaut dev frontend
+$env:EVE_CHAT_WS_HOST = "<ip-tailnet-pc>"          # cible chat v5 8765 (Rust)
+npx tauri build --no-bundle
 ```
 
 Batterie réelle 1.3+1.4 (relay + agent PTY, executor v5, serveur Eve

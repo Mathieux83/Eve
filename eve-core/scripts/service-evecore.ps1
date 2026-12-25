@@ -54,7 +54,7 @@ if ($Check) {
 '                aucun Users/Everyone/Authenticated Users'
 'Reseau        : bind 127.0.0.1 + IP tailnet PC, port 2027, TLS requis sur tailnet (D2)'
 'Pare-feu      : programme exact, TCP 2027, remoteip = pairs /32 documentes'
-'                (iPhone, VM, PC - voir config DEFAULT_ALLOW), jamais LAN/public'
+'                (iPhone, VM, PC declares par EVE_CORE_ALLOW), jamais LAN/public'
 'Pont session  : eve-session-bridge reste en session utilisateur (UI, coffre'
 '                interactif gh, Eve Run visible), jamais dans le service,'
 '                aucun schtasks de lancement'
@@ -67,7 +67,7 @@ if ($Check) {
 'sc.exe failureflag EveCore 1'
 "icacls `"$DataDir`" /inheritance:r /grant:r `"NT SERVICE\EveCore:(OI)(CI)M`" `"SYSTEM:(OI)(CI)F`" /remove:g Users Everyone `"Authenticated Users`""
 "netsh advfirewall firewall add rule name=`"EveCore 2027 tailnet`" dir=in action=allow program=`"$BinPath`" protocol=TCP localport=2027 remoteip=<pairs /32> profile=any"
-'reg add HKLM\SYSTEM\CurrentControlSet\Services\EveCore\Environment (EVE_CORE_BIND, EVE_CORE_DATA_DIR, EVE_CORE_TLS_CERT/KEY par chemin)'
+'reg add HKLM\SYSTEM\CurrentControlSet\Services\EveCore\Environment (EVE_CORE_BIND, EVE_CORE_ALLOW, EVE_CORE_DATA_DIR, EVE_CORE_TLS_CERT/KEY par chemin)'
 'sc.exe start EveCore   # seulement apres porte sante shadow + go Mathieux'
 ''
 'Desinstallation preparee : sc stop, delete regle pare-feu, sc delete,'

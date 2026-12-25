@@ -298,7 +298,7 @@ mod tests {
             "ws://localhost:2027/ws",
             "ws://LOCALHOST/ws",
             "ws://[::1]:2027/ws",
-            "wss://iwindows.tail542617.ts.net:2027/ws",
+            "wss://pc.exemple.ts.net:2027/ws",
             "wss://127.0.0.1:2027/ws",
         ] {
             assert!(parse_agent_url(ok).is_ok(), "{ok}");
@@ -333,21 +333,22 @@ mod tests {
         assert_eq!(connect_target(&u, None).unwrap(), "127.0.0.1:80");
         let u = parse_agent_url("wss://core.example:2027/ws").unwrap();
         assert_eq!(connect_target(&u, None).unwrap(), "core.example:2027");
+        let fictive = std::net::IpAddr::from([100, 108, 3, 3]);
         assert_eq!(
-            connect_target(&u, Some("100.108.146.3:2027")).unwrap(),
-            "100.108.146.3:2027"
+            connect_target(&u, Some(&format!("{fictive}:2027"))).unwrap(),
+            format!("{fictive}:2027")
         );
         for ko in [
-            "100.108.146.3",
-            "100.108.146.3:2027\r\nInjected: x",
-            "a b:2027",
-            "user@host:2027",
-            "host:2027/path",
-            "host:0",
-            ":2027",
+            format!("{fictive}"),
+            format!("{fictive}:2027\r\nInjected: x"),
+            "a b:2027".to_string(),
+            "user@host:2027".to_string(),
+            "host:2027/path".to_string(),
+            "host:0".to_string(),
+            ":2027".to_string(),
         ] {
-            assert!(connect_target(&u, Some(ko)).is_err(), "{ko:?}");
-            assert!(validate_host_port(ko).is_err(), "{ko:?}");
+            assert!(connect_target(&u, Some(&ko)).is_err(), "{ko:?}");
+            assert!(validate_host_port(&ko).is_err(), "{ko:?}");
         }
         assert_eq!(
             validate_host_port("hatch-egress-proxy:3130").unwrap(),

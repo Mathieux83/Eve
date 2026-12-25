@@ -1389,7 +1389,7 @@ mod tests {
             "curl -H \"Authorization: <redacted>\""
         );
         assert_eq!(
-            redact("gh auth token ghp_1234567890abcdef"),
+            redact(&format!("gh auth token ghp_{}", "a".repeat(20))),
             "gh auth token <redacted>"
         );
         assert_eq!(
@@ -1444,7 +1444,7 @@ mod tests {
         );
         assert_eq!(read_gate(&iphone).unwrap_err().code, "forbidden_scope");
         assert_eq!(read_gate(&none).unwrap_err().code, "forbidden_scope");
-        let tailnet: SocketAddr = "100.81.239.8:40000".parse().unwrap();
+        let tailnet: SocketAddr = std::net::SocketAddr::from(([100, 100, 1, 1], 40000));
         assert_eq!(
             write_gate(&vm, tailnet, false).unwrap_err().details["reason"],
             "write_loopback_only_tls_pending"

@@ -11,7 +11,7 @@ Navigateur (dashboard, xterm.js)
    ▼
 eve-pty-relay   (PC Windows)     valide auth + chaque frame, forward, ne loggue rien
    ▲
-   │  ws://100.108.146.3:8768    (listener « agent », IP tailnet du PC)
+   │  ws://<ip-tailnet-pc>:8768 (EVE_PTY_AGENT_BIND / EVE_PTY_RELAY_ADDR)    (listener « agent », IP tailnet du PC)
    │  connexion sortante VM -> PC via le proxy Tailscale (route eve-bridge)
 eve-pty-agent   (VM Linux)       PTY réel (openpty/fork/setsid), bash -i
 ```
@@ -47,7 +47,7 @@ eve-pty-agent   (VM Linux)       PTY réel (openpty/fork/setsid), bash -i
 - Origin navigateur, si présent : uniquement `http://127.0.0.1:5173` ou
   `http://localhost:5173` ; header non-UTF8 refusé.
 - Binds restreints même en override : browser loopback uniquement, agent
-  loopback ou tailnet (100.64.0.0/10) ; hors plage = refus de démarrer.
+  loopback ou tailnet (100.64-127.x.x/10) ; hors plage = refus de démarrer.
 - Frames texte JSON ≤ 65 536 octets (limite WebSocket + validation),
   types bornés par direction, base64 validé, dimensions 20–300 × 5–100.
 - Le shell agent tourne avec un environnement nettoyé (HOME, USER, LOGNAME,
@@ -62,8 +62,8 @@ eve-pty-agent   (VM Linux)       PTY réel (openpty/fork/setsid), bash -i
 |---|---|---|
 | `EVE_PTY_TOKEN_FILE` | selon OS (ci-dessus) | fichier token |
 | `EVE_PTY_BROWSER_BIND` | `127.0.0.1:8767` | écoute browser (relay) |
-| `EVE_PTY_AGENT_BIND` | `100.108.146.3:8768` | écoute agent (relay) |
-| `EVE_PTY_RELAY_ADDR` | `100.108.146.3:8768` | cible relay (agent) |
+| `EVE_PTY_AGENT_BIND` | `<ip-tailnet-pc>:8768` | écoute agent (relay) |
+| `EVE_PTY_RELAY_ADDR` | `<ip-tailnet-pc>:8768` | cible relay (agent) |
 | `EVE_PTY_IDLE_TIMEOUT_SECS` | `900` | idle timeout (tests) |
 | `EVE_PTY_HANDSHAKE_TIMEOUT_MS` | `5000` | deadline handshake+auth relay (tests) |
 | `EVE_PTY_DIRECT` | — | `1` = sans proxy (tests locaux agent) |

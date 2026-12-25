@@ -2,11 +2,14 @@
 # refus auth, compteurs v5/Core, latence push, puis rollback (arret Core seul).
 # Aucun token affiche. Production v5 jamais ecrite ni fermee.
 $ErrorActionPreference = "Continue"
-$wt = "C:\Users\Le M.IWINDOWS\Documents\DEV\eve\worktrees\eve-core"
-$data = "C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data"
+$wt = Split-Path (Split-Path $PSScriptRoot)
+$data = Join-Path $env:USERPROFILE "Documents\DEV\eve\work\eve-core-shadow-data"
 $exe = "$wt\eve-core\target\debug\eve-core.exe"
 $probe = "$wt\eve-core\target\debug\examples\probe.exe"
-$env:EVE_CORE_BIND = "127.0.0.1,100.108.146.3"
+$tailnetIp = $env:EVE_CORE_TAILNET_IP
+if (-not $tailnetIp) { throw "EVE_CORE_TAILNET_IP requis (IP tailnet reelle du PC, jamais en dur)" }
+if (-not $env:EVE_CORE_ALLOW) { $env:EVE_CORE_ALLOW = $tailnetIp }
+$env:EVE_CORE_BIND = "127.0.0.1,${tailnetIp}"
 $env:EVE_CORE_PORT = "2027"
 $env:EVE_CORE_DATA_DIR = $data
 $env:EVE_CORE_HEARTBEAT_MS = "200"
@@ -51,7 +54,7 @@ try {
     Write-Output "REFUS_MAUVAIS_TOKEN $(HttpCode 'http://127.0.0.1:2027/api/v1/health' 'mauvais-jeton' $null)"
     Write-Output "REFUS_SCOPE $(HttpCode 'http://127.0.0.1:2027/api/v1/shadow/overview' $tokVide $null)"
     Write-Output "REFUS_ORIGINE $(HttpCode 'http://127.0.0.1:2027/api/v1/health' $tokDash 'https://evil.example')"
-    Write-Output "HEALTH_TAILNET $(HttpCode 'http://100.108.146.3:2027/api/v1/health' $tokDash $null)"
+    Write-Output "HEALTH_TAILNET $(HttpCode "http://${tailnetIp}:2027/api/v1/health" $tokDash $null)"
 
     # Compteurs directs v5 vs Core (lecture seule des deux cotes)
     $j = Get-Content "C:\ProgramData\Eve\data\status.json" -Raw | ConvertFrom-Json
@@ -63,7 +66,7 @@ try {
         blocked = @($j.agents | Where-Object status -eq "blocked").Count
         ssh_sessions = @($j.agents | Where-Object kind -eq "ssh").Count
         chat_messages = (Get-Content "C:\ProgramData\Eve\data\chat.jsonl" | Measure-Object -Line).Lines
-        commands_total = (Get-Content "C:\Users\Public\eve-chat\commands.jsonl" | Measure-Object -Line).Lines
+        commands_total = (Get-Content "$env:USERPROFILE\eve-chat\commands.jsonl" | Measure-Object -Line).Lines
     }
     $null = HttpCode "http://127.0.0.1:2027/api/v1/shadow/overview" $tokDash $null
     $overview = Get-Content "$env:TEMP\eve-core-http.json" -Raw | ConvertFrom-Json
@@ -76,7 +79,7 @@ try {
     Write-Output "SNAPSHOT agents=$(@($snap.agents).Count) source=$($snap.source)"
 
     Write-Output "PROBE_LOOPBACK $(& $probe 'ws://127.0.0.1:2027/ws' "$data\dashboard-pc.token" dashboard-pc 3)"
-    Write-Output "PROBE_TAILNET $(& $probe 'ws://100.108.146.3:2027/ws' "$data\iphone.token" iphone 2)"
+    Write-Output "PROBE_TAILNET $(& $probe "ws://${tailnetIp}:2027/ws" "$data\iphone.token" iphone 2)"
     Write-Output "IPHONE_PEER $(tailscale status | Select-String iphone)"
 } finally {
     # Rollback : arret Core seul, rien d'autre.

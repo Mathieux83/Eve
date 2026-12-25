@@ -14,7 +14,7 @@ param(
   [switch]$Check,
   [switch]$RehearseRollback,
   [switch]$Apply,
-  [string]$DataDir = 'C:\Users\Le M.IWINDOWS\Documents\DEV\eve\work\eve-core-shadow-data',
+  [string]$DataDir = "$env:USERPROFILE\Documents\DEV\eve\work\eve-core-shadow-data",
   [string]$V5Dir = 'C:\Users\Public\eve-chat'
 )
 $ErrorActionPreference = 'Continue'

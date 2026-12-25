@@ -9,7 +9,9 @@ import {
   mergeChatMessages,
   publishCoreChatState,
   reduceCoreChat,
+  getCoreChatTransport,
   registerCoreChatTransport,
+  sendCoreChatCommand,
   subscribeCoreChat,
   validateChatAttachment,
   type CoreChatMessage,
@@ -123,7 +125,7 @@ test('commande chat : id stable réutilisable, canal et auteur jamais dans le pa
 });
 
 test('API pagination before_id et base HTTPS dérivée du WSS', async () => {
-  assert.equal(apiBaseFromWsUrl('wss://iwindows.tail542617.ts.net:2027/ws'), 'https://iwindows.tail542617.ts.net:2027');
+  assert.equal(apiBaseFromWsUrl('wss://pc.exemple.ts.net:2027/ws'), 'https://pc.exemple.ts.net:2027');
   assert.equal(apiBaseFromWsUrl('ws://127.0.0.1:2027/ws'), 'http://127.0.0.1:2027');
   const seen: Array<{ url: string; auth: string | null }> = [];
   const unregister = registerCoreChatTransport({
@@ -155,4 +157,35 @@ test('store chat publié sans connexion supplémentaire', () => {
   off();
   publishCoreChatState(initialCoreChatState);
   assert.deepEqual(seen, [1]);
+});
+
+test("transport pile navigation : demontage section restaure envoi chat sidebar", () => {
+  const sent: string[] = [];
+  const mk = (name: string) => ({
+    clientId: name, apiBase: "https://" + name + ".test:2027", token: name,
+    sendCommand: () => { sent.push(name); return true; },
+  });
+  const offSidebar = registerCoreChatTransport(mk("sidebar"));
+  const offSection = registerCoreChatTransport(mk("section"));
+  offSection();
+  assert.equal(getCoreChatTransport()?.clientId, "sidebar");
+  assert.equal(sendCoreChatCommand("chat.post", { text: "x" }, "cmd-pile-1"), true);
+  assert.deepEqual(sent, ["sidebar"]);
+  offSidebar();
+  assert.equal(getCoreChatTransport(), null);
+  assert.equal(sendCoreChatCommand("chat.post", { text: "x" }, "cmd-pile-2"), false);
+});
+test("transport pile navigation : demontage sidebar d abord garde envoi section", () => {
+  const sent: string[] = [];
+  const mk = (name: string) => ({
+    clientId: name, apiBase: "https://" + name + ".test:2027", token: name,
+    sendCommand: () => { sent.push(name); return true; },
+  });
+  const offSidebar = registerCoreChatTransport(mk("sidebar"));
+  const offSection = registerCoreChatTransport(mk("section"));
+  offSidebar();
+  assert.equal(sendCoreChatCommand("chat.post", { text: "x" }, "cmd-pile-3"), true);
+  assert.deepEqual(sent, ["section"]);
+  offSection();
+  assert.equal(getCoreChatTransport(), null);
 });

@@ -41,22 +41,43 @@ pub fn from_eve(from: &str, user: &str) -> bool {
     !from.is_empty() && from != "system" && from != user && from != "user"
 }
 
-/// Cibles du serveur chat : surcharge `EVE_CONSOLE_WS_HOST` (config v5)
-/// sinon loopback d'abord, puis l'IP tailnet du PC où le serveur écoute
-/// en production (bind tailnet uniquement, relevé le 24 déc. 2026).
-pub fn chat_hosts(env: Option<&str>) -> Vec<String> {
-    if let Some(raw) = env.map(str::trim).filter(|s| !s.is_empty()) {
+/// Cibles du serveur chat : surcharge runtime EVE_CONSOLE_WS_HOST /
+/// EVE_CHAT_WS_HOST, sinon loopback d abord puis la cible tailnet injectee
+/// au build (EVE_CHAT_WS_HOST, jamais en dur dans le depot) si presente :
+/// le serveur de production ecoute sur le tailnet uniquement.
+const BUILD_CHAT_WS_HOST: Option<&str> = option_env!("EVE_CHAT_WS_HOST");
+
+pub fn chat_hosts(env: Option<&str>, build_host: Option<&str>) -> Vec<String> {
+    let normalize = |raw: &str| -> Option<String> {
         let host = raw
+            .trim()
             .strip_prefix("ws://")
-            .or_else(|| raw.strip_prefix("http://"))
-            .unwrap_or(raw)
-            .trim_end_matches('/');
-        if host.contains(':') {
-            return vec![host.to_string()];
+            .or_else(|| raw.trim().strip_prefix("http://"))
+            .unwrap_or(raw.trim())
+            .trim_end_matches("/");
+        let valid = !host.is_empty()
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == ':');
+        if !valid {
+            return None;
         }
-        return vec![format!("{host}:8765")];
+        Some(if host.contains(":") {
+            host.to_string()
+        } else {
+            format!("{host}:8765")
+        })
+    };
+    if let Some(host) = env.and_then(normalize) {
+        return vec![host];
     }
-    vec!["127.0.0.1:8765".into(), "100.108.146.3:8765".into()]
+    let mut hosts = vec!["127.0.0.1:8765".to_string()];
+    if let Some(host) = build_host.and_then(normalize) {
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    hosts
 }
 
 #[derive(Clone, Serialize)]
@@ -328,6 +349,7 @@ pub(crate) fn run_chat(app: &ChatEmit, generation: u64, rx: Receiver<ChatCmd>) {
                 .ok()
                 .or_else(|| std::env::var("EVE_CHAT_WS_HOST").ok())
                 .as_deref(),
+            BUILD_CHAT_WS_HOST,
         );
         let mut connected = None;
         for host in &hosts {
@@ -501,14 +523,23 @@ mod tests {
 
     #[test]
     fn cibles_chat_loopback_puis_tailnet() {
+        // Sans build ni env : loopback seul. Cible tailnet fictive injectee.
+        assert_eq!(chat_hosts(None, None), vec!["127.0.0.1:8765"]);
         assert_eq!(
-            chat_hosts(None),
-            vec!["127.0.0.1:8765", "100.108.146.3:8765"]
+            chat_hosts(None, Some("192.0.2.10")),
+            vec!["127.0.0.1:8765", "192.0.2.10:8765"]
         );
-        assert_eq!(chat_hosts(Some("192.0.2.10")), vec!["192.0.2.10:8765"]);
         assert_eq!(
-            chat_hosts(Some("ws://192.0.2.10:9000/")),
+            chat_hosts(Some("192.0.2.10"), None),
+            vec!["192.0.2.10:8765"]
+        );
+        assert_eq!(
+            chat_hosts(Some("ws://192.0.2.10:9000/"), None),
             vec!["192.0.2.10:9000"]
+        );
+        assert_eq!(
+            chat_hosts(Some("hote/invalide"), Some("192.0.2.10")),
+            vec!["127.0.0.1:8765", "192.0.2.10:8765"]
         );
     }
 

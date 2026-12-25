@@ -337,10 +337,19 @@ export interface CoreChatTransport {
 }
 
 let transport: CoreChatTransport | null = null;
+// Pile restaurable (meme patron que run/pty) : sidebar + section montent
+// chacune leur connexion monitor ; le demontage de la derniere restaure
+// le transport de l autre au lieu de degrader l envoi chat.
+const transportStack: CoreChatTransport[] = [];
 
 export function registerCoreChatTransport(next: CoreChatTransport): () => void {
+  transportStack.push(next);
   transport = next;
-  return () => { if (transport === next) transport = null; };
+  return () => {
+    const index = transportStack.indexOf(next);
+    if (index >= 0) transportStack.splice(index, 1);
+    transport = transportStack[transportStack.length - 1] ?? null;
+  };
 }
 export function getCoreChatTransport(): CoreChatTransport | null {
   return transport;

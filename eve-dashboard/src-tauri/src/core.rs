@@ -17,12 +17,13 @@ use std::path::{Path, PathBuf};
 
 use crate::read_token_file;
 
-/// Défaut : shadow Eve Core en TLS sur le nom tailnet (certificat
-/// Tailscale), port 2027, chemin `/ws`.
-pub const DEFAULT_CORE_URL: &str = "wss://iwindows.tail542617.ts.net:2027/ws";
+/// Nom tailnet du PC injecte au build (EVE_CORE_HOST), jamais en dur dans
+/// le depot. Sans lui, repli loopback (shadow local sans certificat).
+const BUILD_CORE_HOST: Option<&str> = option_env!("EVE_CORE_HOST");
+
 const CLIENT_ID: &str = "dashboard-pc";
-/// Dossier de données Eve Core cible (service, D1) : prioritaire sur le
-/// shadow dès qu'un jeton y existe.
+/// Dossier de donnees Eve Core cible (service, D1) : prioritaire sur le
+/// shadow des qu un jeton y existe.
 const PROGRAM_DATA_CORE_DIR: &str = r"C:\ProgramData\Eve\core";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -32,19 +33,43 @@ pub struct CoreConfig {
     pub token: String,
 }
 
-/// URL Core : surcharge `EVE_CORE_URL` acceptée uniquement vers le nom
-/// tailnet en WSS ou le loopback (dev), sinon défaut — le jeton ne doit
-/// jamais partir vers un hôte arbitraire.
-pub fn core_url(env: Option<&str>) -> String {
-    match env.map(str::trim).filter(|u| !u.is_empty()) {
-        Some(url)
-            if url.starts_with("wss://iwindows.tail542617.ts.net:2027")
-                || url.starts_with("ws://127.0.0.1:")
-                || url.starts_with("wss://127.0.0.1:") =>
-        {
-            url.to_string()
+fn valid_tailnet_host(host: &str) -> bool {
+    host.ends_with(".ts.net")
+        && host.len() > ".ts.net".len()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        && !host.starts_with(".")
+        && !host.contains("..")
+}
+
+pub fn default_core_url(build_host: Option<&str>) -> String {
+    match build_host.map(str::trim).filter(|h| valid_tailnet_host(h)) {
+        Some(host) => format!("wss://{host}:2027/ws"),
+        None => "ws://127.0.0.1:2027/ws".to_string(),
+    }
+}
+
+/// URL Core : surcharge EVE_CORE_URL acceptee uniquement vers un nom
+/// tailnet en WSS port 2027 ou le loopback (dev), sinon defaut build
+/// le jeton ne doit jamais partir vers un hote arbitraire.
+pub fn core_url(env: Option<&str>, build_host: Option<&str>) -> String {
+    let valid_override = |url: &str| -> bool {
+        if url.starts_with("ws://127.0.0.1:") || url.starts_with("wss://127.0.0.1:") {
+            return true;
         }
-        _ => DEFAULT_CORE_URL.to_string(),
+        let Some(rest) = url.strip_prefix("wss://") else {
+            return false;
+        };
+        let host_port = rest.split("/").next().unwrap_or("");
+        match host_port.rsplit_once(":") {
+            Some((host, "2027")) => valid_tailnet_host(host),
+            _ => false,
+        }
+    };
+    match env.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(url) if valid_override(url) => url.to_string(),
+        _ => default_core_url(build_host),
     }
 }
 
@@ -107,7 +132,10 @@ pub fn core_config() -> Result<CoreConfig, String> {
         std::env::var("USERPROFILE").ok().as_deref(),
         Path::new(PROGRAM_DATA_CORE_DIR),
     );
-    let url = core_url(std::env::var("EVE_CORE_URL").ok().as_deref());
+    let url = core_url(
+        std::env::var("EVE_CORE_URL").ok().as_deref(),
+        BUILD_CORE_HOST,
+    );
     let result = load_core_config(&candidates, &url);
     log_provisioning(&result);
     result
@@ -157,8 +185,9 @@ mod tests {
         let dir = temp_dir("present");
         let token_file = dir.join("dashboard-pc.token");
         std::fs::write(&token_file, "jeton-fichier\n").expect("écriture jeton test");
-        let config = load_core_config(&[token_file], &core_url(None)).expect("config chargée");
-        assert_eq!(config.url, "wss://iwindows.tail542617.ts.net:2027/ws");
+        let config = load_core_config(&[token_file], &core_url(None, Some("pc.exemple.ts.net")))
+            .expect("config chargée");
+        assert_eq!(config.url, "wss://pc.exemple.ts.net:2027/ws");
         assert_eq!(config.client_id, "dashboard-pc");
         assert_eq!(config.token, "jeton-fichier");
         let _ = std::fs::remove_dir_all(&dir);
@@ -168,7 +197,7 @@ mod tests {
     fn fichier_absent_etat_honnete_sans_jeton_cree() {
         let dir = temp_dir("absent");
         let missing = dir.join("dashboard-pc.token");
-        let err = load_core_config(std::slice::from_ref(&missing), DEFAULT_CORE_URL)
+        let err = load_core_config(std::slice::from_ref(&missing), &default_core_url(None))
             .expect_err("absence refusée");
         assert!(err.contains("dashboard-pc.token absent"), "{err}");
         assert!(err.contains(&missing.display().to_string()), "{err}");
@@ -181,7 +210,7 @@ mod tests {
         let candidates = token_candidates(
             Some(r"D:\jeton.token"),
             Some(r"D:\core-data"),
-            Some(r"C:\Users\Test"),
+            Some(r"D:\profil-test"),
             Path::new(r"C:\ProgramData\Eve\core"),
         );
         assert_eq!(
@@ -191,7 +220,7 @@ mod tests {
                 PathBuf::from(r"D:\core-data\dashboard-pc.token"),
                 PathBuf::from(r"C:\ProgramData\Eve\core\dashboard-pc.token"),
                 PathBuf::from(
-                    r"C:\Users\Test\Documents\DEV\eve\work\eve-core-shadow-data\dashboard-pc.token"
+                    r"D:\profil-test\Documents\DEV\eve\work\eve-core-shadow-data\dashboard-pc.token"
                 ),
             ]
         );
@@ -199,13 +228,19 @@ mod tests {
 
     #[test]
     fn url_surcharge_refusee_hors_tailnet_et_loopback() {
-        assert_eq!(core_url(None), DEFAULT_CORE_URL);
+        let build = Some("pc.exemple.ts.net");
+        assert_eq!(core_url(None, build), "wss://pc.exemple.ts.net:2027/ws");
+        assert_eq!(core_url(None, None), "ws://127.0.0.1:2027/ws");
         assert_eq!(
-            core_url(Some("wss://evil.example:2027/ws")),
-            DEFAULT_CORE_URL
+            core_url(Some("wss://evil.example:2027/ws"), build),
+            "wss://pc.exemple.ts.net:2027/ws"
         );
         assert_eq!(
-            core_url(Some("ws://127.0.0.1:2027/ws")),
+            core_url(Some("wss://autre.exemple.ts.net:9999/ws"), build),
+            "wss://pc.exemple.ts.net:2027/ws"
+        );
+        assert_eq!(
+            core_url(Some("ws://127.0.0.1:2027/ws"), build),
             "ws://127.0.0.1:2027/ws"
         );
     }

@@ -1066,7 +1066,7 @@ mod tests {
         assert!(executor_gate(&dash).is_err());
         // Sans scope / sans TLS hors loopback.
         assert_eq!(read_gate(&none).unwrap_err().code, "forbidden_scope");
-        let tailnet: SocketAddr = "100.108.146.3:50000".parse().unwrap();
+        let tailnet: SocketAddr = std::net::SocketAddr::from(([100, 100, 1, 1], 50000));
         assert_eq!(
             write_gate(&dash, tailnet, false).unwrap_err().details["reason"],
             "write_loopback_only_tls_pending"

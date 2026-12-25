@@ -779,7 +779,7 @@ mod tests {
             scopes: scopes.iter().map(|s| s.to_string()).collect(),
         };
         let loopback: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();
-        let tailnet: std::net::SocketAddr = "100.108.146.3:1".parse().unwrap();
+        let tailnet: std::net::SocketAddr = std::net::SocketAddr::from(([100, 100, 1, 1], 1));
         let dash = mk("dashboard-pc", &["panel:read", "panel:write"]);
         assert!(requester_gate(&dash, tailnet, true, true).is_ok());
         assert!(requester_gate(&dash, tailnet, false, true).is_err());
