@@ -273,9 +273,15 @@ fn resolved_path(path: &Path) -> PathBuf {
     let mut ancestor: &Path = &absolute;
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     while !ancestor.exists() {
-        match ancestor.file_name() {
-            Some(name) => rest.push(name.to_os_string()),
-            None => break,
+        // components(), pas file_name() : un ancetre finissant par ..
+        // (composant inexistant traverse, ex. src/nouveau/../copie.jsonl)
+        // n'a pas de file_name ; le .. doit entrer dans le reste pour
+        // etre resolu lexicalement plus bas, pas casser la remontee.
+        match ancestor.components().next_back() {
+            Some(Component::Normal(name)) => rest.push(name.to_os_string()),
+            Some(Component::ParentDir) => rest.push("..".into()),
+            Some(Component::CurDir) => rest.push(".".into()),
+            _ => break,
         }
         match ancestor.parent() {
             Some(parent) => ancestor = parent,
@@ -434,6 +440,31 @@ mod migration_tests {
             .join("copie.jsonl");
         assert!(verify_and_backup_journal(&src, &via).is_err());
         assert!(!src.join("copie.jsonl").exists());
+    }
+    #[test]
+    fn backup_refuse_traversee_composant_inexistant() {
+        let src = src_valide("src-traversee-inexistant");
+        // src/nouveau inexistant : le .. doit quand meme etre resolu
+        // lexicalement, cible refusee avant toute creation.
+        let via = src.join("nouveau").join("..").join("copie.jsonl");
+        assert!(verify_and_backup_journal(&src, &via).is_err());
+        assert!(!src.join("nouveau").exists());
+        assert!(!src.join("copie.jsonl").exists());
+        // Meme traversee sous un ancetre absent : resolution lexicale du
+        // .. (sur Windows, canonicalize masque le cas src existant).
+        let absent = src.parent().unwrap().join("absent-traversee");
+        let attendu = src
+            .canonicalize()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("absent-traversee")
+            .join("copie.jsonl");
+        assert_eq!(
+            resolved_path(&absent.join("nouveau").join("..").join("copie.jsonl")),
+            attendu
+        );
+        assert!(!absent.exists());
     }
     #[test]
     fn backup_cible_existante_contenu_preserve() {
