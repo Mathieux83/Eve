@@ -7,6 +7,7 @@
 //! run_executor + session_bridge (Eve Run executor unique shadow
 //! étape 7, pont session utilisateur, v5 prod intacte).
 pub mod auth;
+pub mod bascule;
 pub mod chat;
 pub mod chat_inbox;
 pub mod cli;
@@ -24,6 +25,7 @@ pub mod pty;
 pub mod pty_agent;
 pub mod pty_pc;
 pub mod registry;
+pub mod run_client;
 pub mod run_executor;
 pub mod service;
 pub mod session_bridge;
