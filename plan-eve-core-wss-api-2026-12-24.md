@@ -1,0 +1,500 @@
+# Plan complet — Eve Core, backend unique WSS + API
+
+> **Statut au 25 décembre 2026 (Phil ID 7, preuves vérifiées)** : Étapes 0, 1, 3, 4 terminées prouvées ; Étape 2 en cours (2.2 partiel) ; Étape 3bis en cours (4/10 prouvés, processus agents partiels) ; Étapes 5, 6, 7, 8 en shadow en cours (bascule/retraits non faits) ; Étape 9 préparée, non appliquée, go Mathieux requis. Correction review 15 points validée 15/15, HEAD `8ba4c9b`. Règle Mathieux 25/12 : ce plan vit à la racine du repo, hérité par les worktrees, étapes/points validés par les agents au fil de l'avancement et commités en local sur la branche de travail.
+
+
+**Date :** 24 décembre 2026, 21 h 09–21 h 14 Europe/Paris
+**Statut :** plan seulement, **aucun code lancé**. Décision de Mathieux : « Plan complet d'abord, aucun code ».
+**Périmètre :** un backend Rust **Eve Core** sur le PC, un agent sur la VM d'Eve, une connexion frontend WSS multiplexée, une API HTTPS du même processus et du même port pour les fichiers et les écritures. Sections : Vue d'ensemble, Chat, Agents, Eve Run, Monitoring, PTY, Panneau Eve, Plans.
+
+Skills appliqués pour ce plan : `mp-grill-with-docs` (grilling + domain-modeling : termes tranchés, décisions restantes listées), `mp-to-spec` (synthèse sans réinterroger), `mp-codebase-design` (modules profonds, seams réels), `frontend-ui-engineering` (contrat UI/accessibilité). Ponytail non appliqué : étape plan, pas implémentation.
+
+---
+
+## 1. Problème et solution
+
+### Problème, du point de vue de Mathieux
+
+Aujourd'hui l'app repose sur plusieurs fichiers et processus lancés en simultané : serveur chat 8765, console web 8766, relay PTY 8767/8768, executor Eve Run dans Eve Console v5, bridge sur la VM, fichiers JSON relus en polling (Sous-Agents toutes les 2 secondes dans l'exe). Ça fonctionne, mais ce n'est pas pro : plusieurs sources de vérité, aperçus en retard, workers parfois invisibles, risque de double executor, aucun registre permanent des workers avec noms et ID fixes.
+
+### Solution
+
+**Eve Core** : un seul processus Rust sur le PC, un seul port TCP, deux surfaces sur le même listener TLS :
+
+- `wss://<hôte>:<port>/ws` — connexion unique multiplexée pour Eve Dashboard et pour l'agent VM. Push immédiat, commandes et événements typés.
+- `https://<hôte>:<port>/api/v1/…` — API du même processus, réservée à ce qui est mal adapté au WebSocket : fichiers (lecture/écriture Panneau, pièces jointes), snapshots volumineux paginés, santé/version.
+
+Tout le reste passe par le WSS : chat, agents, Eve Run, monitoring, PTY, plans, vue d'ensemble. **Plus aucun polling côté Dashboard** : si la connexion tombe, bannière « déconnecté / reconnexion », resync par snapshot + delta, jamais de boucle de requêtes de secours silencieuse.
+
+Port de travail proposé : **8770**, à confirmer libre au moment de l'implémentation, figé en configuration, jamais codé en dur dans les clients.
+
+L'agent VM reste un processus distinct par nécessité physique : la VM est outbound-only, aucun port entrant, tunnel Tailscale hors conteneur via proxy CONNECT. L'agent initie donc **une seule connexion sortante authentifiée** vers Eve Core et y multiplexe statut workers, monitoring VM, PTY bash, panneau et plans côté VM. Deux machines, deux processus, mais un seul protocole et un seul point d'entrée.
+
+---
+
+## 2. Inventaire réel au 24 décembre 2026, 21 h 10 Europe/Paris
+
+Lecture seule : rien modifié, rien fermé, aucun contenu de token lu, `PoC.md` non lu.
+
+### 2.1 [Ton PC] Repos et dossiers
+
+Base `C:\Users\Le M.IWINDOWS\Documents\DEV\eve\` : `Eve`, `Eve Dashboard`, `Leonida-Map-Tracker`, `repos`, `work`, `worktrees`, `README-structure.txt`.
+
+| Élément | État prouvé |
+|---|---|
+| Template `DEV\eve\Eve` | Sans Git confirmé. Vite/React/TypeScript, `dist\` reconstruit 20 h 29, serveur dev actif. Référence design Mix validée. |
+| Worktree `DEV\eve\worktrees\mix-tauri-console` | Branche locale `feat/mix-tauri-console`, arbre propre, HEAD `bedaea8` (navigation ciblée), puis `1779068`, `634e12b`, `7229b86`, `d7f1ec8`, base eve-pty `80789e6`. Modules : `eve-bridge`, `eve-chat`, `eve-console-app`, `eve-dashboard`, `eve-pty`, `docs`, `scripts`. |
+| Monorepo `DEV\eve\repos\Eve` | Branche locale `feat/pty-shell-dashboard`, arbre propre, HEAD `80789e6`. Modules : `eve-console-app`, `eve-chat`, `eve-pty`. Pas de `eve-dashboard` ni `eve-bridge` dans ce checkout. |
+| Branches | Locales `main`, `feat/mix-tauri-console`, `feat/pty-shell-dashboard`, archives, tickets pilote. Remotes `origin/main`, `archive/main`, `archive2/main`. Deux worktrees seulement. Aucun merge/push/tag dans ce plan. |
+| Portable `DEV\eve\Eve Dashboard\Eve Dashboard.exe` | 9 523 200 octets, 20 h 30, deux `.bak`, README. Non lancé au relevé. |
+
+### 2.2 [Ton PC] Processus, services, ports
+
+| PID | Session | Processus | Chemin / depuis |
+|---|---|---|---|
+| 19940 | 0 | `eve-chat-server.exe` | `C:\Program Files\Eve\`, depuis le 22 Dec, parent NSSM 26228 |
+| 7096 | 0 | `eve-console.exe` | `C:\Program Files\Eve\`, depuis le 22 Dec, parent NSSM 19068 |
+| 26228 / 19068 | 0 | `nssm.exe` ×2 | `C:\Program Files\Eve\` |
+| 8684 | 1 | `eve-console-app.exe` v5 | `AppData\Local\Eve\`, depuis le 23 Dec, parent absent au recheck |
+| 28848 | 1 | `eve-pty-relay.exe` | `repos\Eve\eve-pty\target\release\`, depuis 13 h 55, parent absent au recheck |
+| 13932 | 1 | `node.exe` Vite + esbuild | Template, depuis 17 h 56, lancé par Mathieux, jamais fermé par Eve |
+
+- Services Windows : `EveChatServer` Running/Auto, `EveConsoleWeb` Running/Auto, binaire service NSSM.
+- Tâches planifiées Eve : `EveChat`, `EveOpenApp`, `EveOpenConsole`, `EveOpenV2*` Ready ; `EveChatServer`, `EveConsole` Disabled.
+- Ports en écoute : `127.0.0.1:5173` Vite ; `100.108.146.3:8765` chat ; `100.108.146.3:8766` console web ; `127.0.0.1:8767` relay PTY ; `100.108.146.3:8768` relay PTY. Aucun autre port Eve détecté.
+- Pare-feu, 3 règles Eve strictes Inbound/Allow/TCP : `EveChatServer 8765 (Tailscale)`, `EveConsoleWeb 8766 (Tailscale)`, `Eve Console iPhone proxy 8767 (Tailscale)` vers `pythonw.exe` — **désalignée** : 8767 est aujourd'hui tenu par le relay PTY en loopback. Aucune règle Eve trouvée pour 8768 ni 5173. Règle 8767 conservée pendant le chantier sur décision de Mathieux, retrait seulement sur son go.
+
+### 2.3 [Ton PC] Données et executor actuels
+
+- `C:\ProgramData\Eve\data\` : `chat.jsonl` 350 680 o, `eve-commands.jsonl` 25 790 o, `eve-info.json` 110 929 o frais 21 h 09, `status.json` 56 864 o frais 21 h 10, `eve-system.json`, token présent contenu non lu. Logs sous `C:\ProgramData\Eve\logs\`.
+- `C:\Users\Public\eve-chat\` : `commands.jsonl` 1 513 266 o, `results\` 2 621 fichiers triplets `.txt/.exit/.meta`, ancien `chat.jsonl`, tokens présents contenus non lus, scripts Eve Run, anciens exe `v2\` avec sauvegardes.
+- Executor : `C:\Users\Public\eve-chat\executor.lock` présent et frais 21 h 10:16 pendant l'inventaire. `eve-run.alive` périmé depuis le 22 Dec. Propriétaire du lock et commandes en attente non lus, par consigne lecture métadonnées seulement.
+
+### 2.4 [Ma VM] Machine, processus, réseau
+
+- Linux x86_64, 4 vCPU, RAM 7,8 Gio total, **514 Mio disponibles** au relevé, swap 1,0 Gio dont 478 Mio utilisés, `swappiness=1`, PSI mémoire faible. Balloon hôte environ 6,1–6,4 Go selon le plan Eve parqué, non remesuré directement ici.
+- Disque 150 Go, 141 Go libres. `~/workspace` 9,0 Go.
+- Processus : `eve-bridge daemon` PID 1795 depuis environ 2 h 08 ; `eve-bridge watch` cycle court PID renouvelé ; socle runtime systemd/hatch. **Aucun `eve-pty-agent`, aucun relay, aucun sshd, aucun tailscaled visible dans la VM.** `~/workspace/eve-pty/agent.pid` est un pidfile périmé.
+- Réseau : **aucun port en écoute** TCP/UDP. Une connexion TCP établie vers le proxy runtime port 3130, attribution processus non prouvable par `ss`. Interfaces `lo` + `host0`. Tailscale connecté mais tunnel hors conteneur, aucune connexion entrante, TCP via proxy HTTP CONNECT seulement. Conséquence d'architecture : l'agent VM est client sortant, jamais serveur.
+
+### 2.5 [Ma VM] Fichiers et code existants
+
+- `~/workspace/eve-chat-v2/` 1,7 Go dont environ 1,67 Go de `target/` Rust. `status-source.json` régénéré en continu, structure `{generated_at, agents[], tasks[]}`, 121 agents au relevé, compteurs mouvants pendant l'inventaire, 22 entrées `kind=ssh`, 5 tâches. Tokens présents permissions 600, valeurs non lues. `inbox.jsonl`, journal écritures panneau, write-queue, logs présents.
+- `~/workspace/plans/` : seulement `plan-eve.md` parqué et `plan-audit.md`. Aucun plan Eve Core avant ce fichier.
+- Mémoire : notes quotidiennes et topics. **Aucun registre permanent de workers** : noms et statuts vivent dans `status-source.json`, sans ID fixes ni historique par projet/repo.
+- `~/workspace/eve-pty/` : crate Rust autonome 1 995 lignes de sources, tests PTY/relay/famine, spec protocole JSON frames ≤ 65 536 octets, binaires construits, **rien ne tourne actuellement côté VM**.
+
+### 2.6 Ce qui est réel, fictif ou instantané dans l'exe actuel
+
+- Réel : Sous-Agents Liste par polling `status.json` 2 s ; Eve Run enqueue réel, exécution par v5 ; chat 8765 token côté Rust ; PTY via relay quand relay et agent tournent.
+- Fictif étiqueté : pyramides agents/Eve Run, mini-cartes, tâches et progressions, monitoring hors PTY, panneau.
+- Instantané : Plans du 24 décembre, non synchronisé live.
+- Manquant : registre ID/noms/rôles, historique par projet/repo, push immédiat, backend unique, monitoring réel, panneau écriture dans le nouvel exe, plans live.
+
+### 2.7 Incertitudes d'inventaire
+
+Divergence exacte `main` contre branches/remote non collectée ; propriétaire du lock executor inconnu ; parents des PID 8684 et 28848 absents, origine détachée non prouvée ; règle pare-feu générique éventuelle pour 8768 non exclue ; balloon VM non mesuré directement ; attribution de l'unique connexion VM non prouvable. Aucune de ces incertitudes ne bloque le plan, chacune devient un point de vérification à l'étape concernée.
+
+---
+
+## 3. Glossaire du domaine
+
+À écrire dans `GLOSSARY.md` du repo Eve au premier ticket d'implémentation, sans détail d'implémentation.
+
+| Terme | Définition tranchée |
+|---|---|
+| **Agent** | Identité permanente du registre : ID entier monotone jamais réutilisé, nom, rôle. Exemple Bob = ID 1. Renommer ne change pas l'ID ; agent retiré = archivé, ID jamais recyclé. |
+| **Affectation** | Fait qu'un agent travaille à un instant donné sur une tâche, pour un parent, dans un projet/repo. Au plus une affectation active par agent ; historique conservé. |
+| **Tâche** | Travail demandé, `task_id`, rattaché à un projet/repo. Distincte de l'agent qui l'exécute. |
+| **Job** | Libellé court du travail en cours affiché sur la carte. Mis à jour à chaque changement de job. |
+| **Parent** | Agent, coordinateur ou Eve ayant lancé l'affectation. Relation entre affectations, pas entre identités. |
+| **Sous-worker** | Affectation dont le parent est l'agent considéré. Carte : nombre + noms/ID. |
+| **Projet / Repo** | Périmètre d'historique. Chaque affectation, commande et plan porte `project_id` et `repo_id` si applicable. Historique filtré, jamais mélangé. Bob peut changer de projet/repo, ses historiques restent séparés. |
+| **Commande Eve Run** | Exécution demandée sur le PC, planifiée par l'executor unique en voies parallèles. |
+| **Session PTY** | Terminal interactif attaché à un processus, flux d'octets bidirectionnel, resize et signaux. |
+| **Plan / Étape / Point** | Arborescence pyramidale, statut et dépendances déclarées par nœud. |
+| **Événement** | Fait passé, immuable, séquencé globalement par Eve Core. |
+| **Commande protocole** | Intention d'un client, validée ou refusée par Eve Core, produisant 0 à n événements. Préfixe `run.*` réservé à l'exécution PC pour éviter la confusion. |
+
+Scénarios de stress : Bob ID 1 termine Eve Dashboard puis part sur Ytap, même identité, historiques séparés ; sous-worker survivant à la fin du parent = affectation orpheline signalée, jamais supprimée en silence ; deux agents de même nom refusés parmi les non archivés, l'ID reste la clé ; agent occupé réaffecté sans clôture = refus explicite.
+
+---
+
+## 4. Architecture cible
+
+```text
+Eve Dashboard Tauri (React, WebView2)
+        │  1 connexion WSS multiplexée + API HTTPS même port
+        ▼
+Eve Core (Rust, service Windows, PC)
+  protocol · registry · hub · store · executor · pty
+  monitor · files · chat · plans · auth · transport
+        │  1 connexion sortante authentifiée de l'agent VM
+        ▼
+Agent Eve (Rust, VM outbound-only)
+  statut workers · monitoring VM · PTY bash · panneau · plans VM
+```
+
+### 4.1 Modules profonds et seams
+
+Un workspace Cargo, un binaire `eve-core.exe`, un binaire agent VM. Interface petite, implémentation profonde, tests à travers la même interface que les appelants.
+
+| Module | Interface | Profondeur cachée |
+|---|---|---|
+| `protocol` | Enveloppe + catalogue versionné | Compatibilité, validation, limites de taille, aucune logique métier |
+| `registry` | `apply(command)`, `snapshot(filter)` | ID permanents, affectations, arbre parent/sous-workers, historique projet/repo, invariants |
+| `hub` | `publish(event)`, `subscribe(channels, since_seq)` | Séquençage global, journal, replay, backpressure, priorités, coalescence |
+| `store` | `append`, `load_snapshot`, `query_history` | SQLite WAL, migrations, projections, rétention, sauvegarde |
+| `executor` | `submit`, `cancel` | Voies parallèles, mutex repo et `gh`, porte CPU 85 %, timeouts, kill d'arbre, streaming, rédaction secrets, idempotence |
+| `pty` | `open`, `write`, `resize`, `close` | ConPTY PC / PTY VM, scrollback, encodage, fin de processus |
+| `monitor` | `sample`, flux seuils | CPU/RAM/GPU/disque/réseau/processus Eve, échantillonnage adaptatif |
+| `files` | `read -> bytes+sha256`, `write(bytes, base_sha256)` | Allowlist, CAS par hash, `.bak` datée, journal, UTF-8 vérifié |
+| `chat` | `post`, `history` | Canaux, présence, typing, pièces jointes via API, accusés |
+| `plans` | `apply`, `snapshot(project)` | Pyramide, dépendances, statuts, lien point/tâche/agent |
+| `auth` | `authenticate -> principal+scopes` | Certificats, jetons scopés, rotation, révocation, rate-limit |
+| `transport` | Listener HTTPS/WSS unique | Routage `/ws` et `/api/v1`, limites, compression |
+| `win_service` | Installation et boucle service | SCM, récupération, journal, arrêt propre |
+| `session_bridge` | Lancer un processus validé dans la session utilisateur | Named pipe ACL stricte, aucun réseau, aucune logique métier |
+
+Seams réels seulement, deux adapters dès le départ : `Store` SQLite/mémoire tests ; `ProcessSpawner` Windows réel/faux scripté ; `MetricsSource` réel/scripté ; `Clock` réel/manuel ; `V5Adapter` lecture des fichiers actuels pendant coexistence, supprimé en fin de migration. Pas d'abstraction multi-base, pas de bus externe, pas de GraphQL. JSON partout, binaire seulement pour octets PTY et gros fichiers.
+
+### 4.2 Frontend Eve Dashboard
+
+- Un seul client WSS, store normalisé par ID, reducer snapshot + delta partagé par toutes les sections.
+- Abonnement par section visible : PTY et monitoring détaillé seulement si ouverts.
+- Aucune logique métier dans le frontend : il rend l'état Core et envoie des commandes. En cas de divergence Dashboard/agent VM, Core tranche.
+- Carte agent : ID, Name, Role, Parent, Job, Progress, Started heure Europe/Paris + durée, Status badge fixe couleur + texte, Task, Project/Repo, sous-workers nombre + noms dépliables. Mise à jour en place sans reflow.
+- Accessibilité : WCAG 2.2 AA visé, clavier complet, focus visible, cibles au moins 24×24, `prefers-reduced-motion`, transitions 150–200 ms liées à un vrai changement, contrastes sur tokens Mix sombre/clair.
+- États explicites : squelette, vide, erreur, déconnecté/reconnexion avec dernier `seq`, conflit panneau. Jamais écran blanc ni spinner infini.
+
+---
+
+## 5. Protocole WSS + API
+
+### 5.1 Enveloppe versionnée
+
+```json
+{
+  "v": 1,
+  "kind": "command | event | response | error | control",
+  "type": "agents.progress_changed",
+  "id": "ULID",
+  "seq": 123456,
+  "ts": "2026-12-24T21:09:48.123+01:00",
+  "channel": "agents",
+  "correlation_id": "…",
+  "causation_id": "…",
+  "actor": { "client_id": "dashboard-pc", "agent_id": 1 },
+  "payload": {}
+}
+```
+
+- Négociation de version au `hello`. Ajout de champ compatible ; renommage/suppression = version suivante avec double support pendant migration.
+- `seq` monotone global sur les événements seulement : replay, détection de trou, mesure du push.
+- `id` ULID : idempotence des commandes après reconnexion.
+- Erreurs typées `{code, message, retryable, details}`, codes stables, jamais texte libre seul.
+
+### 5.2 Canaux, priorités, backpressure, resync
+
+Canaux : `sys`, `overview`, `chat:<canal>`, `agents`, `run`, `monitor`, `pty:<session_id>`, `panel`, `plans:<project_id>`.
+
+- Priorités d'envoi : contrôle/auth, puis agents/chat/run états, puis sortie Eve Run, puis PTY, puis monitoring. Un PTY bavard ne retarde jamais une carte agent.
+- Files bornées par client et canal. Monitoring et PTY coalescés, dernier état gagne, compteur `dropped` signalé. Agents/chat/run sans perte : débordement = déconnexion `slow_consumer` puis resync.
+- Heartbeat applicatif 15 s, présence dérivée.
+- Reconnexion : `hello {auth, protocol, last_seq}` ; replay si le journal couvre, sinon snapshot par canal + delta live. Trou de `seq` = resync ciblé, jamais état deviné.
+- Cible push immédiat mesurable : p95 inférieur à 250 ms en local/Tailscale entre événement Core et affichage, journalisée.
+
+### 5.3 Catalogue par section
+
+Routes API de référence à figer au Point 0.2, avec scope par endpoint : `GET /api/v1/overview`, `GET /api/v1/health`, `GET /api/v1/chat/{channel}/messages`, `POST /api/v1/files`, `GET /api/v1/agents`, `GET /api/v1/agents/{id}/history`, `GET /api/v1/projects/{id}/agents`, `GET /api/v1/run/{id}`, `GET /api/v1/run/{id}/output`, `GET /api/v1/monitor/history`, `GET /api/v1/pty/{id}/scrollback`, `GET /api/v1/files?path=`, `PUT /api/v1/files`, `GET /api/v1/projects/{id}/plan`. Codes d'erreur HTTP alignés sur les codes typés WSS.
+
+**Vue d'ensemble** — WSS `overview.summary_changed`, `sys.presence_changed`. API `GET /api/v1/overview`, `GET /api/v1/health` authentifié minimal.
+
+**Chat** — WSS commandes `chat.post`, `chat.typing`, `chat.read` ; événements `chat.message_posted`, `chat.typing_changed`, `chat.presence_changed`. API historique paginé et upload pièce jointe vers `file_id`.
+
+**Agents** — WSS commandes `agents.create`, `rename`, `set_role`, `archive`, `assign`, `progress`, `set_status`, `unassign` ; événements `created`, `updated`, `assigned`, `progress_changed`, `status_changed`, `archived`, chacun portant la carte complète. API snapshot filtré et historique par agent/projet/repo paginé.
+
+Carte complète de référence :
+
+```json
+{
+  "agent_id": 1,
+  "name": "Bob",
+  "role": "Worker",
+  "parent": { "agent_id": null, "name": "Coordinateur", "kind": "coordinator" },
+  "job": "Implémentation frontend template + exe Tauri",
+  "progress": "Implémenté et validé, commit local bedaea8",
+  "started_at": "2026-12-24T20:16:53+01:00",
+  "status": "blocked",
+  "task_id": "…",
+  "project_id": "eve-dashboard",
+  "repo_id": "Eve",
+  "sub_workers": [],
+  "sub_worker_count": 0
+}
+```
+
+**Eve Run** — WSS commandes `run.submit` avec clé d'idempotence, `run.cancel` ; événements `queued`, `started`, `output` rédigé, `finished`, `cancelled`, `deferred` avec raison CPU/mutex. API détail et sortie complète paginée après coup.
+
+**Monitoring** — WSS `monitor.sample` coalescé, `threshold_crossed`, `service_changed`. API historique court. Affichage RAM segmenté sur le total physique 8 Go, enveloppe effective et PSI en secondaire, selon le plan Eve parqué intégré ici comme exigence d'affichage.
+
+**PTY** — WSS commandes `pty.open`, `input` binaire, `resize`, `close` ; événements `opened`, `output` binaire séquencé, `exited`, `closed`. API scrollback pour reprise. Bornes frames, flood, Ctrl+C, resize et zéro orphelin repris des preuves eve-pty actuelles.
+
+**Panneau Eve** — API prioritaire pour fichiers : lecture avec sha256, écriture `If-Match: base_sha256`, conflit explicite, `.bak` datée, journal, allowlist des 7 fichiers de configuration, UTF-8 vérifié octet par octet. WSS `panel.file_changed` et `panel.write_conflict` pour prévenir tous les écrans. Petits fichiers lisibles aussi par commande WSS, même module `files` derrière les deux surfaces.
+
+**Plans** — WSS commandes `plans.upsert_node`, `set_status`, `link` ; événements `node_changed`, snapshot à l'abonnement. API plan par projet et export markdown lisible. Source unique à terme, double lecture pendant coexistence.
+
+---
+
+## 6. Modèle de données
+
+SQLite unique dans le répertoire de données du service, WAL, migrations versionnées, sauvegarde avant migration.
+
+- Journal `events(seq, ts, type, channel, actor, correlation_id, payload)` append-only : replay et audit. Fenêtre de replay proposée 7 jours, projections permanentes.
+- Projections reconstruisibles : `agents`, `assignments`, `tasks`, `projects`, `repos`, `chat_messages`, `runs`, `run_output`, `plan_nodes`, `panel_writes`, `clients`.
+- Registre agents chaud en mémoire, reconstruit depuis SQLite au démarrage. Le disque fait foi, la mémoire sert le push.
+- Historique par projet/repo par index `(project_id, repo_id, started_at)` sur affectations et runs. Aucune réaffectation n'écrase l'historique.
+- Sorties volumineuses Eve Run/PTY en fichiers append-only référencés, rotation taille/âge. Pas de blobs géants dans SQLite.
+- Journal + projections pour agents/plans/run où l'audit compte ; tables directes pour chat/monitoring. Pas d'event-sourcing dogmatique intégral.
+- Registre permanent aussi reflété en mémoire Eve : ID, nom, rôle, projet/repo courants et historique consultable. La base Core fait foi en runtime, la mémoire d'Eve garde la connaissance durable et les décisions.
+
+---
+
+## 7. Sécurité, TLS, Tailscale, service Windows, executor unique
+
+### Réseau et auth
+
+- Écoute uniquement IP Tailscale du PC + loopback, jamais `0.0.0.0`. Pare-feu limité interface Tailscale et port Core.
+- ACL Tailscale : seuls appareils tagués de Mathieux, PC, VM, iPhone éventuel.
+- TLS partout, loopback compris. Certificat `tailscale cert` recommandé ou CA interne épinglée, décision D2. Jamais d'acceptation de certificat invalide.
+- mTLS par appareil + jeton scopé par rôle pour les scopes sensibles. Scopes `chat:write`, `agents:write`, `run:execute`, `pty:write`, `panel:write`, `monitor:read`, `admin`.
+- Secrets DPAPI/Credential Manager côté PC, Secure Vault côté VM, jamais clair en config/log/argv. Rotation et révocation par `client_id`, journalisées.
+- Origine vérifiée, frames bornées, rate-limit, anti-replay, rédaction secrets avant journal et diffusion.
+
+### Service Windows et tension session 0
+
+Eve Core en service sous compte virtuel `NT SERVICE\EveCore`, aucun droit admin, ACL limitées données et chemins panneau allowlistés, démarrage différé, récupération automatique, Job Object, logs événement + fichier rotatif. Aucun schtasks, aucune exclusion Defender.
+
+Tension réelle : un service session 0 ne peut ni afficher dans la session de Mathieux, ni lire le coffre `gh` interactif, ni ouvrir un PTY visible. Options :
+
+1. **Recommandée** : Core service pour toute la logique et la planification, plus `session_bridge` minuscule en session utilisateur, aucun réseau, aucune logique, named pipe ACL stricte, reçoit des demandes déjà validées et renvoie flux/exit. Executor unique au sens planification, bridge simple adapter d'exécution.
+2. Core en session utilisateur : simple et visible, privilèges de Mathieux, mort à la déconnexion. Contredit moindre privilège.
+3. Service sous compte Mathieux : session 0 quand même, privilèges larges. Écartée.
+
+### Executor unique
+
+Verrou exclusif mutex nommé Windows + ligne en base. Pendant coexistence, v5 et Core n'exécutent jamais simultanément. Bascule Eve Run atomique à l'étape dédiée, exercice rollback avant bascule. Voies parallèles, mutex git par repo, mutex `gh`, porte CPU lancement 85 %, timeouts, kill d'arbre, idempotence.
+
+---
+
+## 8. Plan pyramidal de migration, branchement par branchement
+
+Racine : coordinateur Eve. Branche de travail seule poussée si push décidé, branches de points locales, worktrees dédiés, merge main uniquement sur go explicite de Mathieux, nettoyage dans « terminé ». Chaque étape : superviseur distinct, validateur délégué par l'étage supérieur, dépendances, fichiers, worktree, branche et timeout déclarés au lancement. Étapes séquentielles par défaut ; parallélisme seulement si disjonction prouvée et visa du validateur de merge. Points parallèles dans une étape si fichiers disjoints.
+
+### Étape 0 — Gel spec et inventaire vivant
+
+Superviseur Spec. Bloque toutes les autres.
+
+- [x] Point 0.1 : valider décisions D1 à D8 section 10, écrire glossaire et ADR D1, protocole, SQLite.
+- [x] Point 0.2 : figer enveloppe v1, catalogue événements/API, codes d'erreur, seuils latence et rétention.
+- [x] Point 0.3 : inventaire vivant rejoué, ports libres, propriétaire lock, divergence branches, règle 8768.
+- Validateur étape : spec complète, aucun branchement sans critère de sortie et rollback.
+
+### Étape 1 — Fondation Eve Core en shadow lecture seule
+
+Superviseur Fondation. Bloquée par étape 0.
+
+- [x] Point 1.1 : workspace Rust, `protocol`, `hub`, `store`, `transport`, auth de base, health.
+- [x] Point 1.2 : `V5Adapter` lecture `status.json`, `chat.jsonl`, `commands.jsonl`, aucune écriture production.
+- [x] Point 1.3 : Dashboard client WSS unique en mode shadow, comparaison v5/Core.
+- Critère sortie : cartes et compteurs identiques sur journée réelle, latence mesurée, rollback = arrêter Core shadow, v5 intacte.
+
+### Étape 2 — Registre agents permanent et push
+
+Superviseur Agents. Bloquée par étape 1. Premier branchement visible.
+
+- [x] Point 2.1 : `registry`, ID/noms/rôles, Bob ID 1 seulement si Mathieux valide le registre initial, affectations, historique projet/repo.
+- Point 2.2 : adapter CLI mince pour inscription workers, remplacement progressif de `status-agent.sh`, export compatibilité v5 généré par Core.
+- [x] Point 2.3 : cartes Dashboard Name Parent Job Progress Started Status Task ID sous-workers, pyramide et liste sur même source.
+- Critère sortie : aucun worker invisible, push p95 mesuré, historique Bob séparé par projet/repo prouvé, rollback export JSONL vers v5 sans réattribuer d'ID.
+
+### Étape 3 — Monitoring réel et Vue d'ensemble
+
+Superviseur Temps Réel. Bloquée par étape 1, parallélisable avec étape 2 seulement si fichiers disjoints prouvés.
+
+- [x] Point 3.1 : monitoring PC, processus Eve, services, seuils.
+- [x] Point 3.2 : agent VM monitoring, RAM segmentée 8 Go, balloon, PSI, swap, disques, GPU absent honnête.
+- [x] Point 3.3 : Vue d'ensemble sur événements Core, mini-cartes agents/run, navigation ciblée conservée.
+- Rollback : Dashboard rebascule sur sources v5/mock étiqueté, Core monitoring arrêté en lecture, aucune donnée production touchée.
+- Critère sortie : valeurs concordantes sources système, coalescence prouvée, aucun polling.
+
+### Étape 3bis - Rebranchement correct du registre final 61
+
+Superviseur Registre. Bloquée par étapes 2 et 3, avant étape 4 Plans live. Ajout demandé par Mathieux le 24 décembre 2026 à 23:50 : le registre final compte **61 identités** (ID 0 Eve direction, 1-10 superviseurs, 11-15 coordinateurs, 16-40 workers frontend/backend/transversal, 41-50 reviewers standards/spec/ponytail, 51-60 testeurs) ; l'étape 2 avait branché le seed initial de 51, ce point rebranche le registre final complet sans perturber le monitoring de l'étape 3.
+
+- [x] Point 3bis.1 : schéma `registry.json` versionné et contrat Eve Core alignés — chaque identité porte `id`, `name`, `role`, `family`, `subcategory`, `specialty`, `tags`, `path` et `skills` (`core_socle`, `model_invoked`, `manual_named`, `user_invoked_on_mathieux_demand` et conditions d'accès) ; validation stricte à l'import (ID/nom uniques jamais réutilisés, famille/sous-catégorie connues, skills existants, chemin du dossier identité présent), rejet explicite sans import partiel.
+- [x] Point 3bis.2 : seed Eve Core resynchronisé 51 → 61 (ajout testeurs ID 51-60 et métadonnées famille/sous-catégorie/spécialité/tags/skills des 51 existantes), migration idempotente prouvée par double import sans doublon, historique et affectations existants préservés.
+- Point 3bis.3 : chargement de l'identité au spawn — avant toute affectation, l'agent lit `AGENTS.md`, `PROFILE.md` et `HISTORY.md` de son dossier registre (historique du projet/repo concerné inclus) ; le brief de spawn porte l'ID, le nom, le rôle, la famille, la sous-catégorie et les skills injectés, et l'inscription `status-source`/Core le prouve.
+- Point 3bis.4 : sélection d'un agent libre par famille, sous-catégorie, spécialité et tags selon le point à traiter, anti-double-affectation garantie côté Core (une seule affectation active par identité, refus typé si déjà affecté, libération explicite en fin de run) ; à défaut d'identité libre dans la sous-catégorie visée, escalade au coordinateur, jamais d'usurpation d'identité.
+- Point 3bis.5 : injection des skills utiles selon l'étape, le statut et le type de point (socle + `model_invoked` de la spécialité, `manual_named` seulement si le brief le nomme, `user_invoked` seulement sur demande explicite de Mathieux relayée) ; utilisation automatique proportionnée au point, skill nommé en une ligne quand il est appliqué, hiérarchie Mathieux > pipeline mp-* > Ponytail inchangée.
+- Point 3bis.6 : surfaces synchronisées — `status-source.json`, API et WSS Eve Core exposent famille/sous-catégorie/spécialité/tags/skills de chaque carte agent ; Dashboard Liste et Pyramide affichent badges famille/sous-catégorie et filtres par famille, sous-catégorie, statut et tag, même source push, zéro polling.
+- Point 3bis.7 : fin de run — mise à jour de `PROFILE.md` et `HISTORY.md` de l'identité (runs, tâches faites, tâches déléguées, résultats, leçons), historique séparé par projet/repo, affectation active libérée ; aucun run inventé, échec noté comme échec.
+- [x] Point 3bis.8 : distribution et redistribution des skills à chaque ajout, mise à jour, renommage ou retrait d'un skill — `registry.json` et les dossiers identités concernés sont régénérés/contrôlés dans le même geste, diff montré à Mathieux avant écriture pour toute retouche de skill/règle/configuration, aucun skill orphelin ni référence cassée après l'opération.
+- [x] Point 3bis.9 : règle d'affichage des numéros — le numéro affiché est uniquement l'ID permanent du registre (ex. Adam = ID 11, jamais « Sous-Agent 6 » ni un rang recalculé) ; si une position dans la liste est utile, elle est étiquetée séparément (« position 6 dans la liste ») et ne remplace jamais l'ID. Règle appliquée partout : cartes, mini-cartes, recherche, navigation, filtres, pyramide, détail agent et API/WSS (champ `id` = ID permanent, champ de position distinct si exposé).
+- Point 3bis.10 : preuves et resynchronisation — chaque redistribution de skill (ajout, mise à jour, renommage, retrait) resynchronise dans le même geste `README.md`, `registry.json`, les dossiers identités concernés et le seed Eve Core, avec preuve par liste vérifiée des identités modifiées et grep sans référence orpheline ; preuves de sortie 3bis : import 61/61, spawn chargé (AGENTS/PROFILE/HISTORY), double affectation refusée en test, fin de run relue dans PROFILE/HISTORY, redistribution testée sur un ajout et un retrait, rollback rejoué.
+- Rollback : retour au seed 51 et aux cartes étape 2, export `status-source` v5 régénéré, Dashboard rebascule sur la vue registre précédente ou mock étiqueté ; aucune affectation ni historique perdu, les ID 51-60 restent réservés et ne sont jamais réattribués.
+- Critère de sortie : 61 identités importées et affichées avec famille/sous-catégorie/tags, spawn prouvé avec identité chargée et skills injectés, double affectation refusée en test, fin de run relue dans `PROFILE.md`/`HISTORY.md`, redistribution de skills prouvée sur un ajout et un retrait, rollback rejoué.
+### Étape 4 — Plans live
+
+Superviseur Plans. Bloquée par étapes 1 et 2.
+
+- [x] Point 4.1 : modèle plan/étape/point, dépendances, liens agent/tâche.
+- [x] Point 4.2 : import instantané actuel et plans fichiers, double lecture, export markdown.
+- [x] Point 4.3 : section Plans push, recherche, filtres, détail source/date.
+- Rollback : section Plans relit l’instantané et les fichiers plans, export Core conservé, aucune perte d’état.
+- Critère sortie : nœuds de l’instantané Plans retrouvés ou écarts expliqués, changement d'état poussé sans refresh.
+
+### Étape 5 — Chat Core
+
+Superviseur Chat. Bloquée par étape 1.
+
+- [x] Point 5.1 : import historique chat depuis `C:\ProgramData\Eve\data\chat.jsonl` source actuelle, ancien `C:\Users\Public\eve-chat\chat.jsonl` seulement en contrôle de déduplication par ID/hash, comptage et hash avant/après, canaux et présence.
+- Point 5.2 : double écriture transitoire contrôlée puis bascule, pièces jointes API.
+- Point 5.3 : clients Dashboard, terminal et iPhone éventuel sur même protocole.
+- Rollback : arrêt double écriture, retour chat v5 source unique, messages Core exportés et dédupliqués par ID avant réimport éventuel.
+- Critère sortie : round-trip VM, Dashboard, terminal prouvé, aucune perte ni doublon après reconnexion.
+
+### Étape 6 — Panneau Eve fichiers API + WSS
+
+Superviseur Panneau. Bloquée par étapes 1 et 5 si write-queue chat encore utilisée.
+
+- [x] Point 6.1 : module `files`, allowlist, CAS sha256, `.bak`, journal, UTF-8. Lieu d’exécution tranché : Core orchestre et autorise, agent VM exécute lecture/écriture des 7 fichiers vivant sur la VM et renvoie hash et journal ; aucun fichier VM écrit directement depuis le PC.
+- [x] Point 6.2 : API lecture/écriture, événement `panel.file_changed`, conflit provoqué.
+- Point 6.3 : retrait write-queue bridge après preuve, rollback fichier.
+- Critère sortie : écriture réelle, conflit, sauvegarde, journal et retour arrière prouvés. Diff avant écriture pour toute retouche skill/règle/config d'Eve, règle inchangée.
+
+### Étape 7 — Eve Run executor unique
+
+Superviseur Executor. Bloquée par D1 tranchée, étapes 1, 2, exercice rollback.
+
+- [x] Point 7.1 : `executor`, voies, mutex repo/`gh`, porte CPU, timeouts, rédaction, idempotence.
+- [x] Point 7.2 : `session_bridge` si option recommandée, visibilité terminal, `gh` session interactive.
+- Point 7.3 : bascule exclusive v5 vers Core sous verrou, `send-command` devient client Core.
+- Critère sortie : succès, échec, parallélisme, sérialisation git/`gh`, pickup et sorties longues prouvés ; rollback v5 rejoué avant bascule définitive.
+
+### Étape 8 — PTY unifié
+
+Superviseur PTY. Bloquée par étapes 1 et 7 si session bridge partagée.
+
+- Point 8.1 : PTY VM dans agent unique, suppression relay séparé après preuve.
+- Point 8.2 : PTY PC éventuel via session bridge, ConPTY, resize, scrollback.
+- [x] Point 8.3 : xterm Dashboard sur canal `pty`, backpressure et priorités.
+- Rollback : retour relay PTY séparé et agent actuel, sessions Core fermées proprement, aucun processus orphelin.
+- Critère sortie : frappe, ANSI, resize, Ctrl+C, flood, exit, reconnexion, zéro orphelin, latence mesurée avec plancher DERP assumé.
+
+### Étape 9 — Service, durcissement, bascule et retrait v5
+
+Superviseur Bascule. Bloquée par étapes 2 à 8 selon périmètre retenu.
+
+- Point 9.1 : service Windows moindre privilège, récupération, logs, pare-feu, ACL Tailscale, rotation secrets.
+- Point 9.2 : coexistence observée durée convenue, métriques, incidents, rollback final testé.
+- Point 9.3 : retrait v5, relay, anciens ports et règles seulement sur go explicite, archivage sans suppression non prouvée.
+- Critère sortie : un backend, un port, une connexion frontend, aucun polling, aucun double executor, nettoyage prouvé.
+
+Validations transverses à chaque étape : tests du point, validateur d'étape, revue Standards/Spec/Ponytail en implémentation seulement, captures avant/après sombre/clair, console 0 erreur, compteur échecs Windows 4625 avant/après si navigateur, profil Playwright pré-amorcé, aucun processus de Mathieux fermé, aucun merge main sans go.
+
+---
+
+## 9. Tests et preuves exigées
+
+- Contrat protocole : golden files v1, compatibilité ascendante, payloads malformés, tailles limites, champs inconnus.
+- Domaine : ID jamais réutilisé, nom unique, transitions illégales refusées, arbre sous-workers, historique projet/repo, reducer snapshot + delta égal état live en property tests.
+- Executor : faux spawner puis preuve réelle PC, parallélisme, mutex, CPU 85 %, timeout kill arbre, idempotence, rédaction secrets, `gh` réel.
+- PTY : shell interactif, resize, Ctrl+C, flood, reconnexion scrollback, zéro orphelin.
+- Sécurité négative : sans certificat, mauvais scope, hors tailnet, frame géante, rejeu commande, origine refusée, tous journalisés.
+- Charge : 100 agents simulés, rafale progress, PTY bavard parallèle, p95 push inférieur à 250 ms, zéro perte agents sous backpressure.
+- Migration : import copie, comptages/hash, rollback chaque étape, redémarrage service en charge, aucune commande exécutée deux fois.
+- UI : captures PC avant/après, clavier, contrastes, états déconnecté/conflit/vide, responsive 390/768/1440/1920/2560, aucun scroll horizontal.
+- Preuve visible sur le PC de Mathieux, chiffres comparables par HEAD exact. Pas de preuve, pas « fait ».
+
+---
+
+## 10. Risques et décisions pour Mathieux
+
+| ID | Décision ou risque | Recommandation | Défaut proposé |
+|---|---|---|---|
+| D1 | Service session 0 contre visibilité, `gh`, PTY | Core service + session bridge sans logique | Ne pas lancer étape 7 sans tranchage |
+| D2 | Certificat TLS | `tailscale cert`, nom MagicDNS épinglé | CA interne épinglée si indisponible |
+| D3 | Port Core | 8770 après contrôle libre | Configuration, pas constante |
+| D4 | Rétention journal et sorties | Replay 7 jours, projections permanentes, sorties run 30 jours | Ajustable sans migration |
+| D5 | Création agents et registre initial | Création explicite, liste noms/rôles validée par Mathieux, Bob ID 1 si confirmé | Aucun agent fantôme auto-créé |
+| D6 | Édition messages chat | Append-only en v1 | Édition versionnée plus tard |
+| D7 | Plans source unique | Core source, export markdown | Double lecture coexistence |
+| D8 | Accès iPhone distant | Même WSS/API via Tailscale, scopes réduits | Hors première bascule si non demandé |
+| R1 | Double executor | Verrou exclusif, bascule atomique | Blocage si lock incertain |
+| R2 | Perte événements charge | Priorités, files bornées, resync | Déconnexion slow consumer |
+| R3 | Fuite secret sortie run/PTY | Rédaction avant journal/diffusion | Refus diffusion si doute |
+| R4 | Dashboard connecté mais périmé | `seq` visible, trou = resync | Bannière explicite |
+| R5 | Point unique de panne | Récupération service, journal rejouable, v5 secours | Observation avant retrait v5 |
+| R6 | RAM VM faible | Agent VM léger, coalescence, pas de gros cache | Mesure avant/après |
+| R7 | Latence DERP PTY | Plancher transport assumé, coalescence frappes si décidée | Aucun écho local risqué |
+
+ADR à écrire à l'implémentation : D1 service + session bridge ; protocole snapshot + delta séquencé ; SQLite journal + projections. Le reste dans la spec.
+
+---
+
+## 11. Hors périmètre de ce plan
+
+Aucun code, aucune installation, aucun service créé, aucun port ouvert, aucun processus fermé, aucun merge, push ou tag. Pas de setup installeur, pas de signing, pas de retrait v5, pas de suppression règle pare-feu 8767, pas de swap VM lancé. Ces sujets restent sur go séparé.
+
+## 12. Prochaine décision
+
+Valider ou corriger D1 à D8, surtout D1 session bridge, D5 registre initial noms/ID/rôles, D2 certificat et D3 port. Ensuite seulement, premier branchement recommandé : **Étape 0 + Étape 1 shadow + Étape 2 registre agents**, sans toucher à l'executor v5.
+
+---
+
+## 13. Fix liaisons du 25 décembre 2026 (Jade ID 19, sous Otto ID 10 / Adam ID 11)
+
+Diagnostic prouvé en conditions réelles : Eve Core shadow mort
+(port 2027 fermé loopback + tailnet, dernier événement 01:18, aucun
+crash Windows journalisé, lanceur sans logs) ; exe Dashboard sans
+aucune requête Core en profil WebView2 vierge (jeton seulement en
+stockage local, défaut `ws://127.0.0.1:2027` clair contre shadow TLS,
+message « définissez eve-core-token ») ; injection manuelle connectée
+(seq 1766, 61 identités, monitor PC+VM en direct) ; sidebar VM CPU
+37 % et « Eve Run prêt » codés en dur même connecté.
+
+Correctifs livrés dans ce périmètre, sans service Windows (étape 9
+inchangée, décision Mathieux : pas maintenant), sans schtasks, v5
+intacte et jamais fermée, agent VM Linux uniquement (Alba, aucun
+build .exe agent), aucun merge/push main/tag, aucune rotation de
+jeton :
+
+- Provisionnement Rust `core_config` : lecture de
+  `dashboard-pc.token` côté Rust, défaut
+  `wss://iwindows.tail542617.ts.net:2027/ws`, jeton en mémoire
+  frontend uniquement, état honnête si fichier absent.
+- Origines Core par défaut : ajout `http(s)://tauri.localhost`
+  (origine WebView2 Windows réelle ; 403 prouvé avant, 101 après).
+- Sidebar mesurée : CPU VM Core + fraîcheur, dernier pickup Eve Run
+  réel ; aucun indicateur fictif codé en dur.
+- Relance shadow durable selon ce plan : superviseur
+  `eve-core-shadow-supervisor.ps1` (adoption sans interruption ou
+  relance TLS, logs append, backoff borné, fichier stop, rollback
+  v5 intacte), lanceur mis à jour, backups datés + hash avant/après.
+
+Critères de sortie du fix, tous en conditions réelles : Core relancé
+TLS (health `ok`, `tls=tls`, 61 identités) ; exe réel profil vierge
+sans injection connecté (provisionnement journalisé sans valeur,
+connexions WS établies, `subscribers` incluant agent VM Linux durable
+et Dashboard) ; monitor PC et VM en direct non périmés ; agents 61
+affichés (capture exe réel par Emma, lancement minimisé uniquement,
+aucun vol de focus, pas de souris) ; redémarrage Core supervisé
+prouvé par arrêt contrôlé et relance automatique ; tests Rust + TS,
+clippy/fmt verts sur le PC.
+
+Enchaînement autorisé par Mathieux après ce fix : correctifs
+pyramide/recherche/rollback puis étapes 4 à 9 du plan, étape par
+étape, arrêt uniquement sur la courte liste (merge/PR vers main,
+push main/force-push, tag/release, suppression non prouvée,
+changement de périmètre/spec, conflit de règles dures).

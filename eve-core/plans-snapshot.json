@@ -1,6 +1,6 @@
 {
   "source": "instantane-plans-2026-12-24",
-  "generated_at": "2026-12-24",
+  "generated_at": "2026-12-25",
   "nodes": [
     {
       "id": "plan-audit",
@@ -41,10 +41,11 @@
         {
           "id": "audit-anime-sama",
           "title": "Audit anime-sama_api incrémental post-0.4.2.2",
-          "status": "a_faire",
+          "status": "en_cours",
           "priority": "Priorité 4",
           "description": "Audit ciblé page_data / js_views. La boucle de 5 tours a été close le 23 décembre 2026.",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Boucle 5 tours stoppee 23/12, 0.4.2.2 livree e0727bb; incremental page_data/js_views non execute"
         },
         {
           "id": "audit-portfolio",
@@ -59,7 +60,8 @@
           "status": "termine",
           "dependency": "ré-audit après merge de la PR upstream #23, ouverte le 24 décembre 2026",
           "progress": "Must fermé ; revues sans Must ; verify 62 PASS",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Boucle fermee 24/12: merge fork main acae347, verify 62 PASS, PR upstream #23 ouverte"
         },
         {
           "id": "audit-ytap",
@@ -67,7 +69,8 @@
           "status": "termine",
           "dependency": "ré-audit au prochain push vers main",
           "progress": "0 Must, 5 Should ; corrections non lancées, décision : observer",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Audit complet 23/12 main dc9aad3 v3.4.0, 0 Must 5 Should, decision ne rien corriger; ecart audit ponytail 22/12 (5 Must) non reconcilie, signale"
         }
       ],
       "project_id": "eve"
@@ -85,52 +88,60 @@
           "id": "tpl-spec",
           "title": "Spec validée",
           "status": "termine",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Spec Mix validee Mathieux 24/12"
         },
         {
           "id": "tpl-variantes",
           "title": "Deux variantes livrées",
           "status": "termine",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Deux variantes livrees puis Mix retenue 24/12"
         },
         {
           "id": "tpl-mix",
           "title": "Variante Mix validée par Mathieux",
           "status": "termine",
           "updated": "24 déc. 2026, 11:12",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Variante Mix validee base par Mathieux 24/12"
         },
         {
           "id": "tpl-fix-chat-mobile",
           "title": "Fix chat mobile et restants",
           "status": "termine",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Chat mobile corrige et valide 24/12"
         },
         {
           "id": "tpl-pty",
           "title": "Console VM simulée, puis Shell PTY réel",
           "status": "termine",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Shell PTY reel VM valide usage reel Mathieux 24/12"
         },
         {
           "id": "tpl-latence-pty",
           "title": "Latence PTY optimisée",
           "status": "termine",
           "progress": "180,7 → 161,4 ms, plancher DERP",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Latence PTY echo median 161,4 ms mesuree 24/12"
         },
         {
           "id": "tpl-fix-terminal",
           "title": "Fix bas de terminal coupé, validé",
           "status": "termine",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Bas terminal corrige, stty 20x190 prouve 24/12"
         },
         {
           "id": "tpl-section-plans",
           "title": "Section Plans du dashboard",
-          "status": "en_cours",
+          "status": "termine",
           "description": "Sixième section : arbre dépliable des plans, recherche et filtres par statut, sur instantané du 24 décembre 2026.",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Section Plans live + source editable, validee 15/15 le 25/12 HEAD 8ba4c9b"
         },
         {
           "id": "tpl-restants-should",
@@ -142,10 +153,11 @@
         {
           "id": "tpl-transposition-egui",
           "title": "Transposition du look Mix dans le .exe egui",
-          "status": "a_faire",
+          "status": "parque",
           "dependency": "base Mix validée",
           "description": "Pas de date fixée.",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Obsolete: Tauri v2 decide 24/12, transposition faite en Tauri (voir plan transposition)"
         }
       ],
       "project_id": "eve-dashboard"
@@ -202,36 +214,41 @@
         {
           "id": "eve-ram",
           "title": "2. Affichage RAM segmenté 8 Go (Eve Console)",
-          "status": "parque",
+          "status": "termine",
           "dependency": "merge vers main, go explicite de Mathieux",
           "description": "Jauge segmentée sur 8 Go dans Eve Console.",
           "children": [
             {
               "id": "eve-ram-jauge",
               "title": "Jauge travail / disponible / balloon",
-              "status": "parque",
-              "kind": "point"
+              "status": "termine",
+              "kind": "point",
+              "proof": "Realise dans Eve Core monitoring (50099b7/ecffd41), valide 15/15 le 25/12; pas dans v5"
             },
             {
               "id": "eve-ram-enveloppe",
               "title": "Enveloppe secondaire",
-              "status": "parque",
-              "kind": "point"
+              "status": "termine",
+              "kind": "point",
+              "proof": "Realise dans Eve Core monitoring (50099b7/ecffd41), valide 15/15 le 25/12; pas dans v5"
             },
             {
               "id": "eve-ram-collecteur",
               "title": "Collecteur bridge",
-              "status": "parque",
-              "kind": "point"
+              "status": "termine",
+              "kind": "point",
+              "proof": "Realise dans Eve Core monitoring (50099b7/ecffd41), valide 15/15 le 25/12; pas dans v5"
             },
             {
               "id": "eve-ram-tests",
               "title": "Tests, build, captures",
-              "status": "parque",
-              "kind": "point"
+              "status": "termine",
+              "kind": "point",
+              "proof": "Realise dans Eve Core monitoring (50099b7/ecffd41), valide 15/15 le 25/12; pas dans v5"
             }
           ],
-          "kind": "point"
+          "kind": "point",
+          "proof": "RAM segmentee 8 Go realisee monitoring Eve Core 50099b7, segments total 100,00, live/stale prouves"
         }
       ],
       "project_id": "eve"
@@ -246,19 +263,21 @@
         {
           "id": "repos-services-windows",
           "title": "Eve Console — services Windows, plan v3",
-          "status": "a_faire",
+          "status": "termine",
           "dependency": "après T15 livré",
           "description": "Acceptation : reboot quand Mathieux est éveillé.",
           "source": "Mémoire, topics Eve Console",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Production main 363c067 PR #10 22/12, services 8765/8766 comptes virtuels, 403 sans token/200 avec; test reboot complet non trace"
         },
         {
           "id": "repos-ssh-workers",
           "title": "Sessions SSH de points visibles comme workers",
-          "status": "a_faire",
+          "status": "termine",
           "source": "Goal du 23 décembre 2026",
           "description": "Les sessions SSH ponctuelles doivent apparaître comme workers dans la rubrique Sous-Agents.",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Wrapper eve-ssh.sh livre 21/12, 38 checks, sessions SSH visibles running->done prouvees"
         },
         {
           "id": "repos-iphone-tailscale",
@@ -302,9 +321,10 @@
         {
           "id": "repos-leonida-5",
           "title": "Leonida issue #5 — pacing / gate",
-          "status": "en_cours",
+          "status": "en_attente_decision",
           "description": "Diagnostic CSV. Fraîcheur de l’état incertaine au 24 décembre 2026.",
-          "kind": "point"
+          "kind": "point",
+          "proof": "Issue #5 fermee 17/12 par mainteneur, offre assignation Mathieux sans reponse au 24/12"
         },
         {
           "id": "repos-vodka-456",
