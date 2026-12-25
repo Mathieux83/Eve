@@ -33,7 +33,7 @@ import { requestNavTarget } from "./lib/nav-target";
 
 type Go = (s: "agents" | "run" | "monitoring") => void;
 
-function useCoreMonitor(): {
+export function useCoreMonitor(): {
 	state: CoreMonitorState;
 	hasToken: boolean;
 	configError: string | null;

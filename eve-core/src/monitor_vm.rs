@@ -44,6 +44,57 @@ pub struct VmSnapshot {
     #[serde(default)]
     pub uptime_s: Option<u64>,
     pub gpu: GpuSnapshot,
+    /// Versions d'outils mesurées sur la VM par l'agent (point 3.2) :
+    /// publiées dans le snapshot, jamais inventées ; vide si non mesuré.
+    #[serde(default)]
+    pub tools: Vec<ToolVersion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolVersion {
+    pub name: String,
+    pub version: String,
+}
+
+/// Outils mesurés par l'agent VM : (libellé, binaire, argument version).
+pub const MEASURED_TOOLS: &[(&str, &str, &str)] = &[
+    ("Node.js", "node", "--version"),
+    ("npm", "npm", "--version"),
+    ("Rust", "rustc", "--version"),
+    ("Cargo", "cargo", "--version"),
+    ("Git", "git", "--version"),
+    ("Python", "python3", "--version"),
+    ("uv", "uv", "--version"),
+    ("Docker", "docker", "--version"),
+];
+
+/// Première ligne d'une sortie `--version`, bornée ; None si vide.
+pub fn parse_tool_version(output: &str) -> Option<String> {
+    let line = output.lines().next()?.trim();
+    if line.is_empty() {
+        return None;
+    }
+    Some(line.chars().take(80).collect())
+}
+
+/// Mesure réelle : exécute chaque outil, ne garde que les succès.
+/// Un outil absent ou en échec est omis, jamais remplacé par un fictif.
+pub fn measure_tools() -> Vec<ToolVersion> {
+    MEASURED_TOOLS
+        .iter()
+        .filter_map(|(label, bin, arg)| {
+            let out = std::process::Command::new(bin).arg(arg).output().ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let version = parse_tool_version(&String::from_utf8_lossy(&out.stdout))
+                .or_else(|| parse_tool_version(&String::from_utf8_lossy(&out.stderr)))?;
+            Some(ToolVersion {
+                name: (*label).to_string(),
+                version,
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -424,6 +475,7 @@ pub fn snapshot_from_texts(
         disks,
         uptime_s: raw.uptime.as_deref().and_then(parse_uptime_s),
         gpu,
+        tools: Vec::new(),
     };
     Some((snap, cur_cpu))
 }
@@ -435,6 +487,10 @@ pub fn snapshot_from_texts(
 pub struct VmCollector {
     root: PathBuf,
     prev_cpu: Option<CpuTimes>,
+    /// Cache versions d'outils : mesurées au plus toutes les 10 min,
+    /// le publish snapshot reste à 2-5 s sans spawn par cycle.
+    tools_cache: Vec<ToolVersion>,
+    tools_measured_at: Option<Instant>,
 }
 
 impl Default for VmCollector {
@@ -448,6 +504,8 @@ impl VmCollector {
         Self {
             root: root.to_path_buf(),
             prev_cpu: None,
+            tools_cache: Vec::new(),
+            tools_measured_at: None,
         }
     }
 
@@ -467,9 +525,22 @@ impl VmCollector {
         };
         let disks = self.collect_disks();
         let gpu = self.detect_gpu();
-        let (snap, cur) =
+        let (mut snap, cur) =
             snapshot_from_texts(crate::protocol::now_iso(), self.prev_cpu, &raw, disks, gpu)?;
         self.prev_cpu = cur;
+        // Versions d'outils : mesure réelle seulement sur la racine VM
+        // (pas en fixture), cache 10 min.
+        if self.root == Path::new("/") {
+            let stale = self
+                .tools_measured_at
+                .map(|t| t.elapsed() > Duration::from_secs(600))
+                .unwrap_or(true);
+            if stale {
+                self.tools_cache = measure_tools();
+                self.tools_measured_at = Some(Instant::now());
+            }
+            snap.tools = self.tools_cache.clone();
+        }
         Some(snap)
     }
 
@@ -650,6 +721,13 @@ fn validate_snapshot(s: &VmSnapshot) -> Result<(), ApiError> {
     if !(99.0..=101.0).contains(&seg_sum) {
         return Err(bad("segments_pct doit sommer à 100 (±1)"));
     }
+    if s.tools.len() > 32
+        || s.tools
+            .iter()
+            .any(|t| t.name.is_empty() || t.name.len() > 64 || t.version.len() > 128)
+    {
+        return Err(bad("tools hors bornes (max 32, nom/version bornés)"));
+    }
     for (name, v) in [
         ("cpu.percent", s.cpu.percent),
         ("swap.used_pct", s.swap.used_pct),
@@ -732,6 +810,24 @@ mod tests {
         )
         .unwrap();
         serde_json::to_value(snap).unwrap()
+    }
+
+    #[test]
+    fn outils_versions_mesurees_parse_et_roundtrip() {
+        assert_eq!(parse_tool_version("v24.11.1\n").as_deref(), Some("v24.11.1"));
+        assert_eq!(
+            parse_tool_version("git version 2.55.0\n").as_deref(),
+            Some("git version 2.55.0")
+        );
+        assert_eq!(parse_tool_version("  \n"), None);
+        let mut v = payload();
+        v["tools"] = json!([{"name": "Node.js", "version": "v24.11.1"}]);
+        let snap: VmSnapshot = serde_json::from_value(v).unwrap();
+        assert_eq!(snap.tools.len(), 1);
+        assert_eq!(snap.tools[0].name, "Node.js");
+        // Snapshot hérité sans tools : défaut vide, jamais inventé.
+        let legacy: VmSnapshot = serde_json::from_value(payload()).unwrap();
+        assert!(legacy.tools.is_empty());
     }
 
     #[test]

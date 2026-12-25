@@ -19,3 +19,49 @@ test('3.1 Monitoring : plus de simulation VM, PTY Core premier et par défaut, r
   assert.match(monitoring, /Shell PTY Core/);
   assert.match(monitoring, /fallback/);
 });
+
+import { registrySkills } from '../src/lib/eve-core-agents.ts';
+import { initialCoreMonitorState, reduceCoreMonitor } from '../src/lib/eve-core-monitor.ts';
+import type { CoreEnvelope } from '../src/lib/eve-core-shadow.ts';
+
+test('3.2 Skills réels : union dédupliquée du registre Core, modes et porteurs comptés', () => {
+  const card = (id: number, skills: Record<string, string[]>) => ({ agent_id: id, skills }) as never;
+  const skills = registrySkills([
+    card(0, { core_socle: ['mp-tdd'], model_invoked: ['ui-review'] }),
+    card(16, { model_invoked: ['mp-tdd', 'ui-review'], manual_named: ['ponytail-help'] }),
+    card(17, { user_invoked_on_mathieux_demand: ['mp-tdd'] }),
+  ]);
+  assert.deepEqual(skills.map((s) => s.name), ['mp-tdd', 'ponytail-help', 'ui-review']);
+  const tdd = skills[0];
+  assert.equal(tdd.agents, 3);
+  assert.deepEqual(tdd.modes, ['socle', 'model', 'Mathieux']);
+});
+
+test('3.2 Outils réels : versions publiées par agent VM dans vm_snapshot, absence honnête', () => {
+  const env = (payload: Record<string, unknown>): CoreEnvelope => ({
+    v: 1, kind: 'event', type: 'monitor.vm_snapshot', id: '01J', seq: 1,
+    ts: '2026-12-25T12:00:00+01:00', channel: 'monitor',
+    actor: { client_id: 'eve-core' }, payload,
+  });
+  const base = { collected_at: '2026-12-25T12:00:00+01:00', cpu: {}, memory: {}, disks: [] };
+  const withTools = reduceCoreMonitor(initialCoreMonitorState, env({
+    ...base, tools: [{ name: 'Node.js', version: 'v24.11.1' }, { name: 'Git', version: 'git version 2.55.0' }, { name: '', version: 'x' }],
+  }));
+  assert.deepEqual(withTools.vm?.tools, [
+    { name: 'Node.js', version: 'v24.11.1' },
+    { name: 'Git', version: 'git version 2.55.0' },
+  ]);
+  const without = reduceCoreMonitor(initialCoreMonitorState, env(base));
+  assert.deepEqual(without.vm?.tools, []);
+});
+
+test('3.2 Panneau : grille 2 colonnes équilibrée, aucun doublon template, sources réelles', () => {
+  const panel = src('sections/PanelSection.tsx');
+  assert.doesNotMatch(panel, /from "\.\.\/data"|template fictif|\(template\)/);
+  const order = ["title='Réglages interface'", "title='Réglages'", 'Skills du registre Core', 'Outils VM (versions mesurées)']
+    .map((t) => panel.indexOf(t));
+  assert.ok(order.every((i) => i >= 0), `titres présents: ${order}`);
+  assert.ok(order[0] < order[1] && order[1] < order[2] && order[2] < order[3], 'ordre grille');
+  assert.match(panel, /registrySkills/);
+  assert.match(panel, /vm\?\.tools|vm\.tools/);
+});

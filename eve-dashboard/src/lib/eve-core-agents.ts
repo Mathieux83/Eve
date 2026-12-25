@@ -566,3 +566,51 @@ export function connectCoreAgents(
     },
   };
 }
+
+export interface RegistrySkill {
+  name: string;
+  /** Modes d'invocation présents dans le registre, ordre stable. */
+  modes: string[];
+  /** Nombre d'identités du registre portant ce skill. */
+  agents: number;
+}
+
+const SKILL_MODES: Array<[keyof CoreAgentSkills, string]> = [
+  ['core_socle', 'socle'],
+  ['model_invoked', 'model'],
+  ['manual_named', 'manuel'],
+  ['user_invoked_on_mathieux_demand', 'Mathieux'],
+];
+
+/**
+ * Skills réels du registre Core (point 3.2) : union dédupliquée des
+ * skills des cartes du registre (93 au registre 61 du 25/12/2026),
+ * jamais une liste template. Tri alphabétique stable.
+ */
+export function registrySkills(cards: CoreAgentCard[]): RegistrySkill[] {
+  const byName = new Map<string, { modes: Set<string>; agents: Set<number> }>();
+  for (const card of cards) {
+    if (!card.skills) continue;
+    for (const [key, label] of SKILL_MODES) {
+      const list = card.skills[key];
+      if (!Array.isArray(list)) continue;
+      for (const name of list) {
+        if (typeof name !== 'string' || !name.trim()) continue;
+        let entry = byName.get(name);
+        if (!entry) {
+          entry = { modes: new Set(), agents: new Set() };
+          byName.set(name, entry);
+        }
+        entry.modes.add(label);
+        entry.agents.add(card.agent_id);
+      }
+    }
+  }
+  return [...byName.entries()]
+    .map(([name, e]) => ({
+      name,
+      modes: SKILL_MODES.map(([, label]) => label).filter((label) => e.modes.has(label)),
+      agents: e.agents.size,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}

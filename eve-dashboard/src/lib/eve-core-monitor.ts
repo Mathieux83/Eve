@@ -100,6 +100,9 @@ export interface VmSnapshot {
   swapTotalBytes: number | null;
   swapPct: number | null;
   disks: MonitorDisk[];
+  /** Versions d'outils mesurées et publiées par l'agent VM (point 3.2) ;
+      vide = pas encore publié, jamais inventé. */
+  tools: Array<{ name: string; version: string }>;
   gpuPresent: boolean | null;
   collectedAt: string | null;
   stale: boolean;
@@ -273,6 +276,14 @@ function parseVm(env: CoreEnvelope): VmSnapshot {
     swapTotalBytes: swapTotal,
     swapPct: num(swap, 'pct', 'percent', 'used_pct') ?? pctOf(swapUsed, swapTotal),
     disks: parseDisks(p.disks),
+    tools: Array.isArray(p.tools)
+      ? p.tools.flatMap((entry) => {
+          const t = obj(entry);
+          const name = str(t, 'name');
+          const version = str(t, 'version');
+          return name && version ? [{ name, version }] : [];
+        })
+      : [],
     gpuPresent:
       typeof gpu.present === 'boolean' ? gpu.present
       : typeof p.gpu_present === 'boolean' ? p.gpu_present
