@@ -19,6 +19,8 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::Request;
 use tokio_tungstenite::tungstenite::Message;
 
 enum NetEvent {
@@ -161,30 +163,67 @@ impl App {
     }
 }
 
-/// URL WebSocket : EVE_CHAT_WS explicite (token du fichier ajoute
-/// si l'URL n'en porte pas, pour configurer un hote distant sans
-/// mettre le secret dans l'environnement), sinon serveur local
-/// par defaut (l'acces Tailscale se configure).
-fn ws_url_from(env_ws: Option<&str>, token: &str) -> String {
-    if let Some(u) = env_ws.map(str::trim).filter(|u| !u.is_empty()) {
-        if u.contains("token=") {
-            return u.to_string();
+/// Cible WebSocket (URL sans secret, token pour le header Bearer) :
+/// EVE_CHAT_WS explicite pour configurer un hote distant, sinon
+/// serveur local par defaut (l'acces Tailscale se configure). Un
+/// ancien `token=` dans l'URL d'environnement est extrait vers le
+/// header et retire de l'URL : le serveur refuse le token en query.
+fn ws_target_from(env_ws: Option<&str>, file_token: &str) -> (String, String) {
+    let Some(u) = env_ws.map(str::trim).filter(|u| !u.is_empty()) else {
+        return (
+            "ws://127.0.0.1:8765/?role=client".to_string(),
+            file_token.to_string(),
+        );
+    };
+    let (base, query) = match u.split_once('?') {
+        Some((b, q)) => (b, q),
+        None => (u, ""),
+    };
+    let mut token = file_token.to_string();
+    let mut pairs: Vec<&str> = Vec::new();
+    let mut has_role = false;
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        match pair.split_once('=') {
+            Some(("token", v)) if !v.is_empty() => token = v.to_string(),
+            Some(("token", _)) => {}
+            Some(("role", _)) => {
+                has_role = true;
+                pairs.push(pair);
+            }
+            _ => pairs.push(pair),
         }
-        let sep = if u.contains('?') { '&' } else { '?' };
-        return format!("{u}{sep}token={token}&role=client");
     }
-    format!("ws://127.0.0.1:8765/?token={token}&role=client")
+    if !has_role {
+        pairs.push("role=client");
+    }
+    (format!("{base}?{}", pairs.join("&")), token)
 }
 
-fn ws_url() -> String {
+fn ws_target() -> (String, String) {
     let token = read_token().unwrap_or_default();
-    ws_url_from(std::env::var("EVE_CHAT_WS").ok().as_deref(), &token)
+    ws_target_from(std::env::var("EVE_CHAT_WS").ok().as_deref(), &token)
+}
+
+/// Requete de handshake : token en header Authorization Bearer,
+/// jamais dans l'URL.
+fn ws_request(url: &str, token: &str) -> Result<Request<()>, String> {
+    let mut req = url.into_client_request().map_err(|e| e.to_string())?;
+    let value = format!("Bearer {token}")
+        .parse()
+        .map_err(|_| "token invalide pour le header".to_string())?;
+    req.headers_mut().insert("authorization", value);
+    Ok(req)
 }
 
 async fn net_task(net_tx: mpsc::Sender<NetEvent>, mut out_rx: mpsc::Receiver<String>) {
     let mut backoff = Duration::from_secs(1);
     loop {
-        match tokio_tungstenite::connect_async(ws_url()).await {
+        let (url, token) = ws_target();
+        let connected = match ws_request(&url, &token) {
+            Ok(req) => tokio_tungstenite::connect_async(req).await.map_err(|_| ()),
+            Err(_) => Err(()),
+        };
+        match connected {
             Ok((ws, _)) => {
                 backoff = Duration::from_secs(1);
                 let _ = net_tx.send(NetEvent::Connected).await;
@@ -867,20 +906,26 @@ mod tests {
     }
 
     #[test]
-    fn ws_url_defaut_local_et_env() {
-        assert_eq!(
-            ws_url_from(None, "tok"),
-            "ws://127.0.0.1:8765/?token=tok&role=client"
+    fn ws_cible_sans_token_dans_url() {
+        let (url, token) = ws_target_from(None, "tok");
+        assert_eq!(url, "ws://127.0.0.1:8765/?role=client");
+        assert_eq!(token, "tok");
+        assert_eq!(ws_target_from(Some("  "), "tok"), (url, token));
+        // Ancienne URL env avec token : extrait vers le header, retire de l'URL.
+        let (url, token) = ws_target_from(
+            Some("ws://192.0.2.10:8765/?token=ancien&role=client"),
+            "tok",
         );
-        assert_eq!(ws_url_from(Some("  "), "tok"), ws_url_from(None, "tok"));
-        assert_eq!(
-            ws_url_from(Some("ws://192.0.2.10:8765/?token=x&role=client"), "tok"),
-            "ws://192.0.2.10:8765/?token=x&role=client"
-        );
-        assert_eq!(
-            ws_url_from(Some("ws://192.0.2.10:8765/"), "tok"),
-            "ws://192.0.2.10:8765/?token=tok&role=client"
-        );
+        assert_eq!(url, "ws://192.0.2.10:8765/?role=client");
+        assert_eq!(token, "ancien");
+        assert!(!url.contains("ancien") && !url.contains("token="));
+        let (url, token) = ws_target_from(Some("ws://192.0.2.10:8765/"), "tok");
+        assert_eq!(url, "ws://192.0.2.10:8765/?role=client");
+        assert_eq!(token, "tok");
+        // Header Bearer pose, URL propre.
+        let req = ws_request(&url, &token).unwrap();
+        assert_eq!(req.headers().get("authorization").unwrap(), "Bearer tok");
+        assert!(!req.uri().to_string().contains("tok"));
     }
 
     #[test]

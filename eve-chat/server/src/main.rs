@@ -6,9 +6,10 @@
 //! dans chat.jsonl et rediffuse aux autres pairs connectés.
 
 use eve_chat_common::{
-    agent_name, bind_error_retryable, chat_log_path, env_token, eve_commands_path, eve_info_path,
-    eve_system_path, log_file_configured, resolve_bind, server_log_path, status_path,
-    token_candidate_paths, token_path, user_name, BindRetry, Envelope, Msg, STATUS_PENDING,
+    agent_name, bearer_token_ok, bind_error_retryable, chat_log_path, env_token, eve_commands_path,
+    eve_info_path, eve_system_path, log_file_configured, resolve_bind, server_log_path,
+    status_path, token_candidate_paths, token_path, user_name, BindRetry, Envelope, Msg,
+    STATUS_PENDING,
 };
 use futures_util::{SinkExt, StreamExt};
 use rand::RngCore;
@@ -857,16 +858,38 @@ fn broadcast_presence(shared: &Shared) {
     });
 }
 
-fn parse_query(uri: &tokio_tungstenite::tungstenite::http::Uri) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    if let Some(q) = uri.query() {
-        for pair in q.split('&') {
-            if let Some((k, v)) = pair.split_once('=') {
-                map.insert(k.to_string(), v.to_string());
+/// Autorise le handshake WebSocket : token en header
+/// `Authorization: Bearer` uniquement (comparaison ct_eq, voir
+/// eve-chat-common), role non secret en query (`role=client|bridge`).
+/// Un parametre `token` en query est refuse meme correct, meme avec un
+/// header valide : aucun secret ne doit transiter par l'URL
+/// (historique, logs de proxy). None = refus 403.
+fn authorize_handshake(
+    query: Option<&str>,
+    authorization: Option<&str>,
+    expected_token: &str,
+) -> Option<Role> {
+    let mut role = None;
+    for pair in query.unwrap_or_default().split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        match k {
+            "token" => return None,
+            "role" => {
+                role = match v {
+                    "client" => Some(Role::Client),
+                    "bridge" => Some(Role::Bridge),
+                    _ => None,
+                }
             }
+            _ => {}
         }
     }
-    map
+    if !bearer_token_ok(authorization, expected_token) {
+        return None;
+    }
+    role
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -879,17 +902,12 @@ async fn handle_conn(stream: TcpStream, addr: SocketAddr, shared: Arc<Shared>) {
     let ws = tokio_tungstenite::accept_hdr_async(
         stream,
         move |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
-            let params = parse_query(req.uri());
-            let token_ok = params
-                .get("token")
-                .map(|t| t == &expected_token)
-                .unwrap_or(false);
-            let role = match params.get("role").map(|s| s.as_str()) {
-                Some("client") => Some(Role::Client),
-                Some("bridge") => Some(Role::Bridge),
-                _ => None,
-            };
-            if !token_ok || role.is_none() {
+            let authorization = req
+                .headers()
+                .get("authorization")
+                .and_then(|v| v.to_str().ok());
+            let role = authorize_handshake(req.uri().query(), authorization, &expected_token);
+            if role.is_none() {
                 let mut err = ErrorResponse::new(Some("unauthorized".to_string()));
                 *err.status_mut() = StatusCode::FORBIDDEN;
                 return Err(err);
@@ -1403,6 +1421,59 @@ async fn main() -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn handshake_header_bearer_ok_roles() {
+        assert_eq!(
+            authorize_handshake(Some("role=client"), Some("Bearer tok"), "tok"),
+            Some(Role::Client)
+        );
+        assert_eq!(
+            authorize_handshake(Some("role=bridge"), Some("bearer tok"), "tok"),
+            Some(Role::Bridge)
+        );
+    }
+
+    #[test]
+    fn handshake_refuse_token_query_meme_correct() {
+        // Le secret en query est refuse, meme correct, meme avec header valide :
+        // aucun canal d'URL ne doit survivre (historique/logs).
+        assert_eq!(
+            authorize_handshake(Some("token=tok&role=client"), None, "tok"),
+            None
+        );
+        assert_eq!(
+            authorize_handshake(Some("token=tok&role=client"), Some("Bearer tok"), "tok"),
+            None
+        );
+        assert_eq!(
+            authorize_handshake(Some("role=bridge&token=faux"), Some("Bearer tok"), "tok"),
+            None
+        );
+    }
+
+    #[test]
+    fn handshake_refuse_absent_faux_basic_role_inconnu() {
+        assert_eq!(authorize_handshake(Some("role=client"), None, "tok"), None);
+        assert_eq!(
+            authorize_handshake(Some("role=client"), Some("Bearer faux"), "tok"),
+            None
+        );
+        assert_eq!(
+            authorize_handshake(Some("role=client"), Some("Basic tok"), "tok"),
+            None
+        );
+        assert_eq!(
+            authorize_handshake(Some("role=admin"), Some("Bearer tok"), "tok"),
+            None
+        );
+        assert_eq!(authorize_handshake(None, Some("Bearer tok"), "tok"), None);
+        // Token serveur vide = ferme.
+        assert_eq!(
+            authorize_handshake(Some("role=client"), Some("Bearer tok"), ""),
+            None
+        );
+    }
+
     use super::*;
 
     #[test]

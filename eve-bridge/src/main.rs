@@ -21,6 +21,8 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::{sleep, Instant};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::Request;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{client_async, WebSocketStream};
 
@@ -103,19 +105,29 @@ async fn connect_tunnel() -> Result<TcpStream, String> {
     Ok(stream)
 }
 
+/// Requete de handshake : token en header Authorization Bearer,
+/// jamais dans l'URL (le serveur refuse le token en query).
+fn ws_request(host: &str, port: u16, token: &str) -> Result<Request<()>, String> {
+    let url = format!("ws://{host}:{port}/?role=bridge");
+    let mut req = url
+        .as_str()
+        .into_client_request()
+        .map_err(|e| e.to_string())?;
+    let value = format!("Bearer {token}")
+        .parse()
+        .map_err(|_| "token invalide pour le header".to_string())?;
+    req.headers_mut().insert("authorization", value);
+    Ok(req)
+}
+
 async fn connect_ws(token: &str) -> Result<Ws, String> {
     let cfg = config::Config::from_env();
-    let mut url = url::Url::parse(&format!("ws://{}:{}/", cfg.target_host, cfg.target_port))
-        .map_err(|e| format!("bad ws url: {e}"))?;
-    url.query_pairs_mut()
-        .append_pair("token", token)
-        .append_pair("role", "bridge");
+    let request = ws_request(&cfg.target_host, cfg.target_port, token)?;
     let stream = connect_tunnel().await?;
-    let (ws, _resp) =
-        tokio::time::timeout(Duration::from_secs(30), client_async(url.as_str(), stream))
-            .await
-            .map_err(|_| "websocket handshake timed out".to_string())?
-            .map_err(|e| format!("websocket handshake failed: {e}"))?;
+    let (ws, _resp) = tokio::time::timeout(Duration::from_secs(30), client_async(request, stream))
+        .await
+        .map_err(|_| "websocket handshake timed out".to_string())?
+        .map_err(|e| format!("websocket handshake failed: {e}"))?;
     Ok(ws)
 }
 
@@ -1115,6 +1127,14 @@ async fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ws_request_header_bearer_url_sans_token() {
+        let req = ws_request("192.0.2.10", 8765, "tok").unwrap();
+        assert_eq!(req.headers().get("authorization").unwrap(), "Bearer tok");
+        assert_eq!(req.uri().to_string(), "ws://192.0.2.10:8765/?role=bridge");
+        assert!(!req.uri().to_string().contains("tok"));
+    }
 
     #[test]
     fn prepare_daemon_state_cree_etat_700_et_inbox_600() {

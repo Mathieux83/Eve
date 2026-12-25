@@ -11,6 +11,7 @@ use crate::data::{
 use std::io::ErrorKind;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
+use tungstenite::client::IntoClientRequest;
 use tungstenite::Message;
 
 pub enum ChatEvent {
@@ -54,6 +55,21 @@ fn ws_host_from(raw: Option<&str>) -> String {
 
 fn ws_host() -> String {
     ws_host_from(std::env::var("EVE_CONSOLE_WS_HOST").ok().as_deref())
+}
+
+/// Requete de handshake : token en header Authorization Bearer,
+/// jamais dans l'URL (le serveur refuse le token en query).
+fn ws_request(host: &str, token: &str) -> Result<tungstenite::http::Request<()>, String> {
+    let url = format!("ws://{host}/?role=client");
+    let mut req = url
+        .as_str()
+        .into_client_request()
+        .map_err(|e| e.to_string())?;
+    let value = format!("Bearer {token}")
+        .parse()
+        .map_err(|_| "token invalide pour le header".to_string())?;
+    req.headers_mut().insert("authorization", value);
+    Ok(req)
 }
 
 fn read_token() -> Option<String> {
@@ -102,8 +118,9 @@ fn chat_loop(event_tx: Sender<ChatEvent>, cmd_rx: Receiver<ChatCmd>, ctx: eframe
                 continue;
             }
         };
-        let url = format!("ws://{}/?token={token}&role=client", ws_host());
-        match tungstenite::connect(url.as_str()) {
+        let connected = ws_request(&ws_host(), &token)
+            .and_then(|req| tungstenite::connect(req).map_err(|e| e.to_string()));
+        match connected {
             Ok((mut socket, _)) => {
                 backoff = Duration::from_secs(1);
                 if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_mut() {
@@ -177,7 +194,15 @@ fn chat_loop(event_tx: Sender<ChatEvent>, cmd_rx: Receiver<ChatCmd>, ctx: eframe
 
 #[cfg(test)]
 mod tests {
-    use super::ws_host_from;
+    use super::{ws_host_from, ws_request};
+
+    #[test]
+    fn ws_request_header_bearer_url_sans_token() {
+        let req = ws_request("127.0.0.1:8765", "tok").unwrap();
+        assert_eq!(req.headers().get("authorization").unwrap(), "Bearer tok");
+        assert_eq!(req.uri().to_string(), "ws://127.0.0.1:8765/?role=client");
+        assert!(!req.uri().to_string().contains("tok"));
+    }
 
     #[test]
     fn ws_host_defaut_local_et_env_release() {
