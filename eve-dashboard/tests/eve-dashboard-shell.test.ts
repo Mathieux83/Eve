@@ -115,3 +115,15 @@ test('3.6 Résidus É2 : compteurs/recherche App hors template, data/shared mort
   assert.match(coreRun, /data-nav-target=\{`run-real:/);
   assert.match(coreRun, /eveRunHistory/);
 });
+
+test('5.3 En-tete chat v5 lisible : detail sur sa ligne, retour a la ligne, aucun texte superpose (point 11)', () => {
+  const app = src('App.tsx');
+  assert.match(app, /chat-head-detail/);
+  const css = src('styles.css');
+  const head = css.slice(css.indexOf('.chat-head {'), css.indexOf('.chat-list {'));
+  assert.match(head, /flex-wrap:\s*wrap/);
+  assert.match(head, /\.chat-head-detail\s*\{[^}]*flex:\s*1 1 100%/s);
+  assert.match(head, /\.chat-head-detail\s*\{[^}]*min-width:\s*0/s);
+  assert.match(head, /\.chat-head-detail\s*\{[^}]*overflow-wrap:\s*anywhere/s);
+  assert.match(head, /\.chat-head strong\s*\{[^}]*min-width:\s*0/s);
+});

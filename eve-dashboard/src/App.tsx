@@ -661,7 +661,7 @@ function Chat({ messages, setMessages, onClose, asideRef, detail, presence, eveT
 		? `Eve ${presence.eve ? 'en ligne' : 'hors ligne'} · client ${presence.client ? 'connecté' : 'absent'}`
 		: null;
 	return <aside id="chat-eve" ref={asideRef} className="chat" aria-label="Chat avec Eve">
-		<div className="chat-head"><strong>Chat avec Eve</strong>{chatTab === 'v5' && <span className="muted small" title={presenceLabel ? `${detail} · ${presenceLabel}` : detail}>{detail}{presenceLabel ? ` · ${presenceLabel}` : ''}</span>}
+		<div className="chat-head"><strong>Chat avec Eve</strong>{chatTab === 'v5' && <span className="muted small chat-head-detail" title={presenceLabel ? `${detail} · ${presenceLabel}` : detail}>{detail}{presenceLabel ? ` · ${presenceLabel}` : ''}</span>}
 			<button type="button" className="btn btn-ghost" aria-label="Fermer le chat" onClick={onClose}><X size={18} aria-hidden="true" /></button></div>
 		<div className="chat-tabs" role="tablist" aria-label="Canal de chat">
 			<button type="button" role="tab" aria-selected={chatTab === 'v5'} className={`chat-tab${chatTab === 'v5' ? ' active' : ''}`} onClick={() => setChatTab('v5')} data-testid="chat-tab-v5">v5 prod</button>
