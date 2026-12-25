@@ -9,12 +9,12 @@
  * Sections encore mock derrière ce seam : Monitoring, Plans, Panneau et
  * l'historique Eve Run du template (étiquetage fictif conservé).
  */
-import type { Agent, AgentStatus, ChatMessage } from '../data';
+import type { ChatMessage } from '../data';
 
-/** Import paresseux : le test Node du mapping charge ce module sans Vite. */
-async function mockAgents(): Promise<Agent[]> {
-  return (await import('../data')).agents;
-}
+/** Types agent v5 (point 3.6 : déplacés depuis data.ts, mock agents
+    template supprimé ; source unique Sous-Agents = registre Core). */
+export type AgentStatus = 'running' | 'done' | 'failed' | 'blocked';
+export interface Agent { id: string; name: string; task: string; status: AgentStatus; progress: number; durationSec: number; worktree: string; branch: string; parent: string; lastStep: string; started: string; }
 
 /** Forme brute renvoyée par la commande Rust `get_agents` (miroir du status.json v5). */
 export interface RawAgent {
@@ -32,21 +32,6 @@ export interface RawAgent {
   duration_s: number | null;
   ssh_id: string | null;
   machine: string | null;
-}
-
-export interface AgentsSnapshot {
-  generated_at: string | null;
-  source_path: string;
-  agents: RawAgent[];
-}
-
-export type AgentsSource = 'reel' | 'mock' | 'fallback';
-
-export interface AgentsResult {
-  agents: Agent[];
-  source: AgentsSource;
-  /** Libellé honnête affiché dans la section Sous-Agents. */
-  detail: string;
 }
 
 export type PtyStateName = 'connecting' | 'waiting' | 'connected' | 'closed' | 'error';
@@ -113,7 +98,6 @@ export interface EveRunHistoryEntry {
 }
 
 export interface EveClient {
-  getAgents(): Promise<AgentsResult>;
   /** Ouvre le PTY via le proxy Rust ; retourne la génération des événements. */
   ptyConnect(cols: number, rows: number, onEvent: (e: PtyEvent) => void): Promise<number>;
   ptyWrite(data: string): Promise<void>;
@@ -191,13 +175,6 @@ const MOCK_REFUSAL = 'Indisponible hors de l\'exe Eve Dashboard : aucun backend 
   + 'dans le navigateur (mock du template, aucun token demandé ni stocké).';
 
 export const mockClient: EveClient = {
-  async getAgents(): Promise<AgentsResult> {
-    return {
-      agents: await mockAgents(),
-      source: 'mock',
-      detail: 'Données fictives du template (mock) : aucune connexion au statut réel.',
-    };
-  },
   async ptyConnect(): Promise<number> { throw new Error(MOCK_REFUSAL); },
   async ptyWrite(): Promise<void> { throw new Error(MOCK_REFUSAL); },
   async ptyResize(): Promise<void> { throw new Error(MOCK_REFUSAL); },
@@ -212,26 +189,6 @@ export const mockClient: EveClient = {
 };
 
 export const tauriClient: EveClient = {
-  async getAgents(): Promise<AgentsResult> {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      const snap = await invoke<AgentsSnapshot>('get_agents');
-      const now = new Date();
-      return {
-        agents: snap.agents.map((a, i) => mapRawAgent(a, i, now)),
-        source: 'reel',
-        detail: `Données réelles : ${snap.source_path}`
-          + (snap.generated_at ? ` (généré à ${new Date(snap.generated_at).toLocaleTimeString('fr-FR')})` : ''),
-      };
-    } catch (e) {
-      // Fallback honnête : mock affiché, mais étiqueté comme tel avec la cause.
-      return {
-        agents: await mockAgents(),
-        source: 'fallback',
-        detail: `Statut réel illisible (${String(e)}) : données fictives du template affichées en repli.`,
-      };
-    }
-  },
   async ptyConnect(cols, rows, onEvent) {
     return connectWithEvents<PtyEvent>('pty-event', 'pty_connect', { cols, rows }, onEvent, 'pty');
   },

@@ -15,12 +15,7 @@ import {
 	TerminalSquare,
 	X,
 } from "lucide-react";
-import {
-	commands,
-	initialMessages,
-	plans as fallbackPlans,
-	runPlans,
-} from "./data";
+import { initialMessages, plans as fallbackPlans } from "./data";
 import type { ChatMessage, SectionId } from "./data";
 import { eveClient, isTauri, mapChatMessage } from "./lib/eve-client";
 import type { ChatEvent } from "./lib/eve-client";
@@ -59,10 +54,6 @@ import {
 } from "./lib/eve-core-plans";
 
 type Theme = "dark" | "light";
-const runCommandCount = runPlans.reduce(
-	(acc, p) => acc + p.lanes.reduce((a, l) => a + l.commands.length, 0),
-	0,
-);
 const fallbackActiveRootPlans = fallbackPlans.filter(
 	(p) => p.status === "actif" || p.status === "en_cours",
 ).length;
@@ -79,13 +70,7 @@ const sections: {
 		label: "Sous-Agents",
 		icon: Bot,
 	},
-	{
-		id: "run",
-		label: "Eve Run",
-		icon: TerminalSquare,
-		count: runCommandCount,
-		countLabel: `Eve Run, ${runCommandCount} commandes des plans actifs`,
-	},
+	{ id: "run", label: "Eve Run", icon: TerminalSquare },
 	{ id: "monitoring", label: "Monitoring VM", icon: Gauge },
 	{
 		id: "plans",
@@ -325,26 +310,12 @@ export default function App() {
 		? {
 				core: coreMatches.length,
 				plans: planMatches.length,
-							agents: coreMatches.length,
-				commands:
-					commands.filter((c) =>
-						`${c.command} ${c.worker} ${c.lane}`.toLowerCase().includes(q),
-					).length +
-					runPlans.reduce(
-						(acc, p) =>
-							acc +
-							p.lanes.reduce(
-								(a, l) =>
-									a +
-									l.commands.filter((c) =>
-										`${p.title} ${l.name} ${l.task} ${c.command} ${c.task} ${c.worker}`
-											.toLowerCase()
-											.includes(q),
-									).length,
-								0,
-							),
-						0,
-					),
+				agents: coreMatches.length,
+				commands: runState.runs.filter((r) =>
+					`${r.cmd_redacted} ${r.submitted_by} ${r.lane ?? ""} ${r.status}`
+						.toLowerCase()
+						.includes(q),
+				).length,
 			}
 		: null;
 	const runningCount = coreCards.filter((c) => c.status === "running" && !c.archived).length;
@@ -352,7 +323,7 @@ export default function App() {
 	const runShadowActive = runShadowCounts.queued + runShadowCounts.running;
 	const runCountLabel = runState.snapshotReceived
 		? `Eve Run Core shadow, ${runShadowActive} commandes actives (${runShadowCounts.queued} en file, ${runShadowCounts.running} en cours), pont ${runState.bridgeOnline ? "en ligne" : "hors ligne"}, executor v5 prod intacte`
-		: `Eve Run, ${runCommandCount} commandes des plans actifs (template, pas encore de snapshot Core shadow)`;
+		: "Eve Run, pas encore de snapshot Core shadow reçu, aucun compteur inventé";
 	const props = {
 		query,
 		setQuery,
@@ -423,9 +394,9 @@ export default function App() {
 								>
 									<Icon size={18} aria-hidden='true' />
 									<span className='nav-label'>{s.label}</span>
-									{(s.id === "agents" ? runningCount : s.id === "plans" ? activeRootPlans : s.id === "run" && runState.snapshotReceived ? runShadowActive : s.count) !== undefined && (
+									{(s.id === "agents" ? runningCount : s.id === "plans" ? activeRootPlans : s.id === "run" ? (runState.snapshotReceived ? runShadowActive : undefined) : s.count) !== undefined && (
 										<span className='nav-count num' aria-hidden='true'>
-											{s.id === "agents" ? runningCount : s.id === "plans" ? activeRootPlans : s.id === "run" && runState.snapshotReceived ? runShadowActive : s.count}
+											{s.id === "agents" ? runningCount : s.id === "plans" ? activeRootPlans : s.id === "run" ? (runState.snapshotReceived ? runShadowActive : undefined) : s.count}
 										</span>
 									)}
 								</button>

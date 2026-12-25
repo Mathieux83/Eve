@@ -24,6 +24,13 @@ import {
 	subscribeCoreRun,
 } from "./lib/eve-core-run";
 import type { CoreRun as CoreRunRecord, CoreRunState } from "./lib/eve-core-run";
+import { eveClient, formatPickup, isTauri, type EveRunHistoryEntry } from "./lib/eve-client";
+import {
+	consumeNavTarget,
+	peekNavTarget,
+	revealNavTarget,
+	subscribeNavTarget,
+} from "./lib/nav-target";
 
 const PRESETS = [
 	"Write-Output 'echo-shadow'",
@@ -61,6 +68,53 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 	const [closedGroups, setClosedGroups] = useState<Set<string>>(new Set());
 	const [closedLanes, setClosedLanes] = useState<Set<string>>(new Set());
 	const outputRef = useRef<HTMLPreElement | null>(null);
+	// Point 3.6 : cible nav run-real (mini-carte historique v5 de la Vue
+	// d'ensemble) réparée — consommée ici, entrée v5 réelle relue et
+	// surlignée/focus, jamais un clic sans effet.
+	const [targeted, setTargeted] = useState<EveRunHistoryEntry | null>(null);
+	const [targetNotice, setTargetNotice] = useState<string | null>(null);
+	useEffect(() => {
+		let alive = true;
+		const handle = () => {
+			const id = peekNavTarget("run-real");
+			if (!id) return;
+			if (!isTauri()) {
+				setTargetNotice("Commande Eve Run v5 ciblée : historique réel disponible uniquement dans l'exe Eve Dashboard.");
+				consumeNavTarget("run-real", id);
+				return;
+			}
+			eveClient
+				.eveRunHistory(50)
+				.then((entries) => {
+					if (!alive) return;
+					const entry = entries.find((e) => e.id === id) ?? null;
+					setTargeted(entry);
+					setTargetNotice(
+						entry
+							? null
+							: `Commande v5 ${id} introuvable dans les 50 dernières entrées de la file Eve Run.`,
+					);
+					if (entry) {
+						window.requestAnimationFrame(() => {
+							if (revealNavTarget("run-real", id)) consumeNavTarget("run-real", id);
+						});
+					} else {
+						consumeNavTarget("run-real", id);
+					}
+				})
+				.catch((e: unknown) => {
+					if (!alive) return;
+					setTargetNotice(`Historique Eve Run v5 illisible : ${String(e instanceof Error ? e.message : e)}`);
+					consumeNavTarget("run-real", id);
+				});
+		};
+		handle();
+		const unsubscribe = subscribeNavTarget(handle);
+		return () => {
+			alive = false;
+			unsubscribe();
+		};
+	}, []);
 	const followRef = useRef(true);
 
 	const counts = runCounts(state.runs);
@@ -179,6 +233,26 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 
 	return (
 		<div data-testid="core-run">
+		{targetNotice && <p className="alert alert-info" role="status">{targetNotice}</p>}
+		{targeted && (
+			<Panel title="Commande Eve Run v5 ciblée (historique réel)">
+				<div
+					className="row"
+					tabIndex={-1}
+					data-nav-target={`run-real:${targeted.id}`}
+				>
+					<span className="row-main">
+						<span className="mono ellipsis" title={targeted.cmd}>{targeted.cmd}</span>
+						<span className="muted num">
+							{targeted.ts ? new Date(targeted.ts).toLocaleTimeString("fr-FR", { timeZone: "Europe/Paris" }) : "-"} · {formatPickup(targeted.pickup_ms)} · {targeted.id}
+						</span>
+					</span>
+					<ToneBadge tone={targeted.state === "done" ? (targeted.exit_code === 0 ? "success" : "error") : "info"}>
+						{targeted.state === "done" ? `code ${targeted.exit_code}` : "en cours"}
+					</ToneBadge>
+				</div>
+			</Panel>
+		)}
 		<Panel
 			title="Eve Run — Eve Core"
 			action={(

@@ -101,3 +101,17 @@ test('3.5 Mix seul : plus de Variant ni sélecteurs Continuité/SaaS, thème dé
   assert.match(css, /data-theme="dark"/);
   assert.match(css, /data-theme="light"/);
 });
+
+test('3.6 Résidus É2 : compteurs/recherche App hors template, data/shared morts supprimés, nav run-real réparée', () => {
+  const app = src('App.tsx');
+  assert.doesNotMatch(app, /runPlans|commands,|runCommandCount/);
+  assert.match(app, /runState\.runs\.filter/);
+  const data = src('data.ts');
+  assert.doesNotMatch(data, /export const (lanes|nextSteps|runPlans|commands|agents|agentPlans|gauges|metrics|skills|tools|configEntries|configFiles)\b/);
+  const shared = src('sections/shared.ts');
+  assert.doesNotMatch(shared, /runPlan|laneProgress|laneStatus|runCounters|nodeProgress|flattenNodes|formatSimDuration|useNavHighlight/);
+  const coreRun = src('CoreRun.tsx');
+  assert.match(coreRun, /peekNavTarget\("run-real"\)/);
+  assert.match(coreRun, /data-nav-target=\{`run-real:/);
+  assert.match(coreRun, /eveRunHistory/);
+});

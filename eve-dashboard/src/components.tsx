@@ -7,7 +7,7 @@ import {
 	LoaderCircle,
 	PauseCircle,
 } from "lucide-react";
-import type { AgentStatus } from "./data";
+import type { AgentStatus } from "./lib/eve-client";
 
 export type Tone = "success" | "warning" | "error" | "info" | "neutral";
 export const statusMeta: Record<AgentStatus, { label: string; tone: Tone }> = {
