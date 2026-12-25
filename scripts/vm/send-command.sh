@@ -11,6 +11,8 @@
 #                   (contient commands.jsonl et results\)
 # Variables optionnelles : EVE_SSH_KEY (défaut $HOME/.ssh/id_ed25519),
 # EVE_CONNECT_PROXY (défaut connect-proxy.py voisin ; vide = SSH direct),
+# EVE_ENV_FILE (défaut $HOME/.config/eve/eve.env, chargé seulement si
+# EVE_SSH_TARGET et EVE_REMOTE_DIR sont absents ; vide = désactivé),
 # EVE_SEND_TIMEOUT / EVE_SEND_POLL (secondes, entiers positifs exigés,
 # poll >= 1 ; défauts 600 / 3). EVE_SEND_TIMEOUT est le budget total
 # (append, polls, lectures .txt, attentes) : chaque opération SSH
@@ -57,6 +59,26 @@
 # - chaque ssh (append/poll/lecture) passe par timeout borné au
 #   temps restant ; code ssh préservé si l'opération finit à
 #   temps, 124 + message de timeout si le deadline est atteint.
+# Chargeur de config : les appelants lancent souvent ce script sans
+# sourcer la config et sans variable ; dans ce cas seulement, charger
+# ~/.config/eve/eve.env (EVE_ENV_FILE pour surcharger le chemin,
+# valeur vide = chargeur désactivé). Une configuration partielle
+# explicite de l'appelant est respectée telle quelle (refus si
+# incomplète, aucun remplissage silencieux) et aucune variable déjà
+# posée n'est écrasée (snapshot/restauration, valeur vide explicite
+# comprise).
+_eve_env_file="${EVE_ENV_FILE-$HOME/.config/eve/eve.env}"
+if [[ -n "$_eve_env_file" && -f "$_eve_env_file" ]] && \
+   { [[ -z "${EVE_SSH_TARGET:-}" && -z "${EVE_REMOTE_DIR:-}" ]]; }; then
+  _eve_saved="$(export -p | grep -E '^declare -x EVE_' || true)"
+  set -a
+  # shellcheck disable=SC1090
+  . "$_eve_env_file"
+  set +a
+  [[ -n "$_eve_saved" ]] && eval "$_eve_saved"
+  unset _eve_saved
+fi
+unset _eve_env_file
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -68,7 +90,7 @@ TARGET="${EVE_SSH_TARGET:-}"
 SSH_KEY="${EVE_SSH_KEY:-$HOME/.ssh/id_ed25519}"
 CONNECT_PROXY="${EVE_CONNECT_PROXY-$SCRIPT_DIR/connect-proxy.py}"
 SSH=(ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes
-     -o ConnectTimeout=30)
+     -o "UserKnownHostsFile=$HOME/.ssh/known_hosts" -o ConnectTimeout=30)
 [[ -n "$CONNECT_PROXY" ]] && SSH+=(-o "ProxyCommand=\"$CONNECT_PROXY\" %h %p")
 SSH+=("$TARGET")
 

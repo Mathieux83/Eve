@@ -167,6 +167,14 @@ for var in EVE_SSH_TARGET EVE_REMOTE_DIR; do
   rm -f "$errf"
 done
 
+# 5e. Chargeur EVE_ENV_FILE : chargé seulement si les deux variables
+# obligatoires sont absentes (fixtures fictives, mode payload).
+envfile=$(mktemp)
+printf 'EVE_SSH_TARGET=utilisateur@pc-envfile.invalid\nEVE_REMOTE_DIR=C:\\\\Users\\\\Public\\\\eve-chat\n' >"$envfile"
+j=$(env -u EVE_SSH_TARGET -u EVE_REMOTE_DIR EVE_ENV_FILE="$envfile" EVE_SEND_PRINT_PAYLOAD=1 "$SCRIPT" "x" 2>/dev/null)
+assert_json env_file_charge_si_variables_absentes "$j" "d['cmd']=='x'"
+rm -f "$envfile"
+
 # 6. Garanties durcies conservées (lecture du script ; motifs littéraux)
 g=1
 # shellcheck disable=SC2016
@@ -175,6 +183,8 @@ grep -q 'for _attempt in 1 2 3 4 5; do' "$SCRIPT" || g=0
 # shellcheck disable=SC2016
 grep -q 'cmp -s "$txtfile1" "$txtfile2"' "$SCRIPT" || g=0
 grep -q 'EVE_SEND_TIMEOUT:-600' "$SCRIPT" || g=0
+# shellcheck disable=SC2016
+grep -q 'UserKnownHostsFile=$HOME/.ssh/known_hosts' "$SCRIPT" || g=0
 grep -q 'EVE_SSH_TARGET obligatoire' "$SCRIPT" || g=0
 grep -q 'EVE_REMOTE_DIR obligatoire' "$SCRIPT" || g=0
 grep -Eq '\$\{?EVE_WORKER_NAME' "$SCRIPT" && g=0   # affinité explicite seulement

@@ -5,3 +5,5 @@ scripts/** text eol=lf
 eve-bridge/** text eol=lf
 # Guide public et config exemple : LF (lus/sourcés côté VM).
 docs/** text eol=lf
+# Scripts shell Eve Core exécutés côté VM : même raison (shebangs).
+eve-core/scripts/** text eol=lf
