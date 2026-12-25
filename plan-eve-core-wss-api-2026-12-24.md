@@ -373,6 +373,7 @@ Superviseur Chat. Bloquée par étape 1.
 - [x] Point 5.1 : import historique chat depuis `C:\ProgramData\Eve\data\chat.jsonl` source actuelle, ancien `C:\Users\Public\eve-chat\chat.jsonl` seulement en contrôle de déduplication par ID/hash, comptage et hash avant/après, canaux et présence.
 - Point 5.2 : double écriture transitoire contrôlée puis bascule, pièces jointes API.
 - Point 5.3 : clients Dashboard, terminal et iPhone éventuel sur même protocole.
+  - Avancement partiel 25/12 (Jade ID 19, branche locale `ticket/iphone-appairage` depuis `feat/mix-tauri-console`, non déployée en shadow sans feu vert Bob, coordination Otto/Adam) : page minimale `GET /iphone` dans Eve Core — token collé ou fragment QR `#…` jamais envoyé au serveur ni journalisé, `localStorage`, WSS canal `chat` lecture seule, scopes iPhone existants, origine même-site autorisée (l'origine tailnet promise par le README n'était pas dans le code), origine tierce refusée. Preuve PC : `iphone_integration` 4/4 + `chat_integration` 2/2. Non prouvé : déploiement shadow, ouverture et snapshot sur l'iPhone réel de Mathieux — point 5.3 non validé.
 - Rollback : arrêt double écriture, retour chat v5 source unique, messages Core exportés et dédupliqués par ID avant réimport éventuel.
 - Critère sortie : round-trip VM, Dashboard, terminal prouvé, aucune perte ni doublon après reconnexion.
 

@@ -12,6 +12,7 @@ pub mod chat_inbox;
 pub mod cli;
 pub mod config;
 pub mod hub;
+pub mod iphone_page;
 pub mod monitor_pc;
 pub mod monitor_vm;
 pub mod panel;

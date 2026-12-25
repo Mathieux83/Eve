@@ -304,9 +304,19 @@ impl Config {
         ip.is_loopback() || self.allow.iter().any(|c| c.contains(ip))
     }
     pub fn origin_allowed(&self, origin: Option<&str>) -> bool {
+        self.origin_allowed_for_host(origin, None)
+    }
+    /// Origine autorisée : allowlist explicite, ou même-site (page servie
+    /// par Core, ex. GET /iphone puis WSS /ws depuis l'iPhone : l'origine
+    /// `https://<nom-tailnet>:2027` promise par le README sans nom en dur).
+    /// Même-site seul ne donne rien : allowlist de pairs et token scopé
+    /// restent exigés ensuite, un site tiers n'a ni l'un ni l'autre.
+    pub fn origin_allowed_for_host(&self, origin: Option<&str>, host: Option<&str>) -> bool {
         match origin {
             None => true, // client non-navigateur : le token reste exigé
-            Some(o) => self.origins.iter().any(|a| a == o),
+            Some(o) => {
+                self.origins.iter().any(|a| a == o) || host.is_some_and(|h| same_origin(o, h))
+            }
         }
     }
     pub fn tls_mode(&self) -> &'static str {
@@ -315,6 +325,18 @@ impl Config {
         } else {
             "pending_tailscale_dashboard"
         }
+    }
+}
+
+/// `https://hote:2027` est même-site pour `Host: hote:2027` (autorité
+/// exacte, casse ignorée, aucun chemin). Tout le reste est refusé.
+fn same_origin(origin: &str, host: &str) -> bool {
+    let authority = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"));
+    match authority {
+        Some(a) => !a.is_empty() && !a.contains('/') && a.eq_ignore_ascii_case(host.trim()),
+        None => false,
     }
 }
 
