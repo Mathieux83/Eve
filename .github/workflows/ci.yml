@@ -284,7 +284,7 @@ jobs:
                   "eve-core/scripts/test-service-evecore.ps1:14": "a33e5b65269c3fa467081fd61a0804b5ce8807774c083944a2c1258d791c36cf",
               },
               "win_user_path": {
-                  "eve-console-app/src/data.rs:3305": "8e9621af893d8e8e3896640d33cc6be32363d29290f88eee7a356bb277e60fdf",
+                  "eve-console-app/src/data/tests/command_git.rs:75": "a35fda20a43e57f6757d337a7b5e1ed12e4607775acf68e335eed250744be204",
                   "eve-console-app/src/ui_chat.rs:426": "bb898767fe2364169bd0c6e178e0f3041f0ad5045e29d91035ddfbb5ea1531a6",
                   "eve-console-app/src/ui_logic.rs:3209": "38787c0b35097c4d3a5531c6cb030a64d2f66858f13faff17a774031c946167e",
                   "scripts/vm/tests/tests-eve-ssh-mock.sh:62": "723a235bb1879a316ca7b7fb556789fdd9f7d683aafd5bd5c3b75cb361db89db",
