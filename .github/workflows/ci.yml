@@ -7,8 +7,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    # Audit hebdomadaire des lockfiles : une vulnerabilite publiee apres
+    # le merge doit faire echouer la CI meme sans changement de code.
+    - cron: '17 5 * * 1' # lundi 05:17 UTC
 jobs:
   changes:
+    if: github.event_name != 'schedule' # sur schedule, seul lockfile-audit tourne
     runs-on: ubuntu-latest
     outputs:
       console: ${{ steps.filter.outputs.console }}
@@ -20,6 +25,7 @@ jobs:
       core: ${{ steps.filter.outputs.core }}
       dashboard: ${{ steps.filter.outputs.dashboard }}
       pty: ${{ steps.filter.outputs.pty }}
+      lockfiles: ${{ steps.filter.outputs.lockfiles }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
@@ -57,6 +63,11 @@ jobs:
               - '.github/workflows/ci.yml'
             pty:
               - 'eve-pty/**'
+              - '.github/workflows/ci.yml'
+            lockfiles:
+              - '**/Cargo.lock'
+              - 'eve-dashboard/package.json'
+              - 'eve-dashboard/package-lock.json'
               - '.github/workflows/ci.yml'
   eve-console:
     needs: changes
@@ -578,3 +589,37 @@ jobs:
               print(hit)
           sys.exit(1 if hits else 0)
           PYEOF
+  lockfile-audit:
+    # Should 6 audit : vulnerabilites connues des lockfiles commites.
+    # cargo audit fetch la base RustSec, npm audit envoie l'arbre de
+    # dependances au registre npm : en CI uniquement, jamais en local
+    # sans accord. Aucun secret, token lecture seule, aucun script
+    # d'installation execute (npm audit sur le lockfile seul).
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.lockfiles == 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-audit@0.23.0
+      - name: cargo audit (tous les Cargo.lock commites)
+        run: |
+          status=0
+          for lock in $(git ls-files -- '*Cargo.lock'); do
+            echo "== $lock"
+            cargo audit --file "$lock" || status=1
+          done
+          exit $status
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version: 22
+      - name: npm audit (eve-dashboard, gate high et critique)
+        if: ${{ !cancelled() }}
+        working-directory: eve-dashboard
+        run: npm audit --package-lock-only --audit-level=high
