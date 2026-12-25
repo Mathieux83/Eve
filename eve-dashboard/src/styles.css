@@ -1,5 +1,6 @@
-/* Tokens orthogonaux — seuls blocs contenant des hex. Même DOM partout.
-   data-theme = palette (sombre/clair), data-variant = layout/densité. Les deux axes se combinent librement. */
+/* Tokens — seuls blocs contenant des hex. Même DOM partout.
+   data-theme = palette (sombre/clair, découplé), data-variant="mix" =
+   layout unique retenu (point 3.5, Continuité/SaaS supprimées). */
 .app[data-theme="dark"] {
 	color-scheme: dark;
 	--bg: #0e1116;
@@ -40,30 +41,8 @@
 	--term-bg: #eef1f5;
 	--term-text: #17202b;
 }
-/* Continuité : dense, net, sans ombre. */
-.app[data-variant="continuite"] {
-	--font-size: 13px;
-	--title-size: 16px;
-	--h2-size: 15px;
-	--h3-size: 13px;
-	--row-h: 32px;
-	--nav-h: 30px;
-	--btn-h: 28px;
-	--radius-panel: 6px;
-	--radius-control: 4px;
-	--pad: 16px;
-	--panel-pad: 16px;
-	--gap: 16px;
-	--sidebar-w: 232px;
-	--topbar-h: 44px;
-	--chat-w: 360px;
-	--content-max: 1600px;
-	--shadow: none;
-	--nav-active-bg: var(--surface-hover);
-	--nav-active-bar: 2px;
-}
-/* Mix : aération SaaS (14px, lignes 44px, paddings généreux) + identité Continuité
-   (bordures hairline 1px, ombre très discrète, barre d'accent nav, rayons plus nets que SaaS). */
+/* Mix (layout unique) : 14px, lignes 44px, paddings généreux, bordures
+   hairline 1px, ombre très discrète, barre d'accent nav, rayons nets. */
 .app[data-variant="mix"] {
 	--font-size: 14px;
 	--title-size: 18px;
@@ -85,40 +64,8 @@
 	--nav-active-bg: color-mix(in srgb, var(--accent) 12%, transparent);
 	--nav-active-bar: 2px;
 }
-/* SaaS moderne : aéré, rayons doux, ombre douce. */
-.app[data-variant="saas"] {
-	--font-size: 14px;
-	--title-size: 20px;
-	--h2-size: 16px;
-	--h3-size: 14px;
-	--row-h: 44px;
-	--nav-h: 38px;
-	--btn-h: 36px;
-	--radius-panel: 12px;
-	--radius-control: 8px;
-	--pad: 24px;
-	--panel-pad: 20px;
-	--gap: 20px;
-	--sidebar-w: 260px;
-	--topbar-h: 56px;
-	--chat-w: 380px;
-	--content-max: 1440px;
-	--shadow: 0 1px 2px rgb(0 0 0/0.06);
-	--nav-active-bg: color-mix(in srgb, var(--accent) 10%, transparent);
-	--nav-active-bar: 0px;
-}
 /* Densité compacte : mêmes tokens de layout, valeurs réduites, pilotée par data-density. */
-.app[data-variant="continuite"][data-density="compact"] {
-	--row-h: 26px;
-	--nav-h: 26px;
-	--btn-h: 24px;
-	--pad: 12px;
-	--panel-pad: 12px;
-	--gap: 12px;
-	--topbar-h: 40px;
-}
-.app[data-variant="mix"][data-density="compact"],
-.app[data-variant="saas"][data-density="compact"] {
+.app[data-variant="mix"][data-density="compact"] {
 	--row-h: 34px;
 	--nav-h: 32px;
 	--btn-h: 30px;
@@ -411,27 +358,6 @@ ul {
 }
 .pill-btn:hover {
 	background: var(--surface-hover);
-}
-.variant-switch {
-	display: flex;
-	border: 1px solid var(--border);
-	border-radius: var(--radius-control);
-	overflow: hidden;
-}
-.variant-switch a {
-	padding: 0 12px;
-	height: var(--btn-h);
-	display: inline-flex;
-	align-items: center;
-	color: var(--text-muted);
-	text-decoration: none;
-	white-space: nowrap;
-	transition: background 0.15s;
-}
-.variant-switch a.active {
-	background: var(--accent);
-	color: var(--accent-ink);
-	font-weight: 600;
 }
 .theme-btn {
 	min-width: var(--btn-h);
@@ -1152,9 +1078,6 @@ ul {
 	.chat-label {
 		display: none;
 	}
-	.variant-switch {
-		order: 6;
-	}
 	.search {
 		order: 7;
 		flex: 1 1 120px;
@@ -1166,14 +1089,9 @@ ul {
 	.chat-form input {
 		height: 44px;
 	}
-	.variant-switch a,
 	.btn,
 	.chip {
 		min-height: 44px;
-	}
-	.variant-switch a {
-		padding: 0 6px;
-		font-size: 13px;
 	}
 	.theme-btn {
 		min-width: 44px;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent, RefObject } from "react";
+import type { RefObject } from "react";
 import {
 	Bot,
 	ClipboardList,
@@ -58,13 +58,7 @@ import {
 	type CorePlansState,
 } from "./lib/eve-core-plans";
 
-type Variant = "continuite" | "mix" | "saas";
 type Theme = "dark" | "light";
-const VARIANT_PATH: Record<Variant, string> = {
-	continuite: "/continuite",
-	mix: "/mix",
-	saas: "/saas-moderne",
-};
 const runCommandCount = runPlans.reduce(
 	(acc, p) => acc + p.lanes.reduce((a, l) => a + l.commands.length, 0),
 	0,
@@ -100,17 +94,9 @@ const sections: {
 	},
 	{ id: "panel", label: "Panneau Eve", icon: Settings2 },
 ];
-/** Chemins exacts seulement : racine et tout chemin inconnu sont remplacés par /mix. */
-function variantFromPath(): Variant {
-	const p = window.location.pathname;
-	if (p === "/continuite") return "continuite";
-	if (p === "/saas-moderne") return "saas";
-	if (p !== "/mix") window.history.replaceState(null, "", "/mix");
-	return "mix";
-}
 const THEME_KEY = "eve-theme";
 /** État initial lu depuis le dataset posé par le script anti-flash d'index.html : aucun mismatch, aucun flash. */
-function initialTheme(variant: Variant): Theme {
+function initialTheme(): Theme {
 	const posed = document.documentElement.dataset.theme;
 	if (posed === "dark" || posed === "light") return posed;
 	try {
@@ -119,8 +105,6 @@ function initialTheme(variant: Variant): Theme {
 	} catch {
 		/* stockage indisponible */
 	}
-	if (variant === "continuite") return "dark";
-	if (variant === "saas") return "light";
 	return window.matchMedia("(prefers-color-scheme: light)").matches
 		? "light"
 		: "dark";
@@ -146,8 +130,7 @@ function initialChatOpen(): boolean {
 	return readChatPref() ?? window.innerWidth > 1100;
 }
 export default function App() {
-	const [variant, setVariant] = useState<Variant>(variantFromPath);
-	const [theme, setTheme] = useState<Theme>(() => initialTheme(variant));
+	const [theme, setTheme] = useState<Theme>(initialTheme);
 	const [section, setSection] = useState<SectionId>("overview");
 	const [query, setQuery] = useState("");
 	const [coreCards, setCoreCards] = useState<CoreAgentCard[]>(() => getCoreRegistryCards());
@@ -289,18 +272,6 @@ export default function App() {
 			/* stockage indisponible */
 		}
 	};
-	useEffect(() => {
-		const onPop = () => setVariant(variantFromPath());
-		window.addEventListener("popstate", onPop);
-		return () => window.removeEventListener("popstate", onPop);
-	}, []);
-	const switchVariant = (e: MouseEvent, v: Variant) => {
-		e.preventDefault();
-		const path = VARIANT_PATH[v];
-		if (window.location.pathname !== path)
-			window.history.pushState(null, "", path);
-		setVariant(v);
-	};
 	const go = (s: SectionId) => {
 		setSection(s);
 		setNavOpen(false);
@@ -399,7 +370,7 @@ export default function App() {
 	return (
 		<div
 			className='app'
-			data-variant={variant}
+			data-variant='mix'
 			data-theme={theme}
 			data-density={dense ? "compact" : "normal"}
 		>
@@ -617,36 +588,6 @@ export default function App() {
 							</span>
 						</button>
 					)}
-					<div
-						className='variant-switch'
-						role='group'
-						aria-label='Choisir la variante visuelle'
-					>
-						<a
-							href='/continuite'
-							onClick={(e) => switchVariant(e, "continuite")}
-							aria-current={variant === "continuite" ? "page" : undefined}
-							className={variant === "continuite" ? "active" : ""}
-						>
-							Continuité
-						</a>
-						<a
-							href='/mix'
-							onClick={(e) => switchVariant(e, "mix")}
-							aria-current={variant === "mix" ? "page" : undefined}
-							className={variant === "mix" ? "active" : ""}
-						>
-							Mix
-						</a>
-						<a
-							href='/saas-moderne'
-							onClick={(e) => switchVariant(e, "saas")}
-							aria-current={variant === "saas" ? "page" : undefined}
-							className={variant === "saas" ? "active" : ""}
-						>
-							SaaS moderne
-						</a>
-					</div>
 					<button
 						type='button'
 						className='btn theme-btn'

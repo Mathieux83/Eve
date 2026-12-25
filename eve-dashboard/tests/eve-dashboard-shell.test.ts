@@ -88,3 +88,16 @@ test('3.4 Sidebar sobre : pastilles + libellés courts Eve Run/VM/Core, détail 
   assert.match(sidebar, /title=\{`Eve Core : \$\{runShadowLabel\}`\}/);
   assert.match(sidebar, /aria-label=/);
 });
+
+test('3.5 Mix seul : plus de Variant ni sélecteurs Continuité/SaaS, thème découplé conservé', () => {
+  const app = src('App.tsx');
+  assert.doesNotMatch(app, /Variant|variantFromPath|switchVariant|variant-switch|Continuité|SaaS moderne/);
+  assert.match(app, /data-variant='mix'/);
+  assert.match(app, /toggleTheme/);
+  assert.match(app, /data-theme=\{theme\}/);
+  const css = src('styles.css');
+  assert.doesNotMatch(css, /data-variant="continuite"|data-variant="saas"|\.variant-switch/);
+  assert.match(css, /data-variant="mix"/);
+  assert.match(css, /data-theme="dark"/);
+  assert.match(css, /data-theme="light"/);
+});
