@@ -2,12 +2,12 @@
   "version": 2,
   "source": "~/workspace/agents/registry/registry.json (VM, registre final 61, D5)",
   "validated_by": "Mathieux",
-  "validated_at": "2026-12-24",
+  "validated_at": "2026-12-25 (hiérarchie 1-5 coordinateurs, 6-15 superviseurs)",
   "count": 61,
   "structure": {
     "direction": "0",
-    "superviseurs": "1-10",
-    "coordinateurs": "11-15",
+    "coordinateurs": "1-5",
+    "superviseurs": "6-15",
     "workers/frontend": "16-26",
     "workers/backend": "27-37",
     "workers/transversal": "38-40",
@@ -118,9 +118,9 @@
     {
       "id": 1,
       "name": "Bob",
-      "role": "superviseur",
-      "family": "superviseurs",
-      "subcategory": "supervision",
+      "role": "coordinateur",
+      "family": "coordinateurs",
+      "subcategory": "coordination",
       "specialty": "supervision d'étape frontend/UI, arbitrage des points et validation",
       "tags": [
         "pyramide",
@@ -129,9 +129,9 @@
         "frontend",
         "ui"
       ],
-      "path": "superviseurs/id-001-bob",
-      "category": "superviseurs",
-      "directory": "superviseurs/id-001-bob",
+      "path": "coordinateurs/id-001-bob",
+      "category": "coordinateurs",
+      "directory": "coordinateurs/id-001-bob",
       "skills": {
         "model_invoked": [
           "mp-code-review",
@@ -176,9 +176,9 @@
     {
       "id": 2,
       "name": "Kevin",
-      "role": "superviseur",
-      "family": "superviseurs",
-      "subcategory": "supervision",
+      "role": "coordinateur",
+      "family": "coordinateurs",
+      "subcategory": "coordination",
       "specialty": "supervision d'étape backend API/WebSocket, arbitrage des points et validation",
       "tags": [
         "pyramide",
@@ -188,9 +188,9 @@
         "api",
         "websocket"
       ],
-      "path": "superviseurs/id-002-kevin",
-      "category": "superviseurs",
-      "directory": "superviseurs/id-002-kevin",
+      "path": "coordinateurs/id-002-kevin",
+      "category": "coordinateurs",
+      "directory": "coordinateurs/id-002-kevin",
       "skills": {
         "model_invoked": [
           "mp-code-review",
@@ -228,9 +228,9 @@
     {
       "id": 3,
       "name": "Stuart",
-      "role": "superviseur",
-      "family": "superviseurs",
-      "subcategory": "supervision",
+      "role": "coordinateur",
+      "family": "coordinateurs",
+      "subcategory": "coordination",
       "specialty": "supervision d'étape database/système, arbitrage des points et validation",
       "tags": [
         "pyramide",
@@ -239,9 +239,9 @@
         "database",
         "système"
       ],
-      "path": "superviseurs/id-003-stuart",
-      "category": "superviseurs",
-      "directory": "superviseurs/id-003-stuart",
+      "path": "coordinateurs/id-003-stuart",
+      "category": "coordinateurs",
+      "directory": "coordinateurs/id-003-stuart",
       "skills": {
         "model_invoked": [
           "mp-code-review",
@@ -280,9 +280,9 @@
     {
       "id": 4,
       "name": "Dave",
-      "role": "superviseur",
-      "family": "superviseurs",
-      "subcategory": "supervision",
+      "role": "coordinateur",
+      "family": "coordinateurs",
+      "subcategory": "coordination",
       "specialty": "supervision d'étape sécurité/auth, arbitrage des points et validation",
       "tags": [
         "pyramide",
@@ -291,9 +291,9 @@
         "sécurité",
         "auth"
       ],
-      "path": "superviseurs/id-004-dave",
-      "category": "superviseurs",
-      "directory": "superviseurs/id-004-dave",
+      "path": "coordinateurs/id-004-dave",
+      "category": "coordinateurs",
+      "directory": "coordinateurs/id-004-dave",
       "skills": {
         "model_invoked": [
           "mp-code-review",
@@ -331,9 +331,9 @@
     {
       "id": 5,
       "name": "Jerry",
-      "role": "superviseur",
-      "family": "superviseurs",
-      "subcategory": "supervision",
+      "role": "coordinateur",
+      "family": "coordinateurs",
+      "subcategory": "coordination",
       "specialty": "supervision d'étape tests/qualité, arbitrage des points et validation",
       "tags": [
         "pyramide",
@@ -342,9 +342,9 @@
         "tests",
         "qualité"
       ],
-      "path": "superviseurs/id-005-jerry",
-      "category": "superviseurs",
-      "directory": "superviseurs/id-005-jerry",
+      "path": "coordinateurs/id-005-jerry",
+      "category": "coordinateurs",
+      "directory": "coordinateurs/id-005-jerry",
       "skills": {
         "model_invoked": [
           "mp-code-review",
@@ -630,18 +630,18 @@
     {
       "id": 11,
       "name": "Adam",
-      "role": "coordinateur",
-      "family": "coordinateurs",
-      "subcategory": "coordination",
+      "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
       "specialty": "coordination de chantier, plan pyramidal et suivi des étapes",
       "tags": [
         "planification",
         "dépendances",
         "rapport"
       ],
-      "path": "coordinateurs/id-011-adam",
-      "category": "coordinateurs",
-      "directory": "coordinateurs/id-011-adam",
+      "path": "superviseurs/id-011-adam",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-011-adam",
       "skills": {
         "model_invoked": [
           "mp-code-review",
@@ -690,18 +690,18 @@
     {
       "id": 12,
       "name": "Nora",
-      "role": "coordinatrice",
-      "family": "coordinateurs",
-      "subcategory": "coordination",
+      "role": "superviseuse",
+      "family": "superviseurs",
+      "subcategory": "supervision",
       "specialty": "coordination de chantier, plan pyramidal et suivi des étapes",
       "tags": [
         "planification",
         "dépendances",
         "rapport"
       ],
-      "path": "coordinateurs/id-012-nora",
-      "category": "coordinateurs",
-      "directory": "coordinateurs/id-012-nora",
+      "path": "superviseurs/id-012-nora",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-012-nora",
       "skills": {
         "model_invoked": [
           "mp-code-review",
@@ -750,18 +750,18 @@
     {
       "id": 13,
       "name": "Paul",
-      "role": "coordinateur",
-      "family": "coordinateurs",
-      "subcategory": "coordination",
+      "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
       "specialty": "coordination de chantier, plan pyramidal et suivi des étapes",
       "tags": [
         "planification",
         "dépendances",
         "rapport"
       ],
-      "path": "coordinateurs/id-013-paul",
-      "category": "coordinateurs",
-      "directory": "coordinateurs/id-013-paul",
+      "path": "superviseurs/id-013-paul",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-013-paul",
       "skills": {
         "model_invoked": [
           "mp-code-review",
@@ -810,18 +810,18 @@
     {
       "id": 14,
       "name": "Anna",
-      "role": "coordinatrice",
-      "family": "coordinateurs",
-      "subcategory": "coordination",
+      "role": "superviseuse",
+      "family": "superviseurs",
+      "subcategory": "supervision",
       "specialty": "coordination de chantier, plan pyramidal et suivi des étapes",
       "tags": [
         "planification",
         "dépendances",
         "rapport"
       ],
-      "path": "coordinateurs/id-014-anna",
-      "category": "coordinateurs",
-      "directory": "coordinateurs/id-014-anna",
+      "path": "superviseurs/id-014-anna",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-014-anna",
       "skills": {
         "model_invoked": [
           "mp-code-review",
@@ -870,18 +870,18 @@
     {
       "id": 15,
       "name": "Marc",
-      "role": "coordinateur",
-      "family": "coordinateurs",
-      "subcategory": "coordination",
+      "role": "superviseur",
+      "family": "superviseurs",
+      "subcategory": "supervision",
       "specialty": "coordination de chantier, plan pyramidal et suivi des étapes",
       "tags": [
         "planification",
         "dépendances",
         "rapport"
       ],
-      "path": "coordinateurs/id-015-marc",
-      "category": "coordinateurs",
-      "directory": "coordinateurs/id-015-marc",
+      "path": "superviseurs/id-015-marc",
+      "category": "superviseurs",
+      "directory": "superviseurs/id-015-marc",
       "skills": {
         "model_invoked": [
           "mp-code-review",

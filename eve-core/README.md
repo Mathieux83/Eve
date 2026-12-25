@@ -141,8 +141,8 @@ Seed : `registry-seed.json` (61 identités du registre final VM
 `~/workspace/agents/registry/registry.json` v2, sans secret : ID, nom, rôle,
 famille, sous-catégorie, spécialité, tags, skills par mode d'invocation —
 socle/access transversal Eve ID 0 inclus — et chemin ; alias compat
-`category`/`directory` conservés). Plages : direction 0, superviseurs
-spécialisés 1-10, coordinateurs 11-15, workers 16-40, reviewers 41-50,
+`category`/`directory` conservés). Plages : direction 0, coordinateurs 1-5,
+superviseurs spécialisés 6-15, workers 16-40, reviewers 41-50,
 testeurs/testeuses 51-60. Réimport sur un registre persisté 51 : les
 métadonnées des existants (même id/nom/rôle) sont rafraîchies, les
 testeurs 51-60 ajoutés ; divergence nom/rôle signalée, jamais écrasée.
