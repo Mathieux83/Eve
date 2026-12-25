@@ -21,6 +21,35 @@ fn default_kind() -> String {
     "dashboard-pc".into()
 }
 
+/// Scopes effectifs d'un client iphone : lecture Dashboard uniquement.
+/// agents/plans/monitor/chat/run en lecture (vues redigees cote run),
+/// jamais panel (contenu config personnel/infra, liste = size+sha256),
+/// jamais pty (sortie terminal), jamais ecriture ni admin. Applique a
+/// l'authentification : un scope sensible fuite dans clients.json reste
+/// ineffectif (fail-closed), sans dependre du provisioning.
+pub const IPHONE_READ_SCOPES: [&str; 5] = [
+    "agents:read",
+    "plans:read",
+    "monitor:read",
+    "chat:read",
+    "run:read",
+];
+
+/// Scopes effectifs selon le kind : iphone clampe a IPHONE_READ_SCOPES
+/// (ordre canonique), kind inconnu = aucun scope (fail-closed),
+/// dashboard-pc/agent-vm inchanges.
+pub fn effective_scopes(kind: &str, scopes: &[String]) -> Vec<String> {
+    match kind {
+        "iphone" => IPHONE_READ_SCOPES
+            .iter()
+            .filter(|s| scopes.iter().any(|x| x == *s))
+            .map(|s| s.to_string())
+            .collect(),
+        "dashboard-pc" | "agent-vm" => scopes.to_vec(),
+        _ => Vec::new(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Principal {
     pub client_id: String,
@@ -29,7 +58,15 @@ pub struct Principal {
 }
 impl Principal {
     pub fn require(&self, scope: &str) -> Result<(), ApiError> {
-        if self.scopes.iter().any(|s| s == scope || s == "admin") {
+        // Defense en profondeur : un Principal iphone (meme construit hors
+        // authenticate) ne passe jamais un scope hors lecture, admin
+        // compris ; kind inconnu = rien.
+        let kind_ok = match self.kind.as_str() {
+            "iphone" => IPHONE_READ_SCOPES.contains(&scope),
+            "dashboard-pc" | "agent-vm" => true,
+            _ => false,
+        };
+        if kind_ok && self.scopes.iter().any(|s| s == scope || s == "admin") {
             Ok(())
         } else {
             Err(ApiError::forbidden_scope(scope))
@@ -107,7 +144,7 @@ impl AuthStore {
         Ok(Principal {
             client_id: c.client_id.clone(),
             kind: c.kind.clone(),
-            scopes: c.scopes.clone(),
+            scopes: effective_scopes(&c.kind, &c.scopes),
         })
     }
 }
@@ -192,5 +229,92 @@ mod tests {
     fn scope_absent_refuse() {
         let p = store().authenticate(Some("secret-vide"), None).unwrap();
         assert_eq!(p.require("agents:read").unwrap_err().http_status(), 403);
+    }
+    #[test]
+    fn iphone_scopes_effectifs_lecture_seule_meme_si_fuite_config() {
+        // Pire cas : admin + ecritures + panel/pty fuites dans clients.json.
+        let leaked = [
+            "run:write",
+            "admin",
+            "agents:read",
+            "panel:read",
+            "pty:write",
+            "plans:read",
+            "chat:write",
+            "monitor:read",
+            "chat:read",
+            "run:read",
+            "agents:write",
+            "panel:write",
+            "pty:read",
+        ];
+        let store = AuthStore::from_records(vec![ClientRecord {
+            client_id: "iphone".into(),
+            kind: "iphone".into(),
+            token_sha256: hash_token("secret-iphone-leak"),
+            scopes: leaked.iter().map(|s| s.to_string()).collect(),
+            revoked: false,
+        }]);
+        let p = store
+            .authenticate(Some("secret-iphone-leak"), Some("iphone"))
+            .unwrap();
+        assert_eq!(p.scopes, IPHONE_READ_SCOPES.to_vec());
+        for ok in IPHONE_READ_SCOPES {
+            assert!(p.require(ok).is_ok(), "{ok} devrait etre accorde");
+        }
+        for denied in [
+            "admin",
+            "agents:write",
+            "plans:write",
+            "monitor:write",
+            "chat:write",
+            "run:write",
+            "panel:read",
+            "panel:write",
+            "panel:execute",
+            "pty:read",
+            "pty:write",
+            "pty:execute",
+        ] {
+            assert_eq!(
+                p.require(denied).unwrap_err().http_status(),
+                403,
+                "{denied} devrait etre refuse a iphone"
+            );
+        }
+    }
+    #[test]
+    fn iphone_principal_construit_main_admin_ineffectif() {
+        // Defense en profondeur : meme un Principal iphone construit hors
+        // authenticate() ne peut pas passer un scope hors lecture.
+        let p = Principal {
+            client_id: "iphone".into(),
+            kind: "iphone".into(),
+            scopes: vec!["admin".into(), "panel:read".into(), "run:read".into()],
+        };
+        assert!(p.require("run:read").is_ok());
+        assert_eq!(p.require("panel:read").unwrap_err().http_status(), 403);
+        assert_eq!(p.require("admin").unwrap_err().http_status(), 403);
+        assert_eq!(p.require("run:write").unwrap_err().http_status(), 403);
+    }
+    #[test]
+    fn kind_inconnu_aucun_scope_effectif() {
+        let store = AuthStore::from_records(vec![ClientRecord {
+            client_id: "mystere".into(),
+            kind: "inconnu".into(),
+            token_sha256: hash_token("secret-mystere"),
+            scopes: vec!["admin".into(), "agents:read".into()],
+            revoked: false,
+        }]);
+        let p = store.authenticate(Some("secret-mystere"), None).unwrap();
+        assert!(p.scopes.is_empty(), "scopes effectifs: {:?}", p.scopes);
+        assert_eq!(p.require("agents:read").unwrap_err().http_status(), 403);
+    }
+    #[test]
+    fn dashboard_scopes_inchanges() {
+        let p = store()
+            .authenticate(Some("secret-dash"), Some("dashboard-pc"))
+            .unwrap();
+        assert_eq!(p.scopes, vec!["agents:read".to_string()]);
     }
 }

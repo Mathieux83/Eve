@@ -304,17 +304,18 @@ impl AppState {
             "agents.archive",
             "agents.reactivate",
         ];
+        if principal.kind == "iphone" {
+            return Err(
+                ApiError::forbidden_scope("agents:write").with_details(json!({
+                    "reason": "iphone_read_only", "client_kind": principal.kind,
+                    "required_scope": "agents:write"
+                })),
+            );
+        }
         if admin_types.contains(&typ) {
             principal.require("admin")?;
         } else {
             principal.require("agents:write")?;
-        }
-        if principal.kind == "iphone" {
-            return Err(
-                ApiError::forbidden_scope("agents:write").with_details(json!({
-                    "reason": "iphone_read_only", "client_kind": principal.kind
-                })),
-            );
         }
         if self.cfg.tls_cert.is_none() && !peer.ip().is_loopback() {
             return Err(
@@ -431,7 +432,6 @@ impl AppState {
         principal: &Principal,
         peer: SocketAddr,
     ) -> Result<(), ApiError> {
-        principal.require("plans:write")?;
         if principal.kind != "agent-vm" {
             let reason = if principal.kind == "iphone" {
                 "iphone_read_only"
@@ -442,10 +442,12 @@ impl AppState {
             };
             return Err(
                 ApiError::forbidden_scope("plans:write").with_details(json!({
-                    "reason": reason, "client_kind": principal.kind
+                    "reason": reason, "client_kind": principal.kind,
+                    "required_scope": "plans:write"
                 })),
             );
         }
+        principal.require("plans:write")?;
         if self.cfg.tls_cert.is_none() && !peer.ip().is_loopback() {
             return Err(
                 ApiError::forbidden_scope("plans:write").with_details(json!({
@@ -685,12 +687,13 @@ impl AppState {
         principal: &Principal,
         peer: SocketAddr,
     ) -> Result<&'static str, ApiError> {
-        principal.require("chat:write")?;
         if principal.kind == "iphone" {
             return Err(ApiError::forbidden_scope("chat:write").with_details(json!({
-                "reason": "iphone_read_only", "client_kind": principal.kind
+                "reason": "iphone_read_only", "client_kind": principal.kind,
+                "required_scope": "chat:write"
             })));
         }
+        principal.require("chat:write")?;
         let author = crate::chat::author_for_kind(&principal.kind).ok_or_else(|| {
             ApiError::forbidden_scope("chat:write").with_details(json!({
                 "reason": "kind_sans_auteur_chat", "client_kind": principal.kind
@@ -1756,7 +1759,7 @@ async fn write_json_h<S: AsyncWrite + Unpin>(
         _ => "Internal Server Error",
     };
     let resp = format!(
-        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{extra_headers}connection: close\r\n\r\n{text}",
+        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncache-control: no-store\r\ncontent-length: {}\r\n{extra_headers}connection: close\r\n\r\n{text}",
         text.len()
     );
     let _ = stream.write_all(resp.as_bytes()).await;
@@ -1804,7 +1807,7 @@ async fn write_text_h<S: AsyncWrite + Unpin>(
     extra_headers: &str,
 ) {
     let resp = format!(
-        "HTTP/1.1 {status} OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n{extra_headers}connection: close\r\n\r\n{text}",
+        "HTTP/1.1 {status} OK\r\ncontent-type: {content_type}\r\ncache-control: no-store\r\ncontent-length: {}\r\n{extra_headers}connection: close\r\n\r\n{text}",
         text.len()
     );
     let _ = stream.write_all(resp.as_bytes()).await;
@@ -1823,7 +1826,7 @@ async fn write_bytes_h<S: AsyncWrite + Unpin>(
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .collect();
     let resp = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\ncontent-disposition: attachment; filename=\"{safe_name}\"\r\n{extra_headers}connection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncache-control: no-store\r\ncontent-length: {}\r\ncontent-disposition: attachment; filename=\"{safe_name}\"\r\n{extra_headers}connection: close\r\n\r\n",
         bytes.len()
     );
     let _ = stream.write_all(resp.as_bytes()).await;
@@ -1895,7 +1898,7 @@ where
             200,
             "text/html; charset=utf-8",
             crate::iphone_page::IPHONE_PAGE_HTML,
-            "cache-control: no-store\r\nreferrer-policy: no-referrer\r\n\
+            "referrer-policy: no-referrer\r\n\
              x-content-type-options: nosniff\r\n\
              content-security-policy: default-src 'none'; script-src 'unsafe-inline'; \
              style-src 'unsafe-inline'; connect-src 'self' ws: wss:; base-uri 'none'; \
@@ -2741,10 +2744,12 @@ async fn ws_session<S>(
         && principal.require("panel:read").is_ok())
         || (principal.kind == "agent-vm" && principal.require("panel:execute").is_ok());
     let panel_denied = requested.iter().any(|c| c == "panel") && !panel_allowed;
-    // Eve Run shadow étape 7 : canal run, dashboard/agent-vm run:read ;
-    // iPhone aucun accès même si un scope fuit.
-    let run_allowed = (principal.kind == "dashboard-pc" || principal.kind == "agent-vm")
-        && principal.require("run:read").is_ok();
+    // Eve Run shadow étape 7 : canal run, dashboard/agent-vm/iphone
+    // run:read (lecture vues rédigées) ; écriture refusée côté gates.
+    let run_allowed = matches!(
+        principal.kind.as_str(),
+        "dashboard-pc" | "agent-vm" | "iphone"
+    ) && principal.require("run:read").is_ok();
     let run_denied = requested.iter().any(|c| c == "run") && !run_allowed;
     // PTY etape 8 : canal pty (alias pty:<session_id> normalise),
     // dashboard pty:read ou agent-vm pty:execute ; iPhone aucun acces.
@@ -2797,6 +2802,8 @@ async fn ws_session<S>(
                 "seq_head": state.hub.head_seq(),
                 "channels": channels,
                 "client_id": principal.client_id,
+                "client_kind": principal.kind,
+                "scopes": principal.scopes,
                 "tls": state.cfg.tls_mode(),
                 "shadow": true,
                 "registry_identities": state.registry.try_read().map(|r| r.identities.len()).unwrap_or(0),
@@ -2847,7 +2854,7 @@ async fn ws_session<S>(
         send_error(
             &mut sink,
             &ApiError::forbidden_scope("run:read").with_details(json!({
-                "reason": if principal.kind == "iphone" { "iphone_aucun_acces_run" } else { "run_scope_absent" },
+                "reason": "run_scope_absent",
                 "client_kind": principal.kind,
             })),
             Some(&hello_env),

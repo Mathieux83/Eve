@@ -181,9 +181,10 @@ async fn run_shadow_api_wss_parallele_mutex_timeout_annulation_redaction() {
     )
     .await;
     assert_eq!(status, 403, "{body}");
-    assert_eq!(body["details"]["reason"], "iphone_aucun_acces_run");
+    assert_eq!(body["details"]["reason"], "iphone_read_only");
+    // Lecture run iPhone autorisee (run:read, vues redigees), ecriture non.
     let (status, _) = http(&f, "GET", "/api/v1/run", Some("tok-iphone"), None).await;
-    assert_eq!(status, 403);
+    assert_eq!(status, 200);
     let (status, _) = http(&f, "GET", "/api/v1/run", Some("tok-none"), None).await;
     assert_eq!(status, 403);
     let (status, _) = http(&f, "GET", "/api/v1/run", None, None).await;
