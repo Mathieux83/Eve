@@ -104,7 +104,7 @@ lui, n'écoute que sur son IP tailnet (ou sur `127.0.0.1` en usage local).
 
 | Port | Écoute sur | Qui se connecte | Protocole |
 |---|---|---|---|
-| 8765 | PC (IP tailnet ou `127.0.0.1`) | bridge (VM), app bureau, client TUI | WebSocket `ws://<ip>:8765/?token=<token>&role=client\|bridge` |
+| 8765 | PC (IP tailnet ou `127.0.0.1`) | bridge (VM), app bureau, client TUI | WebSocket `ws://<ip>:8765/?role=client\|bridge`, token en header `Authorization: Bearer` (jamais en query, refusé en 403) |
 | 8766 | PC (IP tailnet ou `127.0.0.1`) | navigateur ou app (API statut) | HTTP GET, page ouverte en `#token=<token>` (fragment), API en header `Authorization: Bearer` |
 | 22 | PC (toutes interfaces par défaut : voir ci-dessous) | scripts VM (`eve-ssh.sh`, `send-command.sh`) | SSH, clé publique de l'agent |
 | 3130 (`EVE_PROXY_PORT`) | VM (proxy tunnel local de Muse) | bridge et `connect-proxy.py` | HTTP `CONNECT` vers le PC, puis WebSocket ou SSH dans le tunnel |
@@ -186,14 +186,12 @@ multi-utilisateur.
   `0.0.0.0` et toute IPv6, et l'IP IPv4 acceptée est normalisée (forme
   canonique) avant d'être posée dans les variables des services et les
   règles de pare-feu.
-- Le WebSocket est en clair (`ws://`, pas de TLS applicatif) et le token
-  voyage en paramètre de requête. C'est **assumé** : le transport est
-  chiffré par le tailnet (WireGuard), et le token en query est le
-  mécanisme d'authentification du protocole. Conséquences : ne collez
-  jamais une URL contenant le token dans un document, un ticket ou une
-  capture d'écran ; les journaux du serveur n'écrivent jamais la valeur
-  du token, mais un proxy ou un historique de navigateur le pourrait
-  pour la console web (8766).
+- Le WebSocket est en clair (`ws://`, pas de TLS applicatif) : le
+  transport est chiffré par le tailnet (WireGuard). Le token voyage
+  en header `Authorization: Bearer` du handshake, jamais dans l'URL
+  (un `token=` en query est refusé en 403, même correct) : aucun
+  historique de navigateur ni log de proxy ne le capture. Les
+  journaux du serveur n'écrivent jamais sa valeur.
 - **ACL Tailscale recommandées.** Restreignez ce que l'appareil de
   l'agent (nommé `muse` dans le tailnet) peut joindre. Règles à traduire
   dans la politique d'accès de votre tailnet (la syntaxe exacte dépend
@@ -500,7 +498,7 @@ retombe sur le loopback en **préservant le port configuré**. Le modèle commen
 | `EVE_CHAT_DIR` | tous | `C:\Users\Public\eve-chat` | Dossier historique : canal exécuteur Eve Run (`commands.jsonl`, `results\`) et données avant migration. Posé seul, il isole serveur, console web et TUI (test/dev) ; côté app bureau, il ne déplace que le canal exécuteur (voir ci-dessous). |
 | `EVE_LOG_DIR` | serveur, console web | dossier `logs` frère de `EVE_DATA_DIR` | Journal fichier `server.log`. Sans `EVE_LOG_DIR` ni `EVE_DATA_DIR`, aucun fichier journal n'est créé (stderr seulement). |
 | `EVE_CHAT_TOKEN` | serveur et clients | — | Token prioritaire sur `token.txt`. À éviter en usage normal (section 2). |
-| `EVE_CHAT_WS` | client TUI | `ws://127.0.0.1:8765/` | URL du serveur ; le token du fichier et `role=client` sont ajoutés s'ils sont absents. |
+| `EVE_CHAT_WS` | client TUI | `ws://127.0.0.1:8765/` | URL du serveur ; `role=client` est ajouté s'il est absent, le token du fichier part en header Bearer (un ancien `token=` dans l'URL est extrait vers le header et retiré de l'URL). |
 | `EVE_CONSOLE_WS_HOST` | app bureau | `127.0.0.1:8765` | Hôte `ip:port` du serveur de chat pour l'app. |
 | `EVE_CONSOLE_WEB_HOST` | app bureau | `127.0.0.1:8766` | Hôte `ip:port` de l'API de statut web pour l'app. |
 | `EVE_USER_NAME` | serveur, app, client | `user` | Nom d'expéditeur de l'utilisateur : 1–32 car. ASCII alphanumériques, `-`, `_`, `.` ; distinct de l'autre nom, jamais `system` (section 3). |
@@ -1247,12 +1245,13 @@ Le code fait foi : `eve-chat/common/src/lib.rs` (enveloppes),
 ### Connexion WebSocket (8765)
 
 ```text
-ws://<ip-tailnet-pc>:8765/?token=<token>&role=client
-ws://<ip-tailnet-pc>:8765/?token=<token>&role=bridge
+ws://<ip-tailnet-pc>:8765/?role=client   + header Authorization: Bearer <token>
+ws://<ip-tailnet-pc>:8765/?role=bridge   + header Authorization: Bearer <token>
 ```
 
-Token absent ou faux, ou rôle inconnu : le handshake est refusé en
-`403`. À la connexion, le serveur envoie l'historique (100 derniers
+Token absent, faux ou présenté en query (`token=`, même correct), ou
+rôle inconnu : le handshake est refusé en `403` (comparaison du token
+en temps constant). À la connexion, le serveur envoie l'historique (100 derniers
 messages) puis la présence courante. L'expéditeur de chaque message
 est attribué par le serveur d'après le rôle authentifié
 (`EVE_USER_NAME` pour `client`, `EVE_AGENT_NAME` pour `bridge`),

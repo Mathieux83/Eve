@@ -1,7 +1,7 @@
 //! Client chat Eve Chat côté Rust (point 1.4), même protocole que la v5
 //! (`chat_ws.rs`) : WebSocket rôle `client`, token lu dans le fichier
-//! migrant `token.txt` (ProgramData/Public) et jamais exposé au frontend,
-//! ni journalisé (l'URL contenant le token n'est jamais imprimée).
+//! migrant `token.txt` (ProgramData/Public), présenté en header
+//! Bearer et jamais exposé au frontend ni journalisé.
 //! Enveloppes serveur : `history`, `msg`, `presence`, `typing`.
 //! Reconnexion automatique avec backoff 1 s -> 10 s comme la v5 ; aucun
 //! renvoi automatique d'un message échoué (signalé `send_failed`).
@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
+use tungstenite::client::IntoClientRequest;
 use tungstenite::Message;
 
 use crate::{data_path, now_rfc3339_utc, read_token_file};
@@ -298,6 +299,21 @@ fn send_cmd(state: &State<'_, ChatState>, cmd: ChatCmd) -> Result<(), String> {
     }
 }
 
+/// Requete de handshake : token en header Authorization Bearer,
+/// jamais dans l'URL (le serveur refuse le token en query).
+fn ws_request(host: &str, token: &str) -> Result<tungstenite::http::Request<()>, String> {
+    let url = format!("ws://{host}/?role=client");
+    let mut req = url
+        .as_str()
+        .into_client_request()
+        .map_err(|e| e.to_string())?;
+    let value = format!("Bearer {token}")
+        .parse()
+        .map_err(|_| "token invalide pour le header".to_string())?;
+    req.headers_mut().insert("authorization", value);
+    Ok(req)
+}
+
 pub(crate) fn run_chat(app: &ChatEmit, generation: u64, rx: Receiver<ChatCmd>) {
     let user = user_name(std::env::var("EVE_USER_NAME").ok().as_deref());
     let mut backoff = Duration::from_secs(1);
@@ -353,10 +369,10 @@ pub(crate) fn run_chat(app: &ChatEmit, generation: u64, rx: Receiver<ChatCmd>) {
         );
         let mut connected = None;
         for host in &hosts {
-            // Protocole serveur existant : token en query, rôle client.
-            // Cette URL n'est jamais journalisée ni émise.
-            let url = format!("ws://{host}/?token={token}&role=client");
-            if let Ok((socket, _)) = tungstenite::connect(url.as_str()) {
+            // Token en header Bearer, rôle client en query (non secret).
+            let attempt = ws_request(host, &token)
+                .and_then(|req| tungstenite::connect(req).map_err(|e| e.to_string()));
+            if let Ok((socket, _)) = attempt {
                 connected = Some((socket, host.clone()));
                 break;
             }
@@ -502,6 +518,14 @@ fn wait_or_close(app: &ChatEmit, generation: u64, rx: &Receiver<ChatCmd>, delay:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ws_request_header_bearer_url_sans_token() {
+        let req = ws_request("127.0.0.1:8765", "tok").unwrap();
+        assert_eq!(req.headers().get("authorization").unwrap(), "Bearer tok");
+        assert_eq!(req.uri().to_string(), "ws://127.0.0.1:8765/?role=client");
+        assert!(!req.uri().to_string().contains("tok"));
+    }
 
     #[test]
     fn nom_utilisateur_valide_comme_commun() {

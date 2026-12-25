@@ -333,6 +333,39 @@ pub fn resolve_bind(raw: Option<&str>, default_port: u16) -> std::net::SocketAdd
     }
 }
 
+/// Comparaison en temps constant (la longueur fuit, pas le contenu),
+/// meme forme que eve-pty/src/protocol.rs et eve-chat/console.
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = (a.len() ^ b.len()) as u32;
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).copied().unwrap_or(0) as u32;
+        let y = b.get(i).copied().unwrap_or(0) as u32;
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Token presente en valeur de header `Authorization: Bearer <token>`
+/// (schema insensible a la casse, exactement deux parties).
+/// Jamais en query string : historique du navigateur et logs de proxy.
+pub fn bearer_token_value(value: &str) -> Option<&str> {
+    let mut parts = value.split_whitespace();
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(scheme), Some(token), None) if scheme.eq_ignore_ascii_case("bearer") => Some(token),
+        _ => None,
+    }
+}
+
+/// Le header Authorization presente-t-il le token attendu (ct_eq) ?
+/// Token attendu vide = ferme, meme avec un header present.
+pub fn bearer_token_ok(authorization: Option<&str>, expected: &str) -> bool {
+    !expected.is_empty()
+        && authorization
+            .and_then(bearer_token_value)
+            .map(|t| ct_eq(t.as_bytes(), expected.as_bytes()))
+            .unwrap_or(false)
+}
+
 /// Parsing pur du token d'environnement EVE_CHAT_TOKEN.
 pub fn env_token(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
@@ -1307,6 +1340,40 @@ mod tests {
             resolve_bind(Some("pas-une-ip:9000"), 8765).to_string(),
             "127.0.0.1:8765"
         );
+    }
+
+    #[test]
+    fn ct_eq_compare_tout() {
+        assert!(ct_eq(b"tok", b"tok"));
+        assert!(!ct_eq(b"tok", b"toK"));
+        assert!(!ct_eq(b"tok", b"tok2"));
+        assert!(!ct_eq(b"", b"tok"));
+        assert!(ct_eq(b"", b""));
+    }
+
+    #[test]
+    fn bearer_header_parse_et_refus() {
+        assert_eq!(bearer_token_value("Bearer tok"), Some("tok"));
+        assert_eq!(bearer_token_value("bearer tok"), Some("tok"));
+        assert_eq!(bearer_token_value("BEARER  tok"), Some("tok"));
+        // Negatifs : mauvais schema, absent, surnumeraire, vide.
+        assert_eq!(bearer_token_value("Basic tok"), None);
+        assert_eq!(bearer_token_value("Bearer"), None);
+        assert_eq!(bearer_token_value("Bearer tok extra"), None);
+        assert_eq!(bearer_token_value("tok"), None);
+        assert_eq!(bearer_token_value(""), None);
+    }
+
+    #[test]
+    fn bearer_token_ok_ferme_si_vide_ou_faux() {
+        assert!(bearer_token_ok(Some("Bearer tok"), "tok"));
+        assert!(!bearer_token_ok(Some("Bearer faux"), "tok"));
+        assert!(!bearer_token_ok(Some("Bearer tok2"), "tok"));
+        assert!(!bearer_token_ok(None, "tok"));
+        assert!(!bearer_token_ok(Some("Basic tok"), "tok"));
+        // Token configure vide = ferme, meme header present.
+        assert!(!bearer_token_ok(Some("Bearer tok"), ""));
+        assert!(!bearer_token_ok(Some("Bearer "), ""));
     }
 
     #[test]
