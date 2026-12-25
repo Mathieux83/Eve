@@ -35,6 +35,13 @@ import {
 } from "./sections";
 import type { AgentFilter } from "./sections";
 import { SidebarStatus } from "./CoreOverview";
+import {
+	getCoreRegistryCards,
+	searchCoreAgents,
+	subscribeCoreRegistry,
+	type CoreAgentCard,
+} from "./lib/eve-core-agents";
+import { requestNavTarget } from "./lib/nav-target";
 
 type Variant = "continuite" | "mix" | "saas";
 type Theme = "dark" | "light";
@@ -130,6 +137,9 @@ export default function App() {
 	const [theme, setTheme] = useState<Theme>(() => initialTheme(variant));
 	const [section, setSection] = useState<SectionId>("overview");
 	const [query, setQuery] = useState("");
+	const [coreCards, setCoreCards] = useState<CoreAgentCard[]>(() => getCoreRegistryCards());
+	const [searchOpen, setSearchOpen] = useState(false);
+	useEffect(() => subscribeCoreRegistry(setCoreCards), []);
 	const [chatOpen, setChatOpen] = useState(initialChatOpen);
 	const [chatPref, setChatPref] = useState(initialChatOpen);
 	const [navOpen, setNavOpen] = useState(false);
@@ -300,8 +310,15 @@ export default function App() {
 	};
 	const title = sections.find((s) => s.id === section)!.label;
 	const q = query.trim().toLowerCase();
+	const coreMatches = q ? searchCoreAgents(coreCards, query) : [];
+	const openCoreResult = (card: CoreAgentCard) => {
+		requestNavTarget("core-agent", String(card.agent_id));
+		setSearchOpen(false);
+		go("agents");
+	};
 	const matchCount = q
 		? {
+				core: coreMatches.length,
 				agents: agentList.filter((a) =>
 					`${a.name} ${a.task} ${a.worktree} ${a.branch}`
 						.toLowerCase()
@@ -434,24 +451,90 @@ export default function App() {
 						<Menu size={20} aria-hidden='true' />
 					</button>
 					<h1>{title}</h1>
-					<label className='search'>
-						<Search size={16} aria-hidden='true' />
-						<span className='sr-only'>Rechercher un agent ou une commande</span>
-						<input
-							ref={searchRef}
-							type='search'
-							value={query}
-							onChange={(e) => setQuery(e.target.value)}
-							placeholder='Rechercher agents, commandes…'
-							aria-label='Rechercher un agent ou une commande'
-						/>
-						<kbd className='search-kbd' aria-hidden='true'>
-							Ctrl+K
-						</kbd>
-					</label>
+					<div
+						className='search-wrap'
+						onBlur={(e) => {
+							if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSearchOpen(false);
+						}}
+					>
+						<label className='search'>
+							<Search size={16} aria-hidden='true' />
+							<span className='sr-only'>
+								Rechercher une identité du registre Core, un agent ou une commande
+							</span>
+							<input
+								ref={searchRef}
+								type='search'
+								value={query}
+								onChange={(e) => {
+									setQuery(e.target.value);
+									setSearchOpen(true);
+								}}
+								onFocus={() => setSearchOpen(true)}
+								onKeyDown={(e) => {
+									if (e.key === "Enter" && coreMatches[0]) {
+										e.preventDefault();
+										openCoreResult(coreMatches[0]);
+									}
+									if (e.key === "Escape") setSearchOpen(false);
+								}}
+								placeholder='Rechercher registre Core, agents, commandes…'
+								aria-label='Rechercher une identité du registre Core, un agent ou une commande'
+								aria-expanded={searchOpen && q !== ""}
+								aria-controls='core-search-results'
+							/>
+							<kbd className='search-kbd' aria-hidden='true'>
+								Ctrl+K
+							</kbd>
+						</label>
+						{searchOpen && q !== "" && (
+							<div className='search-results' id='core-search-results' role='listbox' aria-label='Résultats registre Eve Core'>
+								{coreMatches.length ? (
+									<>
+										{coreMatches.slice(0, 8).map((card) => (
+											<button
+												key={card.agent_id}
+												type='button'
+												role='option'
+												aria-selected='false'
+												className='search-result'
+												onClick={() => openCoreResult(card)}
+											>
+												<span className='search-result-main'>
+													<strong>
+														<span className='num muted'>ID {card.agent_id}</span> {card.name}
+													</strong>
+													<span className='muted small'>
+														{card.family ?? card.category}
+														{card.subcategory ? `/${card.subcategory}` : ""}
+														{card.specialty ? ` · ${card.specialty}` : ""}
+													</span>
+												</span>
+												<span className='muted small'>
+													{card.status === "idle" ? "Libre" : (card.job ?? card.status)}
+												</span>
+											</button>
+										))}
+										{coreMatches.length > 8 && (
+											<p className='muted small search-results-more'>
+												+ {coreMatches.length - 8} autre(s) identité(s) : affinez la recherche
+												ou ouvrez Sous-Agents.
+											</p>
+										)}
+									</>
+								) : (
+									<p className='muted small search-results-more'>
+										{coreCards.length
+											? "Aucune identité du registre Core ne correspond (nom, ID, famille, spécialité, tags, skills)."
+											: "Registre Core pas encore reçu : aucun résultat inventé."}
+									</p>
+								)}
+							</div>
+						)}
+					</div>
 					<span className='sr-only' role='status' aria-live='polite'>
 						{matchCount
-							? `${matchCount.agents} agent${matchCount.agents > 1 ? "s" : ""} et ${matchCount.commands} commande${matchCount.commands > 1 ? "s" : ""} correspondent à la recherche.`
+							? `${matchCount.core} identité${matchCount.core > 1 ? "s" : ""} du registre Core, ${matchCount.agents} agent${matchCount.agents > 1 ? "s" : ""} et ${matchCount.commands} commande${matchCount.commands > 1 ? "s" : ""} correspondent à la recherche.`
 							: ""}
 					</span>
 					{alerts && blocked.length > 0 && (

@@ -180,6 +180,149 @@ export function buildCoreTree(cards: CoreAgentCard[]): CoreTreeNode[] {
   return roots;
 }
 
+/** Ordre pyramidal des familles du registre final (inconnues ensuite, alpha). */
+const CORE_FAMILY_ORDER = ['direction', 'superviseurs', 'coordinateurs', 'workers', 'reviewers', 'testeurs'];
+
+export interface CoreRegistrySubgroup {
+  key: string;
+  label: string;
+  cards: CoreAgentCard[];
+  active: number;
+  free: number;
+}
+
+export interface CoreRegistryGroup {
+  key: string;
+  family: string;
+  total: number;
+  active: number;
+  free: number;
+  subgroups: CoreRegistrySubgroup[];
+}
+
+/**
+ * Pyramide du registre permanent : famille -> sous-catégorie (ou rôle) ->
+ * identités, toutes affichées même sans affectation (état « Libre »
+ * honnête, ID permanent). Les affectations actives restent sur la carte
+ * (statut, job, parent). Archivées exclues (visibles en Liste).
+ * Complète buildCoreTree (plans actifs de la Vue d'ensemble), qui reste
+ * vide sans affectation par construction.
+ */
+export function buildCoreRegistryPyramid(cards: CoreAgentCard[]): CoreRegistryGroup[] {
+  const visible = cards.filter((c) => !c.archived);
+  const byFamily = new Map<string, Map<string, CoreAgentCard[]>>();
+  for (const card of visible) {
+    const family = card.family?.trim() || card.category?.trim() || card.role;
+    const sub = card.subcategory?.trim() || card.role;
+    if (!byFamily.has(family)) byFamily.set(family, new Map());
+    const subs = byFamily.get(family)!;
+    if (!subs.has(sub)) subs.set(sub, []);
+    subs.get(sub)!.push(card);
+  }
+  const familyRank = (f: string) => {
+    const i = CORE_FAMILY_ORDER.indexOf(f);
+    return i === -1 ? CORE_FAMILY_ORDER.length : i;
+  };
+  return [...byFamily.entries()]
+    .sort(([a], [b]) => familyRank(a) - familyRank(b) || a.localeCompare(b, 'fr'))
+    .map(([family, subs]) => {
+      const subgroups = [...subs.entries()]
+        .sort(([a], [b]) => a.localeCompare(b, 'fr'))
+        .map(([label, list]) => {
+          const sorted = [...list].sort((x, y) => x.agent_id - y.agent_id);
+          const active = sorted.filter((c) => c.status !== 'idle').length;
+          return {
+            key: `${family}/${label}`,
+            label,
+            cards: sorted,
+            active,
+            free: sorted.length - active,
+          };
+        });
+      const total = subgroups.reduce((n, s) => n + s.cards.length, 0);
+      const active = subgroups.reduce((n, s) => n + s.active, 0);
+      return { key: family, family, total, active, free: total - active, subgroups };
+    });
+}
+
+/** Normalisation recherche : minuscules, accents retirés (Théo = theo). */
+export function normalizeCoreSearch(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+/**
+ * Texte indexé d'une identité pour la recherche globale : nom, ID
+ * permanent (« 19 », « id 19 »), rôle, famille, sous-catégorie,
+ * spécialité, tags, skills (tous modes), statut/libre, job/tâche,
+ * parent, projet/repo.
+ */
+export function coreAgentSearchText(card: CoreAgentCard): string {
+  const sk = card.skills;
+  const parts: Array<string | number | null | undefined> = [
+    card.agent_id,
+    `id ${card.agent_id}`,
+    card.name,
+    card.role,
+    card.category,
+    card.family,
+    card.subcategory,
+    card.specialty,
+    ...(card.tags ?? []),
+    ...(sk?.model_invoked ?? []),
+    ...(sk?.manual_named ?? []),
+    ...(sk?.user_invoked_on_mathieux_demand ?? []),
+    ...(sk?.core_socle ?? []),
+    sk?.transversal_access,
+    card.status,
+    card.status === 'idle' ? 'libre' : 'affectation active',
+    card.job,
+    card.task,
+    card.parent ? `${card.parent.name} id ${card.parent.agent_id}` : null,
+    card.project_id,
+    card.repo_id,
+    card.directory,
+  ];
+  return normalizeCoreSearch(parts.filter((p) => p !== null && p !== undefined && p !== '').join(' '));
+}
+
+/** Tous les mots de la requête doivent matcher (ET), accents ignorés. */
+export function matchesCoreAgent(card: CoreAgentCard, query: string): boolean {
+  const tokens = normalizeCoreSearch(query).split(/\s+/).filter(Boolean);
+  if (!tokens.length) return true;
+  const haystack = coreAgentSearchText(card);
+  return tokens.every((t) => haystack.includes(t));
+}
+
+export function searchCoreAgents(cards: CoreAgentCard[], query: string): CoreAgentCard[] {
+  return cards.filter((c) => !c.archived && matchesCoreAgent(c, query));
+}
+
+/**
+ * Store module du registre Core (même patron que nav-target) : les
+ * connexions existantes (sidebar toujours montée, Vue d'ensemble,
+ * Sous-Agents) publient leurs cartes ; la recherche globale de l'en-tête
+ * les indexe sans ouvrir de connexion supplémentaire.
+ */
+let registryCards: CoreAgentCard[] = [];
+const registryListeners = new Set<(cards: CoreAgentCard[]) => void>();
+
+export function publishCoreRegistryCards(cards: CoreAgentCard[]): void {
+  registryCards = cards;
+  registryListeners.forEach((cb) => cb(cards));
+}
+
+export function getCoreRegistryCards(): CoreAgentCard[] {
+  return registryCards;
+}
+
+export function subscribeCoreRegistry(cb: (cards: CoreAgentCard[]) => void): () => void {
+  registryListeners.add(cb);
+  return () => registryListeners.delete(cb);
+}
+
 export function buildAgentsHello(clientId: string, token: string, lastSeq: number): CoreEnvelope {
   return {
     v: 1,

@@ -530,7 +530,7 @@ export function Agents({
 	};
 	return (
 		<div className='stack'>
-			<CoreAgents />
+			<CoreAgents query={query} setQuery={setQuery} />
 			<p className='muted small'>
 				{agentsDetail} Pyramide template ci-dessous : nouveauté fictive, aucun
 				branchement de suivi réel. Liste :{" "}

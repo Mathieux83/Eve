@@ -80,3 +80,54 @@ test('carte 61 : rôle · famille/sous-catégorie, spécialité, tags, skills r�
   // Carte héritée sans métadonnées 61 : rôle seul, aucun crash.
   assert.equal(coreAgentMetaLine(card({})), 'superviseur');
 });
+
+test('pyramide registre : 61 identités libres affichées par famille/sous-catégorie, affectation active conservée', async () => {
+  const { buildCoreRegistryPyramid } = await import('../src/lib/eve-core-agents.ts');
+  const eve = card({ agent_id: 0, name: 'Eve', role: 'direction', category: 'direction', family: 'direction', subcategory: 'orchestration', specialty: 'orchestration', status: 'idle', job: null, parent: null });
+  const jade = card({ agent_id: 19, name: 'Jade', role: 'worker', category: 'workers', family: 'workers', subcategory: 'frontend/composants-interactions', specialty: 'composants et interactions', tags: ['composants', 'interactions'], skills: { model_invoked: ['mp-tdd', 'frontend-ui-engineering'] }, status: 'idle', job: null, parent: null });
+  const tom = card({ agent_id: 18, name: 'Tom', role: 'worker', category: 'workers', family: 'workers', subcategory: 'frontend/composants-interactions', specialty: 'composants et interactions', status: 'running', job: 'Pyramide Core', parent: { agent_id: 10, name: 'Otto', kind: 'superviseurs' } });
+  const otto = card({ agent_id: 10, name: 'Otto', role: 'superviseur', category: 'superviseurs', family: 'superviseurs', subcategory: 'supervision', status: 'idle', job: null, parent: null });
+  const archived = card({ agent_id: 99, name: 'Archive', archived: true, status: 'idle', job: null });
+  const groups = buildCoreRegistryPyramid([jade, archived, tom, otto, eve]);
+  assert.deepEqual(groups.map((g) => g.family), ['direction', 'superviseurs', 'workers']);
+  const workers = groups.find((g) => g.family === 'workers')!;
+  assert.equal(workers.total, 2);
+  assert.equal(workers.active, 1);
+  assert.equal(workers.free, 1);
+  assert.equal(workers.subgroups[0].label, 'frontend/composants-interactions');
+  assert.deepEqual(workers.subgroups[0].cards.map((c) => c.agent_id), [18, 19]);
+  // Sans aucune affectation, la pyramide registre n'est jamais vide.
+  const idleOnly = buildCoreRegistryPyramid([eve, jade, otto]);
+  assert.equal(idleOnly.reduce((n, g) => n + g.total, 0), 3);
+  assert.equal(idleOnly.every((g) => g.active === 0 && g.free === g.total), true);
+});
+
+test('recherche registre Core : nom, ID, famille, spécialité, tags, skills, accents ignorés', async () => {
+  const { searchCoreAgents, matchesCoreAgent } = await import('../src/lib/eve-core-agents.ts');
+  const jade = card({ agent_id: 19, name: 'Jade', role: 'worker', family: 'workers', subcategory: 'frontend/composants-interactions', specialty: 'composants et interactions', tags: ['ergonomie'], skills: { model_invoked: ['mp-tdd'], manual_named: ['security-audit'] }, status: 'idle', job: null });
+  const theo = card({ agent_id: 28, name: 'Théo', role: 'worker', family: 'workers', subcategory: 'backend/api-serveur', specialty: 'API serveur', tags: ['api'], skills: { model_invoked: ['rest-api-design'] }, status: 'idle', job: null });
+  assert.deepEqual(searchCoreAgents([jade, theo], 'jade').map((c) => c.agent_id), [19]);
+  assert.deepEqual(searchCoreAgents([jade, theo], '19').map((c) => c.agent_id), [19]);
+  assert.deepEqual(searchCoreAgents([jade, theo], 'id 28').map((c) => c.agent_id), [28]);
+  assert.deepEqual(searchCoreAgents([jade, theo], 'theo').map((c) => c.agent_id), [28]);
+  assert.deepEqual(searchCoreAgents([jade, theo], 'composants-interactions').map((c) => c.agent_id), [19]);
+  assert.deepEqual(searchCoreAgents([jade, theo], 'ergonomie').map((c) => c.agent_id), [19]);
+  assert.deepEqual(searchCoreAgents([jade, theo], 'security-audit').map((c) => c.agent_id), [19]);
+  assert.deepEqual(searchCoreAgents([jade, theo], 'workers').map((c) => c.agent_id), [19, 28]);
+  assert.deepEqual(searchCoreAgents([jade, theo], 'libre').map((c) => c.agent_id), [19, 28]);
+  assert.equal(matchesCoreAgent(jade, 'jade mp-tdd'), true);
+  assert.equal(matchesCoreAgent(jade, 'jade rest-api'), false);
+  assert.deepEqual(searchCoreAgents([jade, theo], '  ').map((c) => c.agent_id), [19, 28]);
+});
+
+test('store registre Core : publication et abonnement pour la recherche globale', async () => {
+  const { publishCoreRegistryCards, getCoreRegistryCards, subscribeCoreRegistry } = await import('../src/lib/eve-core-agents.ts');
+  const seen: number[] = [];
+  const unsub = subscribeCoreRegistry((cards) => seen.push(cards.length));
+  publishCoreRegistryCards([card({ agent_id: 19, name: 'Jade' })]);
+  assert.equal(getCoreRegistryCards().length, 1);
+  assert.deepEqual(seen, [1]);
+  unsub();
+  publishCoreRegistryCards([]);
+  assert.deepEqual(seen, [1]);
+});

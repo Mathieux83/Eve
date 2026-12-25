@@ -11,13 +11,16 @@ import { Panel, ProgressBar, StatusBadge, ToneBadge } from "./components";
 import { consumeNavTarget, peekNavTarget, revealNavTarget } from "./lib/nav-target";
 import { loadCoreConfig, type CoreConfig } from "./lib/eve-core-config";
 import {
-	buildCoreTree,
+	buildCoreRegistryPyramid,
 	coreAgentMetaLine,
 	connectCoreAgents,
 	initialCoreAgentsState,
+	publishCoreRegistryCards,
+	searchCoreAgents,
 	type CoreAgentCard,
 	type CoreAgentsState,
-	type CoreTreeNode,
+	type CoreRegistryGroup,
+	type CoreRegistrySubgroup,
 } from "./lib/eve-core-agents";
 
 /**
@@ -115,48 +118,63 @@ export function CoreAgentCardView({ card }: { card: CoreAgentCard }) {
 	);
 }
 
-function CoreTreeNodeView({
-	node,
-	expanded,
-	toggle,
-	highlight,
-}: {
-	node: CoreTreeNode;
-	expanded: Set<number>;
-	toggle: (id: number) => void;
-	highlight: string | null;
-}) {
-	const hasChildren = node.children.length > 0;
-	const open = expanded.has(node.card.agent_id);
+function RegistryCardRow({ card, highlight }: { card: CoreAgentCard; highlight: string | null }) {
 	return (
 		<li className='pyramid-node'>
-						<div
-				className={`pyramid-row${highlight === String(node.card.agent_id) ? " nav-highlight" : ""}`}
+			<div
+				className={`pyramid-row${highlight === String(card.agent_id) ? " nav-highlight" : ""}`}
 				role='group'
-				aria-label={`${node.card.name} - ${node.card.job ?? ""}`}
-				data-nav-target={`core-agent:${node.card.agent_id}`}
+				aria-label={`ID ${card.agent_id} ${card.name} - ${card.job ?? "libre, aucune affectation active"}`}
+				data-nav-target={`core-agent:${card.agent_id}`}
 				tabIndex={-1}
 			>
-				{hasChildren ? (
-					<button
-						type='button'
-						className='btn pyramid-toggle'
-						aria-expanded={open}
-						aria-controls={`core-children-${node.card.agent_id}`}
-						aria-label={`${open ? "Replier" : "Déplier"} ${node.card.name}`}
-						onClick={() => toggle(node.card.agent_id)}
-					>
-						<ChevronDown size={16} aria-hidden='true' className={open ? "chev open" : "chev"} />
-					</button>
-				) : (
-					<span className='pyramid-toggle-spacer' aria-hidden='true' />
-				)}
-				<CoreAgentCardView card={node.card} />
+				<span className='pyramid-toggle-spacer' aria-hidden='true' />
+				<CoreAgentCardView card={card} />
 			</div>
-			{hasChildren && open && (
-				<ul className='pyramid-children' id={`core-children-${node.card.agent_id}`}>
-					{node.children.map((child) => (
-						<CoreTreeNodeView key={child.card.agent_id} node={child} expanded={expanded} toggle={toggle} highlight={highlight} />
+		</li>
+	);
+}
+
+function RegistrySubgroupView({
+	subgroup,
+	collapsed,
+	toggle,
+	highlight,
+	forceOpen,
+}: {
+	subgroup: CoreRegistrySubgroup;
+	collapsed: Set<string>;
+	toggle: (key: string) => void;
+	highlight: string | null;
+	forceOpen: boolean;
+}) {
+	const open = forceOpen || !collapsed.has(subgroup.key);
+	return (
+		<li className='pyramid-node'>
+			<div className='pyramid-row registry-group-row'>
+				<button
+					type='button'
+					className='btn pyramid-toggle'
+					aria-expanded={open}
+					aria-controls={`core-sub-${subgroup.key.replace(/[^a-z0-9]+/gi, "-")}`}
+					aria-label={`${open ? "Replier" : "Déplier"} ${subgroup.label}`}
+					onClick={() => toggle(subgroup.key)}
+				>
+					<ChevronDown size={16} aria-hidden='true' className={open ? "chev open" : "chev"} />
+				</button>
+				<span className='registry-group-main'>
+					<strong>{subgroup.label}</strong>
+					<span className='muted small num'>
+						{subgroup.cards.length} identité{subgroup.cards.length > 1 ? "s" : ""} ·{" "}
+						{subgroup.active} active{subgroup.active > 1 ? "s" : ""} · {subgroup.free} libre
+						{subgroup.free > 1 ? "s" : ""}
+					</span>
+				</span>
+			</div>
+			{open && (
+				<ul className='pyramid-children' id={`core-sub-${subgroup.key.replace(/[^a-z0-9]+/gi, "-")}`}>
+					{subgroup.cards.map((card) => (
+						<RegistryCardRow key={card.agent_id} card={card} highlight={highlight} />
 					))}
 				</ul>
 			)}
@@ -164,11 +182,71 @@ function CoreTreeNodeView({
 	);
 }
 
-export function CoreAgents() {
+function RegistryGroupView({
+	group,
+	collapsed,
+	toggle,
+	highlight,
+	forceOpen,
+}: {
+	group: CoreRegistryGroup;
+	collapsed: Set<string>;
+	toggle: (key: string) => void;
+	highlight: string | null;
+	forceOpen: boolean;
+}) {
+	const open = forceOpen || !collapsed.has(group.key);
+	return (
+		<li className='pyramid-node registry-family'>
+			<div className='pyramid-row registry-group-row'>
+				<button
+					type='button'
+					className='btn pyramid-toggle'
+					aria-expanded={open}
+					aria-controls={`core-family-${group.key}`}
+					aria-label={`${open ? "Replier" : "Déplier"} la famille ${group.family}`}
+					onClick={() => toggle(group.key)}
+				>
+					<ChevronDown size={16} aria-hidden='true' className={open ? "chev open" : "chev"} />
+				</button>
+				<span className='registry-group-main'>
+					<strong className='registry-family-name'>{group.family}</strong>
+					<span className='muted small num'>
+						{group.total} identité{group.total > 1 ? "s" : ""} · {group.active} affectation
+						{group.active > 1 ? "s" : ""} active{group.active > 1 ? "s" : ""} · {group.free} libre
+						{group.free > 1 ? "s" : ""}
+					</span>
+				</span>
+			</div>
+			{open && (
+				<ul className='pyramid-children' id={`core-family-${group.key}`}>
+					{group.subgroups.map((subgroup) => (
+						<RegistrySubgroupView
+							key={subgroup.key}
+							subgroup={subgroup}
+							collapsed={collapsed}
+							toggle={toggle}
+							highlight={highlight}
+							forceOpen={forceOpen}
+						/>
+					))}
+				</ul>
+			)}
+		</li>
+	);
+}
+
+export function CoreAgents({
+	query = "",
+	setQuery,
+}: {
+	query?: string;
+	setQuery?: (q: string) => void;
+}) {
 	const [state, setState] = useState<CoreAgentsState>(initialCoreAgentsState);
 	const [view, setView] = useState<"pyramid" | "list">("pyramid");
 	const [highlight, setHighlight] = useState<string | null>(null);
-	const [expanded, setExpanded] = useState<Set<number>>(new Set());
+	const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 	const { config, configError } = useCoreConfig();
 
 	useEffect(() => {
@@ -177,22 +255,34 @@ export function CoreAgents() {
 		return () => connection.close();
 	}, [config]);
 
-	const tree = useMemo(() => buildCoreTree(state.cards), [state.cards]);
-	// Navigation ciblée depuis la Vue d'ensemble : vue Pyramide, ancêtres
-	// dépliés, scroll, surbrillance, focus (cartes arrivées en push).
+	// Recherche globale de l'en-tête : publier les cartes reçues en push.
+	useEffect(() => {
+		if (state.cards.length) publishCoreRegistryCards(state.cards);
+	}, [state.cards]);
+
+	const searching = query.trim() !== "";
+	const matched = useMemo(
+		() => (searching ? searchCoreAgents(state.cards, query) : state.cards.filter((c) => !c.archived)),
+		[state.cards, query, searching],
+	);
+	const groups = useMemo(() => buildCoreRegistryPyramid(matched), [matched]);
+	const listCards = searching ? matched : state.cards;
+	// Navigation ciblée (Vue d'ensemble, recherche globale) : vue Pyramide,
+	// famille/sous-catégorie dépliées, scroll, surbrillance, focus.
 	useEffect(() => {
 		const id = peekNavTarget("core-agent");
 		if (!id || !state.cards.length) return;
 		const target = state.cards.find((c) => String(c.agent_id) === id);
 		if (!target) return;
 		setView("pyramid");
-		const ancestors = new Set<number>([target.agent_id]);
-		let parentId = target.parent?.agent_id;
-		while (parentId !== undefined && parentId !== null) {
-			ancestors.add(parentId);
-			parentId = state.cards.find((c) => c.agent_id === parentId)?.parent?.agent_id;
-		}
-		setExpanded((prev) => new Set([...prev, ...ancestors]));
+		const family = target.family?.trim() || target.category?.trim() || target.role;
+		const sub = target.subcategory?.trim() || target.role;
+		setCollapsed((prev) => {
+			const next = new Set(prev);
+			next.delete(family);
+			next.delete(`${family}/${sub}`);
+			return next;
+		});
 		setHighlight(id);
 		let raf2 = 0;
 		const raf1 = requestAnimationFrame(() => {
@@ -206,29 +296,16 @@ export function CoreAgents() {
 			cancelAnimationFrame(raf2);
 			window.clearTimeout(timer);
 		};
-	}, [state.cards]);
-	const active = state.cards.filter((c) => c.status !== "idle");
-	const toggle = (id: number) =>
-		setExpanded((prev) => {
+	}, [state.cards, view, query]);
+	const active = state.cards.filter((c) => c.status !== "idle" && !c.archived);
+	const archived = state.cards.filter((c) => c.archived).length;
+	const toggle = (key: string) =>
+		setCollapsed((prev) => {
 			const next = new Set(prev);
-			if (next.has(id)) next.delete(id);
-			else next.add(id);
+			if (next.has(key)) next.delete(key);
+			else next.add(key);
 			return next;
 		});
-	// Pyramide dépliée par défaut dès que l'arbre arrive.
-	useEffect(() => {
-		if (tree.length && expanded.size === 0) {
-			const ids = new Set<number>();
-			const walk = (nodes: CoreTreeNode[]) =>
-				nodes.forEach((n) => {
-					ids.add(n.card.agent_id);
-					walk(n.children);
-				});
-			walk(tree);
-			setExpanded(ids);
-		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [tree.length]);
 
 	return (
 		<Panel
@@ -241,7 +318,9 @@ export function CoreAgents() {
 		>
 			<p className='muted small'>
 				Même source Core pour Liste et Pyramide : snapshot + deltas poussés, aucune
-				progression calculée par l'interface. Lecture seule
+				progression calculée par l'interface. Pyramide du registre permanent : toutes les
+				identités par famille et sous-catégorie, libres comprises (état honnête), ID
+				permanent ; les affectations actives s'affichent sur leur carte. Lecture seule
 				{state.writePolicy === "loopback_only_tls_pending"
 					? " — écritures loopback authentifiées uniquement, certificat Tailscale en attente (D2)."
 					: "."}
@@ -258,7 +337,7 @@ export function CoreAgents() {
 				<p className='muted'>
 					Aucun jeton Core (mode dev navigateur) : définissez <code>eve-core-token</code> dans
 					le stockage local (client <code>dashboard-pc</code>, scope <code>agents:read</code>),
-					puis rechargez. Dans l'exe, le jeton est lu par Rust depuis
+					puis rechargez. Dans l'exe, le jeton est lu par Rust depuis{" "}
 					<code>dashboard-pc.token</code>. Aucune carte inventée en attendant.
 				</p>
 			) : state.lastError && !state.connected ? (
@@ -285,39 +364,59 @@ export function CoreAgents() {
 						>
 							Liste Core
 						</button>
-						<span className='muted small num'>
+						<span className='muted small num' role='status'>
 							{state.cards.length} identités · {active.length} affectation(s) active(s)
+							{archived ? ` · ${archived} archivée(s) (Liste)` : ""}
+							{searching
+								? ` · ${matched.length} résultat(s) registre Core pour « ${query.trim()} »`
+								: ""}
 						</span>
+						{searching && setQuery && (
+							<button type='button' className='chip' onClick={() => setQuery("")}>
+								Effacer la recherche
+							</button>
+						)}
 					</div>
 					{view === "pyramid" ? (
-						tree.length ? (
+						groups.length ? (
 							<ul className='pyramid-tree'>
-								{tree.map((node) => (
-									<CoreTreeNodeView
-								key={node.card.agent_id}
-								node={node}
-								expanded={expanded}
-								toggle={toggle}
-								highlight={highlight}
-							/>
+								{groups.map((group) => (
+									<RegistryGroupView
+										key={group.key}
+										group={group}
+										collapsed={collapsed}
+										toggle={toggle}
+										highlight={highlight}
+										forceOpen={searching}
+									/>
 								))}
 							</ul>
 						) : (
-							<p className='muted'>Aucune affectation active dans le registre Core.</p>
+							<p className='muted'>
+								{searching
+									? `Aucune identité du registre Core ne correspond à « ${query.trim()} » (nom, ID, famille, spécialité, tags, skills).`
+									: "Aucune identité reçue du registre Core pour l'instant."}
+							</p>
 						)
-					) : (
+					) : listCards.length ? (
 						<ul className='rows'>
-							{state.cards.map((card) => (
-														<li
-							key={card.agent_id}
-							className={`agent-item core-agent-item${highlight === String(card.agent_id) ? " nav-highlight" : ""}`}
-							data-nav-target={`core-agent:${card.agent_id}`}
-							tabIndex={-1}
-						>
+							{listCards.map((card) => (
+								<li
+									key={card.agent_id}
+									className={`agent-item core-agent-item${highlight === String(card.agent_id) ? " nav-highlight" : ""}`}
+									data-nav-target={`core-agent:${card.agent_id}`}
+									tabIndex={-1}
+								>
 									<CoreAgentCardView card={card} />
 								</li>
 							))}
 						</ul>
+					) : (
+						<p className='muted'>
+							{searching
+								? `Aucune identité du registre Core ne correspond à « ${query.trim()} ».`
+								: "Aucune identité reçue du registre Core pour l'instant."}
+						</p>
 					)}
 				</>
 			)}

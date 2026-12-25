@@ -137,3 +137,28 @@ Branchements restants, un par un, derrière le seam `eve-client.ts` :
    tâche, progression, sortie longue réelle.
 3. Mini-cartes Vue d'ensemble sur ces deux sources réelles.
 4. Monitoring VM réel, Panneau Eve en écriture, Plans en direct.
+
+## Pyramide registre Core + recherche globale (25 déc. 2026, Jade ID19)
+
+- Sous-Agents, « Pyramide Core » : pyramide du registre permanent Eve
+  Core, famille → sous-catégorie → identités (61, ID permanent), toutes
+  affichées même sans affectation avec l'état honnête « Libre » ; les
+  affectations actives (statut, job, parent, progression officielle)
+  restent sur leur carte. Avant ce correctif, la pyramide ne montrait que
+  les affectés : vide à `assignments=0`, cartes en Liste seulement. Les
+  mini-cartes Vue d'ensemble « Plans actifs » gardent, elles, le périmètre
+  affectations actives (vide honnête sans affectation, avec renvoi vers la
+  pyramide registre quand la recherche matche des identités libres).
+- Recherche globale (en-tête, Ctrl+K) : indexe le registre Core reçu en
+  push (nom, ID permanent, rôle, famille, sous-catégorie, spécialité,
+  tags, skills tous modes, statut/libre, job), accents ignorés, mots en
+  ET. Résultats cliquables (Entrée = premier) → navigation ciblée
+  Sous-Agents : famille/sous-catégorie dépliées, scroll, surbrillance,
+  focus. Aucune connexion supplémentaire : les connexions existantes
+  (sidebar toujours montée, Vue d'ensemble, Sous-Agents) publient leurs
+  cartes dans un store module (`publishCoreRegistryCards`). La même
+  requête filtre la Pyramide/Liste Core dans Sous-Agents.
+- Preuves : tests `eve-core-agents` rouge → vert (pyramide registre
+  libres+active, recherche nom/ID/famille/spécialité/tags/skills/accents,
+  store), `npm test` + `npm run build` verts sur le PC, exe portable
+  reconstruit et validé minimisé sur profil vierge connecté à Core.

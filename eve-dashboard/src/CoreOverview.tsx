@@ -10,7 +10,14 @@ import { useEffect, useMemo, useState } from "react";
 import { EmptyState, Gauge, Panel, ProgressBar, StatusBadge, ToneBadge } from "./components";
 import type { Tone } from "./components";
 import { useCoreConfig } from "./CoreAgents";
-import { buildCoreTree, type CoreAgentCard, type CoreTreeNode } from "./lib/eve-core-agents";
+import {
+	buildCoreTree,
+	matchesCoreAgent,
+	publishCoreRegistryCards,
+	searchCoreAgents,
+	type CoreAgentCard,
+	type CoreTreeNode,
+} from "./lib/eve-core-agents";
 import {
 	connectCoreMonitor,
 	initialCoreMonitorState,
@@ -41,6 +48,11 @@ function useCoreMonitor(): {
 		const connection = connectCoreMonitor(config.url, config.clientId, config.token, setState);
 		return () => connection.close();
 	}, [config]);
+	// Recherche globale : la sidebar (toujours montée) publie le registre
+	// reçu en push, sans connexion supplémentaire pour l'en-tête.
+	useEffect(() => {
+		if (state.agents.cards.length) publishCoreRegistryCards(state.agents.cards);
+	}, [state.agents.cards]);
 	// Horloge d'affichage de la fraîcheur uniquement (aucune requête réseau).
 	useEffect(() => {
 		const timer = window.setInterval(() => setNow(Date.now()), 5000);
@@ -173,12 +185,9 @@ function AgentMiniCards({ state, hasToken, configError, provisioning, query, go 
 	const roots = useMemo(() => buildCoreTree(state.agents.cards), [state.agents.cards]);
 	const q = query.trim().toLowerCase();
 	const shown = roots.filter(
-		(root) =>
-			!q ||
-			flattenTree(root).some((c) =>
-				`${c.name} ${c.role} ${c.job ?? ""} ${c.task ?? ""}`.toLowerCase().includes(q),
-			),
+		(root) => !q || flattenTree(root).some((c) => matchesCoreAgent(c, query)),
 	);
+	const registryMatches = q ? searchCoreAgents(state.agents.cards, query).length : 0;
 	return (
 		<Panel
 			title='Plans actifs - agents Eve Core'
@@ -261,9 +270,11 @@ function AgentMiniCards({ state, hasToken, configError, provisioning, query, go 
 				hasToken &&
 				state.connected && (
 					<p className='muted'>
-						{q
-							? "Aucun plan actif Core ne correspond à la recherche."
-							: "Aucune affectation active dans le registre Core."}
+					{q
+						? registryMatches
+							? `Aucun plan actif Core ne correspond, mais ${registryMatches} identité(s) du registre correspondent : ouvrez un résultat de la recherche globale ou Sous-Agents (pyramide registre, libres comprises).`
+							: "Aucun plan actif ni identité du registre Core ne correspond à la recherche."
+							: "Aucune affectation active dans le registre Core : les identités libres sont dans Sous-Agents, pyramide registre."}
 					</p>
 				)
 			)}

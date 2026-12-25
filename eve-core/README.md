@@ -302,3 +302,57 @@ Ordre sûr, sans toucher la prod v5 (Eve Console/executor) :
    re-fusionner dans `feat/mix-tauri-console`) ; aucun merge vers main
    sans le go de Mathieux. Le binaire agent VM précédent se restaure
    de la même façon (backup daté avant remplacement).
+### Rollback complet shadow (retour à un état antérieur) — procédure corrigée 25/12/2026
+
+Correction de la procédure « retour 51 » du redéploiement seed93
+(`work/eve-core-shadow-backup-20261225-010353/ROLLBACK-seed93.md`, corrigé
+sur place le 25/12) : elle était fausse sur trois points. (1) `robocopy /E`
+sans miroir laisse en place les fichiers créés après le backup
+(`eve-core.pid`, `supervisor.*`, logs, projections nouvelles) : la
+restauration n'est pas complète. (2) Relancer avec le seed courant
+(61 identités / 93 skills) réimporte les testeurs 51-60 et rafraîchit les
+métadonnées au démarrage (`transport.rs`, import seed si
+`EVE_CORE_REGISTRY_SEED` est défini) : le retour à 51 est défait dès la
+relance. (3) Le superviseur shadow relance Core tout seul, avec le seed
+courant codé dans son script : sans l'arrêter d'abord, il défait aussi la
+restauration.
+
+Procédure sûre, shadow uniquement, prod v5 jamais touchée :
+
+1. **Backup daté de l'état courant avant tout** : copie miroir du data dir
+   shadow + exe courant + seed courant (hash SHA-256 notés), dans
+   `eve/work/eve-core-shadow-backup-<yyyymmdd-hhmmss>/`. Ne jamais écraser
+   un backup existant.
+2. **Arrêter le superviseur d'abord** : créer
+   `eve-core-shadow-data/supervisor.stop`, identifier le superviseur par
+   `supervisor.pid` + ligne de commande
+   (`eve-core-shadow-supervisor.ps1`), l'arrêter, vérifier qu'il est mort.
+   Sans cette étape, toute restauration est relancée/défaite en ~5 s.
+3. **Arrêter Eve Core identifié** : processus en écoute sur 2027 dont
+   l'exe est `worktrees\mix-tauri-console\eve-core\target\release\eve-core.exe`
+   (jamais un `eve-core.exe`/`eve-console.exe` non identifié, jamais v5).
+   Vérifier le port 2027 fermé.
+4. **Restaurer en miroir** : `robocopy <backup>\data <shadow-data> /MIR /R:1 /W:1`
+   (code retour robocopy < 8 = succès ; `/MIR` supprime les fichiers en
+   trop dans la cible : vérifier deux fois que la cible est exactement le
+   data dir shadow, jamais un chemin prod v5). Alternative équivalente :
+   renommer le data dir courant en `<data>.avant-rollback-<date>` puis
+   recopier le backup. Réappliquer le grant ACL `Le M:(OI)(CI)F` récursif
+   si le backup vient d'une session SYSTEM. Aucune rotation de token.
+5. **Relancer avec le seed de l'état restauré, pas le seed courant** :
+   retour à l'état 51 = `EVE_CORE_REGISTRY_SEED` **absent** (aucun réimport,
+   le registre restauré fait foi) ou pointant le seed archivé avec ce
+   backup ; retour à l'état 61/93 = seed courant
+   `worktrees\mix-tauri-console\eve-core\registry-seed.json`. Lancement
+   minimisé via Eve Run, même config TLS/bind/data dir. Ne **pas**
+   relancer le superviseur tel quel après un retour 51 : son script code
+   le seed courant en dur, il réimporterait 61/93 à la première relance ;
+   superviseur seulement après retour à l'état courant, ou script adapté
+   au seed restauré.
+6. **Preuves** : `GET /api/v1/health` (`identities_total` attendu,
+   `active_assignments`, `tls="tls"`, subscribers), `GET /api/v1/agents`
+   (compte + skills uniques : 51 avant seed93, 61/93 après), écoutes
+   127.0.0.1:2027 + IP tailnet:2027 seulement, processus/ports v5
+   inchangés. Rejoué le 25/12/2026 (Jade ID19) : backup, restauration
+   miroir, relance seed correct, retour prouvé à 61 identités / 93 skills
+   sans toucher la prod.
