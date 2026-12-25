@@ -50,13 +50,15 @@ Check 'allow /10 refuse exit 2 avant geste' ($badAllow.Code -eq 2)
 $lan = Run-Svc @('-Install','-ConfirmGoMathieux','-TailnetIp','192.168.1.10','-Allow','192.168.1.10')
 Check 'bind LAN refuse exit 2' ($lan.Code -eq 2)
 
+$svcBefore = Get-CimInstance Win32_Service -Filter "Name='EveCore'" -ErrorAction SilentlyContinue
 if (-not $isAdmin) {
   $uac = Run-Svc @('-Install','-ConfirmGoMathieux','-TailnetIp',$ipPc,'-Allow',$ipPc)
   Check 'install non-eleve refuse exit 3 UAC' (($uac.Code -eq 3) -and ($uac.Out -match 'UAC'))
   $uacU = Run-Svc @('-Uninstall','-ConfirmGoMathieux')
   Check 'uninstall non-eleve refuse exit 3 UAC' (($uacU.Code -eq 3) -and ($uacU.Out -match 'UAC'))
-  $svc = Get-Service EveCore -ErrorAction SilentlyContinue
-  Check 'aucun service cree par les refus' ($null -eq $svc)
+  $svcAfter = Get-CimInstance Win32_Service -Filter "Name='EveCore'" -ErrorAction SilentlyContinue
+  $sameSvc = (($null -eq $svcBefore) -eq ($null -eq $svcAfter)) -and (-not $svcBefore -or ($svcBefore.State -eq $svcAfter.State -and $svcBefore.StartMode -eq $svcAfter.StartMode))
+  Check 'etat service inchange par les refus (absent pre-UAC, Stopped/Manual apres)' $sameSvc
 } else {
   'SKIP refus UAC (session deja elevee)'
 }

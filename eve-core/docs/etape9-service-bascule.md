@@ -158,3 +158,52 @@ intacts (verifie par `-Check` lecture seule).
 - Apres install : service arrete, demarrage/bascule = etape 9.2
   (arret shadow 2027, TLS/clients/seed/plans a brancher par chemin,
   porte sante), go separe. Rotation secrets toujours courte liste.
+
+## Coexistence 9.2 apres UAC install (25/12/2026, Otto ID10)
+
+Statut : **partiel, bloque UAC pour le demarrage reel, rien force.**
+Service `EveCore` installe (evenement SCM 7045), `Stopped/Manual`,
+`NT SERVICE\EveCore`, dependance `Tailscale`, recovery
+restart/5000/30000/60000 reset 86400, pare-feu `EveCore 2027 tailnet`
+actif (programme exact, TCP 2027, remoteip /32). Config NSSM relue
+dans le registre (lecture seule, aucun secret) : application
+`C:\Program Files\Eve\eve-core.exe`, `AppDirectory` et
+`EVE_CORE_DATA_DIR` = `C:\ProgramData\Eve\core` (ACL illisible en
+non-admin, `Access is denied`), logs `core\logs\evecore-{out,err}.log`
+rotation 10 Mio/24 h, `EVE_CORE_BIND` loopback+tailnet,
+`EVE_CORE_PORT=2027`, allow pairs /32. Demarrer tel quel = conflit
+avec le shadow session 1 sur 2027 + ecriture data prod : interdit.
+
+Impossibilite sans elevation, prouvee le 25/12 (Eve Run
+`admin=False`) : SDDL du service sans `RP` (start) ni `WP` (stop)
+pour `IU`/`SU` (seuls SY/BA les ont), ouverture en ecriture de
+`HKLM\...\Services\EveCore\Parameters` refusee
+(`Requested registry access is not allowed`). Reconfigurer en port/
+data alternatifs ou creer un second service exige donc l'UAC de
+Mathieux ; aucun contournement tente, service jamais demarre.
+
+Preuve partielle coexistence (lecture seule) : shadow session 1
+health `ok`, `shadow=true`, TLS, seq 7428 puis 7509 (pid en churn
+externe pendant la fenetre 28184 -> 26672 -> 25304, uptime 6 s au
+dernier releve : redemarrages hors Otto, health ok a chaque releve),
+v5 `eve-console-app` pid 8684 stable, ports 8765-8768 en ecoute,
+port alternatif 2028 libre. Tests : `test-service-evecore.ps1` 35/35
+(test rendu etat-conscient post-install : etat inchange par les
+refus, plus absence supposee), `test-etape9-coexistence.ps1` 20/20.
+
+Chemin pret, un seul clic UAC Mathieux (go separe) :
+`scripts/lancer-coexistence-evecore-uac.ps1` (validation `-Check`
+avant invite) -> `etape9-coexistence-service.ps1 -Run
+-ConfirmGoMathieux` en eleve : preflight (service Stopped, 2028
+libre, shadow+v5 pid), snapshot config NSSM, data alternatif
+`C:\ProgramData\Eve\core-9.2-coexistence` ACL heritage coupe
+(`NT SERVICE\EveCore` M, SYSTEM/Administrators F), env alternatif
+loopback seul `EVE_CORE_PORT=2028` (aucun pare-feu ajoute), `sc
+start`, ecoute session 0 + health loopback (200 ou 401 fail-closed
+sans client), observation 20 s shadow/v5 inchanges, fichiers/logs
+crees par le service relus (proprietaire, secrets filtres), `sc
+stop`, restauration exacte de la config d'origine comparee au
+snapshot, etat final = initial ; echec = rollback `finally`
+(arret + restauration) exit 5. Data alternatif conserve pour
+analyse. Restent a prouver apres UAC : demarrage reel, ACL data par
+le service lui-meme, logs, arret propre, rollback final.
