@@ -13,11 +13,13 @@
 import type { CoreEnvelope } from './eve-core-shadow';
 import {
   initialCoreAgentsState,
+  publishCoreAgentsState,
   reduceCoreAgents,
   type CoreAgentsState,
 } from './eve-core-agents.ts';
 import {
   initialCorePlansState,
+  publishCorePlansState,
   reduceCorePlans,
   type CorePlansState,
 } from './eve-core-plans.ts';
@@ -25,18 +27,21 @@ import {
   apiBaseFromWsUrl,
   buildChatCommand,
   initialCoreChatState,
+  publishCoreChatState,
   reduceCoreChat,
   registerCoreChatTransport,
   type CoreChatState,
 } from './eve-core-chat.ts';
 import {
   initialCorePanelState,
+  publishCorePanelState,
   reduceCorePanel,
   registerCorePanelTransport,
   type CorePanelState,
 } from './eve-core-panel.ts';
 import {
   initialCoreRunState,
+  publishCoreRunState,
   reduceCoreRun,
   registerCoreRunTransport,
   type CoreRunState,
@@ -44,6 +49,7 @@ import {
 import {
   buildPtyCommand,
   initialCorePtyState,
+  publishCorePtyState,
   publishPtyOutput,
   reduceCorePty,
   registerCorePtyTransport,
@@ -510,5 +516,90 @@ export function connectCoreMonitor(
       ws?.close();
     },
     resync,
+  };
+}
+
+
+/**
+ * Publieur unique R1 (spec source unique) : un seul socket monitor par
+ * (url, clientId), refcount des consommateurs (sidebar, Vue d'ensemble,
+ * Monitoring, Sous-Agents). Le singleton publie dans tous les stores
+ * partagés ; les vues consomment, ne republient jamais. Démontage
+ * partiel : ni fermeture ni connected:false. Dernier démontage :
+ * fermeture réelle + publication disconnected. Montage en cours de
+ * flux : état courant livré immédiatement.
+ */
+interface MonitorSingleton {
+  key: string;
+  state: CoreMonitorState;
+  consumers: Set<(s: CoreMonitorState) => void>;
+  connection: CoreMonitorConnection;
+}
+
+let monitorSingleton: MonitorSingleton | null = null;
+
+function publishMonitorStores(state: CoreMonitorState): void {
+  publishCoreAgentsState(state.agents);
+  publishCorePlansState(state.plans);
+  publishCoreChatState(state.chat);
+  publishCorePanelState(state.panel);
+  publishCoreRunState(state.run);
+  publishCorePtyState(state.pty);
+}
+
+export function acquireCoreMonitor(
+  url: string,
+  clientId: string,
+  token: string,
+  onState: (s: CoreMonitorState) => void,
+): CoreMonitorConnection {
+  const key = `${url}|${clientId}`;
+  if (monitorSingleton && monitorSingleton.key !== key) {
+    // Cible changée : fermer proprement l'ancien singleton.
+    const old = monitorSingleton;
+    monitorSingleton = null;
+    old.connection.close();
+  }
+  if (!monitorSingleton) {
+    const singleton: MonitorSingleton = {
+      key,
+      state: initialCoreMonitorState,
+      consumers: new Set(),
+      connection: null as unknown as CoreMonitorConnection,
+    };
+    singleton.connection = connectCoreMonitor(url, clientId, token, (state) => {
+      singleton.state = state;
+      publishMonitorStores(state);
+      singleton.consumers.forEach((cb) => cb(state));
+    });
+    monitorSingleton = singleton;
+  }
+  const singleton = monitorSingleton;
+  singleton.consumers.add(onState);
+  onState(singleton.state);
+  let closed = false;
+  return {
+    close: () => {
+      if (closed) return;
+      closed = true;
+      singleton.consumers.delete(onState);
+      if (singleton.consumers.size === 0 && monitorSingleton === singleton) {
+        monitorSingleton = null;
+        singleton.connection.close();
+        const disconnected: CoreMonitorState = {
+          ...singleton.state,
+          connected: false,
+          agents: { ...singleton.state.agents, connected: false },
+          plans: { ...singleton.state.plans, connected: false },
+          chat: { ...singleton.state.chat, connected: false },
+          panel: { ...singleton.state.panel, connected: false },
+          run: { ...singleton.state.run, connected: false },
+          pty: { ...singleton.state.pty, connected: false },
+        };
+        singleton.state = disconnected;
+        publishMonitorStores(disconnected);
+      }
+    },
+    resync: () => singleton.connection.resync(),
   };
 }

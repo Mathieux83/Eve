@@ -1,4 +1,12 @@
+import { useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
+import {
+	blockedCoreAgents,
+	coreAgentCounters,
+	getCoreAgentsState,
+	subscribeCoreAgentsState,
+	type CoreAgentsState,
+} from "../lib/eve-core-agents";
 import { agentPlans } from "../data";
 import { lanes } from "../data";
 import { nextSteps } from "../data";
@@ -20,17 +28,27 @@ export function Overview({
 	go,
 	alerts,
 	onSeeBlocked,
-	agents,
-	agentsReal,
 }: Props) {
-	const running = agents.filter((a) => a.status === "running").length;
-	const doneAgents = agents.filter((a) => a.status === "done");
-	const failed = agents.filter((a) => a.status === "failed").length;
-	const blockedAgents = agents.filter((a) => a.status === "blocked");
+	// Point 1.2 : compteurs accueil depuis Eve Core seul (store publié par
+	// le singleton monitor R1), plus aucun polling v5 getAgents à l'accueil.
+	const [coreAgents, setCoreAgents] = useState<CoreAgentsState>(() =>
+		getCoreAgentsState(),
+	);
+	useEffect(() => subscribeCoreAgentsState(setCoreAgents), []);
+	const [nowMs, setNowMs] = useState(() => Date.now());
+	useEffect(() => {
+		const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+		return () => window.clearInterval(timer);
+	}, []);
+	const counters = coreAgentCounters(
+		coreAgents.cards,
+		coreAgents.assignments,
+		nowMs,
+	);
+	const blockedAgents = coreAgents.connected
+		? blockedCoreAgents(coreAgents.cards)
+		: [];
 	const blocked = blockedAgents[0];
-	const avgDone = doneAgents.length
-		? doneAgents.reduce((s, a) => s + a.durationSec, 0) / doneAgents.length
-		: 0;
 	const shownPlans = agentPlans.filter(
 		(p) =>
 			match(query, p.title, p.root.task) ||
@@ -51,7 +69,8 @@ export function Overview({
 							{blockedAgents.length} agent{blockedAgents.length > 1 ? "s" : ""}{" "}
 							bloqué{blockedAgents.length > 1 ? "s" : ""} :
 						</strong>{" "}
-						{blocked.name} — {blocked.lastStep.toLowerCase()}.
+						{blocked.name} (ID {blocked.agent_id}) —{" "}
+						{(blocked.status_reason || blocked.job || "blocage signalé").toLowerCase()}.
 					</p>
 					<button type='button' className='btn' onClick={onSeeBlocked}>
 						Voir le blocage
@@ -61,24 +80,28 @@ export function Overview({
 			<div className='kpi-grid'>
 				<Kpi
 					label='Agents en cours'
-					value={String(running)}
-					detail={agentsReal ? `${agents.length} agents suivis (réel)` : "données fictives (mock)"}
+					value={String(counters.running)}
+					detail={
+						coreAgents.connected
+							? `${coreAgents.cards.length} identités Core, ${counters.blocked} bloqué${counters.blocked > 1 ? "s" : ""}`
+							: "Eve Core déconnecté, derniers reçus"
+					}
 				/>
 				<Kpi
-					label='Terminés aujourd’hui'
-					value={String(doneAgents.length)}
-					detail={agentsReal ? "statuts réels terminés" : "rapports validés (fictif)"}
+					label="Terminés aujourd'hui"
+					value={String(counters.doneToday)}
+					detail='jour Europe/Paris, historique Core'
 				/>
 				<Kpi
-					label='Échecs'
-					value={String(failed)}
-					detail={`${blockedAgents.length} bloqué${blockedAgents.length > 1 ? "s" : ""} en plus`}
-					tone={failed > 0 ? "error" : undefined}
+					label="Échecs aujourd'hui"
+					value={String(counters.failedToday)}
+					detail={`${counters.blocked} bloqué${counters.blocked > 1 ? "s" : ""} en plus`}
+					tone={counters.failedToday > 0 ? "error" : undefined}
 				/>
 				<Kpi
-					label='Durée moyenne'
-					value={formatDuration(avgDone)}
-					detail='par agent terminé'
+					label='Durée moyenne du jour'
+					value={counters.avgDoneSec === null ? "—" : formatDuration(counters.avgDoneSec)}
+					detail='par affectation terminée aujourd’hui (Paris)'
 				/>
 			</div>
 			<OverviewCore query={query} go={go} />

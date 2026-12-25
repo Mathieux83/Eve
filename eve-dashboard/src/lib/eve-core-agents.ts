@@ -83,9 +83,36 @@ export function coreAgentMetaLine(card: CoreAgentCard): string {
   return parts.join(' · ');
 }
 
+export interface CoreAssignment {
+  assignment_id: string;
+  agent_id: number;
+  job: string;
+  task?: string;
+  parent_agent_id?: number | null;
+  project_id?: string;
+  repo_id?: string;
+  status: string;
+  status_reason?: string;
+  started_at: string;
+  ended_at: string | null;
+  outcome: string | null;
+  summary?: string;
+}
+
+export interface CoreMemoryEntry {
+  kind: string;
+  text: string;
+  project_id?: string;
+  repo_id?: string;
+  ts: string;
+}
+
 export interface CoreAgentsState {
   seqHead: number;
   cards: CoreAgentCard[];
+  /** Historique borné Core (snapshot + delta) : compteurs jour + journal. */
+  assignments: CoreAssignment[];
+  memory: Record<string, CoreMemoryEntry[]>;
   connected: boolean;
   tls: string | null;
   writePolicy: string | null;
@@ -95,6 +122,8 @@ export interface CoreAgentsState {
 export const initialCoreAgentsState: CoreAgentsState = {
   seqHead: 0,
   cards: [],
+  assignments: [],
+  memory: {},
   connected: false,
   tls: null,
   writePolicy: null,
@@ -117,7 +146,13 @@ export function reduceCoreAgents(state: CoreAgentsState, env: CoreEnvelope): Cor
       };
     case 'agents.snapshot': {
       const cards = (env.payload.agents as CoreAgentCard[]) ?? [];
-      return { ...state, seqHead: seq, cards: [...cards].sort((a, b) => a.agent_id - b.agent_id) };
+      return {
+        ...state,
+        seqHead: seq,
+        cards: [...cards].sort((a, b) => a.agent_id - b.agent_id),
+        assignments: (env.payload.assignments as CoreAssignment[]) ?? state.assignments,
+        memory: (env.payload.memory as Record<string, CoreMemoryEntry[]>) ?? state.memory,
+      };
     }
     case 'agents.created':
     case 'agents.updated':
@@ -133,7 +168,17 @@ export function reduceCoreAgents(state: CoreAgentsState, env: CoreEnvelope): Cor
       const cards = exists
         ? state.cards.map((c) => (c.agent_id === card.agent_id ? card : c))
         : [...state.cards, card].sort((a, b) => a.agent_id - b.agent_id);
-      return { ...state, seqHead: seq, cards };
+      const assignment = env.payload.assignment as CoreAssignment | undefined;
+      const assignments = assignment?.assignment_id
+        ? state.assignments.some((a) => a.assignment_id === assignment.assignment_id)
+          ? state.assignments.map((a) => (a.assignment_id === assignment.assignment_id ? assignment : a))
+          : [...state.assignments, assignment].slice(-500)
+        : state.assignments;
+      const memoryEntries = env.payload.memory as CoreMemoryEntry[] | undefined;
+      const memory = memoryEntries
+        ? { ...state.memory, [String(card.agent_id)]: memoryEntries }
+        : state.memory;
+      return { ...state, seqHead: seq, cards, assignments, memory };
     }
     case 'sys.resync_required':
       return { ...state, lastError: 'resync_required : snapshot demandé à Core' };
@@ -321,6 +366,78 @@ export function getCoreRegistryCards(): CoreAgentCard[] {
 export function subscribeCoreRegistry(cb: (cards: CoreAgentCard[]) => void): () => void {
   registryListeners.add(cb);
   return () => registryListeners.delete(cb);
+}
+
+/** Jour calendaire Europe/Paris d'un instant (spec R2). */
+export function parisDayKey(ms: number): string {
+  return new Intl.DateTimeFormat('fr-CA', {
+    timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date(ms));
+}
+
+export interface CoreAgentCounters {
+  running: number;
+  blocked: number;
+  doneToday: number;
+  failedToday: number;
+  avgDoneSec: number | null;
+}
+
+/**
+ * Compteurs accueil depuis Core seul : en cours/bloqués vivants (cartes),
+ * terminés/échecs du jour Paris et durée moyenne (historique assignments).
+ */
+export function coreAgentCounters(
+  cards: CoreAgentCard[],
+  assignments: CoreAssignment[],
+  nowMs: number,
+): CoreAgentCounters {
+  const today = parisDayKey(nowMs);
+  const endedToday = assignments.filter(
+    (a) => a.ended_at && parisDayKey(Date.parse(a.ended_at)) === today,
+  );
+  const done = endedToday.filter((a) => a.outcome === 'done');
+  const durations = done
+    .map((a) => (Date.parse(a.ended_at!) - Date.parse(a.started_at)) / 1000)
+    .filter((d) => Number.isFinite(d) && d >= 0);
+  return {
+    running: cards.filter((c) => c.status === 'running' && !c.archived).length,
+    blocked: cards.filter((c) => c.status === 'blocked' && !c.archived).length,
+    doneToday: done.length,
+    failedToday: endedToday.filter((a) => a.outcome === 'failed').length,
+    avgDoneSec: durations.length
+      ? durations.reduce((sum, d) => sum + d, 0) / durations.length
+      : null,
+  };
+}
+
+/** Agents bloqués vivants Core, dédupliqués par identité (spec R3). */
+export function blockedCoreAgents(cards: CoreAgentCard[]): CoreAgentCard[] {
+  const seen = new Set<number>();
+  return cards.filter((c) => {
+    if (c.status !== 'blocked' || c.archived || seen.has(c.agent_id)) return false;
+    seen.add(c.agent_id);
+    return true;
+  });
+}
+
+let agentsState: CoreAgentsState = initialCoreAgentsState;
+const agentsStateListeners = new Set<(s: CoreAgentsState) => void>();
+
+/** Publieur unique (R1) : seul le singleton monitor appelle ceci. */
+export function publishCoreAgentsState(state: CoreAgentsState): void {
+  agentsState = state;
+  agentsStateListeners.forEach((cb) => cb(state));
+  publishCoreRegistryCards(state.cards);
+}
+
+export function getCoreAgentsState(): CoreAgentsState {
+  return agentsState;
+}
+
+export function subscribeCoreAgentsState(cb: (s: CoreAgentsState) => void): () => void {
+  agentsStateListeners.add(cb);
+  return () => agentsStateListeners.delete(cb);
 }
 
 export function buildAgentsHello(clientId: string, token: string, lastSeq: number): CoreEnvelope {

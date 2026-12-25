@@ -13,13 +13,12 @@ import { useCoreConfig } from "./CoreAgents";
 import {
 	buildCoreTree,
 	matchesCoreAgent,
-	publishCoreRegistryCards,
 	searchCoreAgents,
 	type CoreAgentCard,
 	type CoreTreeNode,
 } from "./lib/eve-core-agents";
 import {
-	connectCoreMonitor,
+	acquireCoreMonitor,
 	initialCoreMonitorState,
 	snapshotFreshness,
 	vmMemorySegments,
@@ -28,11 +27,7 @@ import {
 	type SnapshotFreshness,
 	type VmSnapshot,
 } from "./lib/eve-core-monitor";
-import { publishCorePlansState } from "./lib/eve-core-plans";
-import { publishCoreChatState } from "./lib/eve-core-chat";
-import { publishCorePanelState } from "./lib/eve-core-panel";
-import { publishCoreRunState, runCounts } from "./lib/eve-core-run";
-import { publishCorePtyState } from "./lib/eve-core-pty";
+import { runCounts } from "./lib/eve-core-run";
 import { eveClient, formatPickup, isTauri, type EveRunHistoryEntry } from "./lib/eve-client";
 import { requestNavTarget } from "./lib/nav-target";
 
@@ -48,41 +43,12 @@ function useCoreMonitor(): {
 	const [state, setState] = useState<CoreMonitorState>(initialCoreMonitorState);
 	const [now, setNow] = useState(() => Date.now());
 	const { config, configError } = useCoreConfig();
+	// R1 : singleton refcount, publieur unique des stores partagés.
 	useEffect(() => {
 		if (!config?.token) return;
-		const connection = connectCoreMonitor(config.url, config.clientId, config.token, setState);
+		const connection = acquireCoreMonitor(config.url, config.clientId, config.token, setState);
 		return () => connection.close();
 	}, [config]);
-	// Recherche globale : la sidebar (toujours montée) publie le registre
-	// reçu en push, sans connexion supplémentaire pour l'en-tête.
-	useEffect(() => {
-		if (state.agents.cards.length) publishCoreRegistryCards(state.agents.cards);
-	}, [state.agents.cards]);
-	// Plans live (étape 4) : même connexion, état publié pour la section
-	// Plans, la recherche globale et le compteur sidebar. Zéro polling.
-	useEffect(() => {
-		publishCorePlansState(state.plans);
-	}, [state.plans]);
-	// Chat Core shadow (étape 5) : même connexion, état publié pour
-	// l'onglet Core shadow du panneau chat. Zéro polling, v5 inchangée.
-	useEffect(() => {
-		publishCoreChatState(state.chat);
-	}, [state.chat]);
-	// Panneau Eve shadow (étape 6) : même connexion, état publié pour la
-	// section Panneau Eve. Zéro polling, write-queue v5 fallback intacte.
-	useEffect(() => {
-		publishCorePanelState(state.panel);
-	}, [state.panel]);
-	// Eve Run shadow (étape 7) : même connexion, état publié pour la
-	// section Eve Run et l'indicateur sidebar. Zéro polling, v5 intacte.
-	useEffect(() => {
-		publishCoreRunState(state.run);
-	}, [state.run]);
-	// PTY Core shadow (étape 8) : même connexion, état sessions/agent
-	// publié pour l'onglet Shell PTY Core. Zéro polling, relay fallback.
-	useEffect(() => {
-		publishCorePtyState(state.pty);
-	}, [state.pty]);
 	// Horloge d'affichage de la fraîcheur uniquement (aucune requête réseau).
 	useEffect(() => {
 		const timer = window.setInterval(() => setNow(Date.now()), 5000);

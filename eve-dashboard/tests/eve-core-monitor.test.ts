@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  acquireCoreMonitor,
   buildMonitorHello,
   initialCoreMonitorState,
   reduceCoreMonitor,
   snapshotFreshness,
   vmMemorySegments,
 } from '../src/lib/eve-core-monitor.ts';
+import { getCoreChatState } from '../src/lib/eve-core-chat.ts';
 import type { CoreEnvelope } from '../src/lib/eve-core-shadow.ts';
 
 const GIB = 1024 ** 3;
@@ -124,4 +126,101 @@ test('fraicheur honnete : vide, live, stale (flag ou age), offline', () => {
     snapshotFreshness({ collectedAt: '2026-12-24T22:55:00+01:00', stale: false }, true, now),
     'stale',
   );
+});
+
+
+// Regression race multi-instances (25/12/2026) : sidebar + Vue d'ensemble +
+// Monitoring montaient chacune leur connexion monitor dashboard-pc et
+// publiaient chacune dans les stores partages (chat/plans/panel/run/pty).
+// Le demontage d'une vue fermait son socket, publiait connected:false
+// (last-writer-wins), et le pc_snapshot suivant de la vue restante ne
+// republicait pas le chat (reducer : meme objet, effet [state.chat] muet).
+// Correctif attendu : singleton refcount, un socket, un publieur.
+class FakeWebSocket {
+  static OPEN = 1;
+  static instances: FakeWebSocket[] = [];
+  readyState = 0;
+  sent: string[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  url: string;
+  constructor(url: string) {
+    this.url = url;
+    FakeWebSocket.instances.push(this);
+  }
+  send(data: string) { this.sent.push(data); }
+  close() {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.onclose?.();
+  }
+  open() { this.readyState = 1; this.onopen?.(); }
+  emit(type: string, payload: Record<string, unknown>, seq?: number) {
+    this.onmessage?.({ data: JSON.stringify(env(type, payload, seq)) });
+  }
+}
+
+test('singleton monitor : deux consommateurs, un socket, demontage sans deconnecter le chat', () => {
+  const g = globalThis as Record<string, unknown>;
+  const prevWs = g.WebSocket;
+  const prevWindow = g.window;
+  g.WebSocket = FakeWebSocket;
+  g.window = globalThis;
+  FakeWebSocket.instances = [];
+  try {
+    const url = 'wss://core.invalid/ws';
+    const seenA: boolean[] = [];
+    const seenB: boolean[] = [];
+    const a = acquireCoreMonitor(url, 'dashboard-pc', 'jeton-test', (s) => seenA.push(s.connected));
+    const b = acquireCoreMonitor(url, 'dashboard-pc', 'jeton-test', (s) => seenB.push(s.connected));
+    assert.equal(FakeWebSocket.instances.length, 1, 'un seul socket dashboard-pc');
+    const ws = FakeWebSocket.instances[0];
+    ws.open();
+    assert.equal(ws.sent.length, 1, 'un seul hello');
+    const hello = JSON.parse(ws.sent[0]);
+    assert.equal(hello.payload.client_id, 'dashboard-pc');
+    ws.emit('sys.welcome', { seq_head: 10, tls: 'tls', shadow: true });
+    ws.emit('chat.snapshot', { messages: [], presence: [], shadow: true }, 11);
+    ws.emit('monitor.pc_snapshot', { cpu: { percent: 10 }, collected_at: '2026-12-25T10:00:00+01:00', stale: false }, 12);
+    assert.equal(seenA.at(-1), true);
+    assert.equal(seenB.at(-1), true);
+    assert.equal(getCoreChatState().connected, true);
+
+    // Demontage d'une vue pendant le flux pc_snapshot : le socket partage
+    // reste ouvert, le chat publie reste connected:true.
+    b.close();
+    b.close();
+    assert.equal(ws.readyState, 1, 'socket partage toujours ouvert apres demontage partiel');
+    ws.emit('monitor.pc_snapshot', { cpu: { percent: 11 }, collected_at: '2026-12-25T10:00:03+01:00', stale: false }, 13);
+    assert.equal(seenA.at(-1), true);
+    assert.equal(getCoreChatState().connected, true, 'chat toujours connecte apres demontage + pc_snapshot');
+
+    // Montage d'une vue en cours de flux : etat courant immediat, pas de
+    // flash disconnected, toujours un seul socket.
+    const seenC: boolean[] = [];
+    const c = acquireCoreMonitor(url, 'dashboard-pc', 'jeton-test', (s) => seenC.push(s.connected));
+    assert.equal(FakeWebSocket.instances.length, 1);
+    assert.equal(seenC.at(-1), true, 'etat courant livre au montage');
+    ws.emit('monitor.pc_snapshot', { cpu: { percent: 12 }, collected_at: '2026-12-25T10:00:06+01:00', stale: false }, 14);
+    assert.equal(seenC.at(-1), true);
+    assert.equal(getCoreChatState().connected, true);
+
+    // Dernier demontage : fermeture reelle + publication disconnected.
+    a.close();
+    assert.equal(ws.readyState, 1, 'encore un consommateur');
+    c.close();
+    assert.equal(ws.readyState, 3, 'socket ferme au dernier demontage');
+    assert.equal(getCoreChatState().connected, false);
+
+    // Remontage apres fermeture complete : nouveau socket propre.
+    const d = acquireCoreMonitor(url, 'dashboard-pc', 'jeton-test', () => {});
+    assert.equal(FakeWebSocket.instances.length, 2);
+    d.close();
+    assert.equal(FakeWebSocket.instances[1].readyState, 3);
+  } finally {
+    g.WebSocket = prevWs;
+    g.window = prevWindow;
+  }
 });

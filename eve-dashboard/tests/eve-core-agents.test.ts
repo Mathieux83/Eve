@@ -131,3 +131,54 @@ test('store registre Core : publication et abonnement pour la recherche globale'
   publishCoreRegistryCards([]);
   assert.deepEqual(seen, [1]);
 });
+
+test('compteurs accueil Core : vivant + terminés/échecs jour Paris + durée moyenne', async () => {
+  const { coreAgentCounters } = await import('../src/lib/eve-core-agents.ts');
+  const cards = [
+    card({ agent_id: 2, name: 'Kevin', status: 'running' }),
+    card({ agent_id: 29, name: 'Lola', status: 'blocked' }),
+    card({ agent_id: 18, name: 'Tom', status: 'idle', job: null }),
+  ];
+  const assignments = [
+    // Terminé le 25/12 à Paris (23:30Z = 00:30 Paris le 26 : hors jour).
+    { assignment_id: 'a1', agent_id: 18, job: '0.3', status: 'done', outcome: 'done',
+      started_at: '2026-12-25T09:00:00+00:00', ended_at: '2026-12-25T10:00:00+00:00' },
+    { assignment_id: 'a2', agent_id: 40, job: '0.2', status: 'done', outcome: 'done',
+      started_at: '2026-12-25T08:00:00+00:00', ended_at: '2026-12-25T10:00:00+00:00' },
+    { assignment_id: 'a3', agent_id: 38, job: '0.1', status: 'failed', outcome: 'failed',
+      started_at: '2026-12-25T09:30:00+00:00', ended_at: '2026-12-25T10:30:00+00:00' },
+    { assignment_id: 'a4', agent_id: 7, job: 'hier', status: 'done', outcome: 'done',
+      started_at: '2026-12-24T09:00:00+00:00', ended_at: '2026-12-24T10:00:00+00:00' },
+    { assignment_id: 'a5', agent_id: 2, job: 'en cours', status: 'running', outcome: null,
+      started_at: '2026-12-25T10:11:50+00:00', ended_at: null },
+  ];
+  // 25/12 12:00 Paris.
+  const now = Date.parse('2026-12-25T11:00:00+00:00');
+  const c = coreAgentCounters(cards, assignments as never, now);
+  assert.equal(c.running, 1);
+  assert.equal(c.blocked, 1);
+  assert.equal(c.doneToday, 2);
+  assert.equal(c.failedToday, 1);
+  assert.equal(c.avgDoneSec, (3600 + 7200) / 2);
+});
+
+test('snapshot assignments/memory + delta unassign : historique sans re-snapshot', () => {
+  let s = reduceCoreAgents(initialCoreAgentsState, env('agents.snapshot', {
+    agents: [card({})],
+    assignments: [{ assignment_id: 'a1', agent_id: 1, job: 'Supervision', status: 'running',
+      outcome: null, started_at: '2026-12-25T09:00:00+00:00', ended_at: null }],
+    memory: { '1': [{ kind: 'run', text: 'run précédent', ts: '2026-12-24T10:00:00+00:00' }] },
+  }, 5));
+  assert.equal(s.assignments.length, 1);
+  assert.equal(s.memory['1'][0].text, 'run précédent');
+  s = reduceCoreAgents(s, env('agents.unassigned', {
+    card: card({ status: 'idle', job: null }),
+    assignment: { assignment_id: 'a1', agent_id: 1, job: 'Supervision', status: 'done',
+      outcome: 'done', summary: 'preuve', started_at: '2026-12-25T09:00:00+00:00',
+      ended_at: '2026-12-25T10:00:00+00:00' },
+    memory: [{ kind: 'run', text: 'Supervision — issue done. preuve', ts: '2026-12-25T10:00:00+00:00' }],
+  }, 6));
+  assert.equal(s.assignments.length, 1, 'upsert par assignment_id, pas de doublon');
+  assert.equal(s.assignments[0].outcome, 'done');
+  assert.equal(s.memory['1'][0].text, 'Supervision — issue done. preuve');
+});
