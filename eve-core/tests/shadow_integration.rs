@@ -50,6 +50,8 @@ async fn fixture() -> Fixture {
         poll_ms: 100,
         registry_seed: None,
         v5_export_shadow: dir.join("status-source.core-shadow.json"),
+        plans_snapshot: None,
+        plans_files: vec![],
     };
     cfg.data_dir = dir.clone();
     cfg.v5_status = Some(dir.join("status.json"));
@@ -242,8 +244,8 @@ async fn ws_welcome_snapshot_delta_push_et_refus_commande() {
         "push trop lent: {:?}",
         t0.elapsed()
     );
-    // Commande réservée étape 4 : refus typé not_implemented stage 4
-    // (agents.* est branché depuis l'étape 2, testé dans registry_integration).
+    // Plans branchés étape 4 : dashboard sans plans:write = refus scope
+    // (agents.* branché étape 2, plans.* testé dans plans_integration).
     let cmd = Envelope::new(
         Kind::Command,
         "plans.upsert_node",
@@ -263,8 +265,8 @@ async fn ws_welcome_snapshot_delta_push_et_refus_commande() {
         }
     }
     let refusal = refusal.expect("refus typé reçu");
-    assert_eq!(refusal.payload["code"], "not_implemented");
-    assert_eq!(refusal.payload["details"]["stage"], 4);
+    assert_eq!(refusal.payload["code"], "forbidden_scope");
+    assert_eq!(refusal.payload["details"]["required_scope"], "plans:write");
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 

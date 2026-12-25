@@ -69,6 +69,10 @@ pub struct Config {
     pub registry_seed: Option<PathBuf>,
     /// Export compatibilité v5 généré : fichier shadow dédié, jamais la prod.
     pub v5_export_shadow: PathBuf,
+    /// Instantané Plans JSON importé au démarrage (étape 4, double lecture).
+    pub plans_snapshot: Option<PathBuf>,
+    /// Fichiers plans markdown importés au démarrage (étape 4, double lecture).
+    pub plans_files: Vec<(PathBuf, Option<String>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -207,6 +211,21 @@ impl Config {
                 validate_v5_export_shadow(&path)?;
                 path
             },
+            plans_snapshot: get("EVE_CORE_PLANS_SNAPSHOT").map(PathBuf::from),
+            plans_files: get("EVE_CORE_PLANS_FILES")
+                .map(|raw| {
+                    raw.split(';')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .map(|entry| match entry.rsplit_once('#') {
+                            Some((path, project)) if !project.contains(['\\', '/']) => {
+                                (PathBuf::from(path.trim()), Some(project.trim().to_string()))
+                            }
+                            _ => (PathBuf::from(entry), None),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
     }
 

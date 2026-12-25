@@ -6,6 +6,7 @@ use crate::auth::{AuthStore, Principal};
 use crate::config::Config;
 use crate::hub::Hub;
 use crate::monitor_pc::Collector;
+use crate::plans::Plans;
 use crate::protocol::{
     reserved_stage, ApiError, Envelope, Kind, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
@@ -38,6 +39,8 @@ pub struct AppState {
     pub monitor: Arc<Mutex<MonitorState>>,
     /// Dernier snapshot monitoring VM (point 3.2), stale/offline calculés.
     pub monitor_vm: crate::monitor_vm::VmMonitor,
+    /// Plans live étape 4, persistés en projection `plans`.
+    pub plans: RwLock<Plans>,
 }
 
 /// État monitoring : deltas CPU du collecteur et cadence du push périodique.
@@ -95,6 +98,80 @@ impl AppState {
                 Err(e) => log(&format!("registre seed illisible ({}): {e}", seed_path.display())),
             }
         }
+        // Plans étape 4 : projection relue, puis double lecture instantané
+        // JSON + fichiers markdown configurés (import idempotent, état live
+        // jamais écrasé, écarts journalisés), rétention 30 jours.
+        let mut plans: Plans = hub
+            .store()
+            .load_projection("plans")
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        if let Some(snapshot_path) = &cfg.plans_snapshot {
+            let imported = std::fs::read_to_string(snapshot_path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()))
+                .and_then(|value| {
+                    let nodes = value
+                        .get("nodes")
+                        .or_else(|| value.get("plans"))
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .or_else(|| value.as_array().cloned())
+                        .ok_or_else(|| "instantané plans sans tableau nodes/plans".to_string())?;
+                    let source = value
+                        .get("source")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("instantane-plans")
+                        .to_string();
+                    plans
+                        .import_nodes(&source, &nodes, None)
+                        .map_err(|e| e.to_string())
+                });
+            match imported {
+                Ok(report) => log(&format!(
+                    "plans instantané importé : +{} nœud(s), {} divergence(s), replayed={}",
+                    report["added"],
+                    report["divergences"]
+                        .as_array()
+                        .map(|a| a.len())
+                        .unwrap_or(0),
+                    report["replayed"]
+                )),
+                Err(e) => log(&format!(
+                    "plans instantané illisible ({}): {e}",
+                    snapshot_path.display()
+                )),
+            }
+        }
+        for (plan_file, plan_project) in &cfg.plans_files {
+            let source = plan_file
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| plan_file.display().to_string());
+            match std::fs::read_to_string(plan_file)
+                .map_err(|e| e.to_string())
+                .and_then(|text| {
+                    plans
+                        .import_markdown(&source, &text, plan_project.as_deref())
+                        .map_err(|e| e.to_string())
+                }) {
+                Ok(report) => log(&format!(
+                    "plans fichier {source} importé : +{} nœud(s), replayed={}",
+                    report["added"], report["replayed"]
+                )),
+                Err(e) => log(&format!(
+                    "plans fichier illisible ({}): {e}",
+                    plan_file.display()
+                )),
+            }
+        }
+        let purged = plans.purge_finished(&crate::protocol::now_iso());
+        if !purged.is_empty() {
+            log(&format!(
+                "plans rétention 30 j : purgés {}",
+                purged.join(",")
+            ));
+        }
         let state = Arc::new(Self {
             cfg,
             auth,
@@ -109,9 +186,13 @@ impl AppState {
                 last_push: None,
             })),
             monitor_vm: crate::monitor_vm::VmMonitor::new(),
+            plans: RwLock::new(plans),
         });
         // Échec initial journalisé par persist_registry, jamais silencieux.
         let _ = state.persist_registry();
+        if let Err(e) = state.persist_plans() {
+            log(&format!("persist_plans initial échoué : {e}"));
+        }
         state
     }
     /// Persiste le registre (projection atomique) + export v5 shadow dédié.
@@ -275,6 +356,206 @@ impl AppState {
         self.hub.publish_coalesced_ephemeral(env);
         Ok(json!({ "ok": true, "type": crate::monitor_vm::PUBLISH_TYPE, "snapshot": view }))
     }
+    pub fn persist_plans(&self) -> Result<(), String> {
+        let plans = self.plans.read().unwrap();
+        self.persist_plans_inner(&plans)
+    }
+    fn persist_plans_inner(&self, plans: &Plans) -> Result<(), String> {
+        let value = serde_json::to_value(plans).map_err(|e| e.to_string())?;
+        self.hub
+            .store()
+            .save_projection("plans", &value)
+            .map_err(|e| format!("projection plans: {e}"))
+    }
+    /// Porte d'écriture Plans (étape 4) : scope plans:write ET kind
+    /// agent-vm uniquement. Dashboard et iPhone lecture seule, même si un
+    /// scope d'écriture fuit dans leur config. Sans TLS, loopback seul.
+    pub fn plans_write_gate(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+    ) -> Result<(), ApiError> {
+        principal.require("plans:write")?;
+        if principal.kind != "agent-vm" {
+            let reason = if principal.kind == "iphone" {
+                "iphone_read_only"
+            } else if principal.kind == "dashboard-pc" {
+                "dashboard_read_only_plans"
+            } else {
+                "agent_vm_only"
+            };
+            return Err(
+                ApiError::forbidden_scope("plans:write").with_details(json!({
+                    "reason": reason, "client_kind": principal.kind
+                })),
+            );
+        }
+        if self.cfg.tls_cert.is_none() && !peer.ip().is_loopback() {
+            return Err(
+                ApiError::forbidden_scope("plans:write").with_details(json!({
+                    "reason": "write_loopback_only_tls_pending",
+                    "tls": self.cfg.tls_mode(), "peer": peer.ip().to_string()
+                })),
+            );
+        }
+        Ok(())
+    }
+    fn publish_plan_event(&self, typ: &str, payload: Value) {
+        let env = self.hub.event(typ, crate::plans::CHANNEL, payload);
+        if let Err(e) = self.hub.publish(env) {
+            log(&format!("publish {typ} échoué : {e}"));
+        }
+    }
+    /// Commande Plans (WS ou API) : idempotence, persistance avant OK,
+    /// delta plans.node_changed (nœud + plan racine recalculé).
+    pub fn apply_plan_command(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        typ: &str,
+        payload: &Value,
+        command_id: &str,
+    ) -> Result<Value, ApiError> {
+        self.plans_write_gate(principal, peer)?;
+        if typ == "plans.import" {
+            return self.apply_plan_import_inner(payload, command_id);
+        }
+        let (response, event) = {
+            let mut plans = self.plans.write().unwrap();
+            if !command_id.is_empty() {
+                if let Some(previous) = plans.processed.get(command_id) {
+                    let mut replayed = previous.clone();
+                    replayed["replayed"] = json!(true);
+                    return Ok(replayed);
+                }
+            }
+            let (node_id, event_typ) = plans.apply(typ, payload)?;
+            let node = plans.tree(&node_id).unwrap_or(Value::Null);
+            let root_id = node["root_id"].as_str().unwrap_or(&node_id).to_string();
+            let plan = plans.tree(&root_id).unwrap_or(Value::Null);
+            let response = json!({"ok": true, "type": typ, "node": node, "plan": plan});
+            self.persist_plans_inner(&plans).map_err(|e| {
+                ApiError::new("internal", "Persistance des plans échouée")
+                    .with_details(json!({"cause": e}))
+            })?;
+            plans.remember_command(command_id, response.clone());
+            let _ = self.persist_plans_inner(&plans);
+            (
+                response,
+                (
+                    event_typ,
+                    json!({"node": node, "plan": plan,
+                "coalesce_key": format!("plan-{node_id}")}),
+                ),
+            )
+        };
+        self.publish_plan_event(event.0, event.1);
+        let mut response = response;
+        response["seq_head"] = json!(self.hub.head_seq());
+        Ok(response)
+    }
+    pub fn apply_plan_import(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        payload: &Value,
+        command_id: &str,
+    ) -> Result<Value, ApiError> {
+        self.plans_write_gate(principal, peer)?;
+        self.apply_plan_import_inner(payload, command_id)
+    }
+    fn apply_plan_import_inner(
+        &self,
+        payload: &Value,
+        command_id: &str,
+    ) -> Result<Value, ApiError> {
+        let source = payload
+            .get("source")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| ApiError::new("validation_failed", "source requise à l'import"))?;
+        let format = payload
+            .get("format")
+            .and_then(|v| v.as_str())
+            .unwrap_or("json");
+        let project = payload.get("project_id").and_then(|v| v.as_str());
+        let (mut response, snapshot) = {
+            let mut plans = self.plans.write().unwrap();
+            if !command_id.is_empty() {
+                if let Some(previous) = plans.processed.get(command_id) {
+                    let mut replayed = previous.clone();
+                    replayed["replayed"] = json!(true);
+                    return Ok(replayed);
+                }
+            }
+            let report = match format {
+                "markdown" | "md" => {
+                    let content =
+                        payload
+                            .get("content")
+                            .and_then(|v| v.as_str())
+                            .ok_or_else(|| {
+                                ApiError::new("validation_failed", "content markdown requis")
+                            })?;
+                    plans.import_markdown(source, content, project)?
+                }
+                "json" => {
+                    let nodes = payload
+                        .get("nodes")
+                        .or_else(|| payload.get("plans"))
+                        .and_then(|v| v.as_array())
+                        .ok_or_else(|| ApiError::new("validation_failed", "nodes[] requis"))?;
+                    plans.import_nodes(source, nodes, project)?
+                }
+                _ => {
+                    return Err(ApiError::new(
+                        "validation_failed",
+                        "format inconnu (json|markdown)",
+                    ))
+                }
+            };
+            self.persist_plans_inner(&plans).map_err(|e| {
+                ApiError::new("internal", "Persistance des plans échouée")
+                    .with_details(json!({"cause": e}))
+            })?;
+            plans.remember_command(command_id, report.clone());
+            let _ = self.persist_plans_inner(&plans);
+            (report, plans.snapshot())
+        };
+        if response["replayed"] != json!(true) {
+            self.publish_plan_event(
+                "plans.imported",
+                json!({
+                    "report": response.clone(), "snapshot": snapshot,
+                }),
+            );
+        }
+        response["seq_head"] = json!(self.hub.head_seq());
+        Ok(response)
+    }
+    /// Rétention 30 jours des plans finis ; publie plans.purged si purge.
+    pub fn purge_finished_plans(&self, now: &str) -> Vec<String> {
+        let purged = {
+            let mut plans = self.plans.write().unwrap();
+            let purged = plans.purge_finished(now);
+            if !purged.is_empty() {
+                if let Err(e) = self.persist_plans_inner(&plans) {
+                    log(&format!("persist_plans après purge échoué : {e}"));
+                }
+            }
+            purged
+        };
+        if !purged.is_empty() {
+            let snapshot = self.plans.read().unwrap().snapshot();
+            self.publish_plan_event(
+                "plans.purged",
+                json!({
+                    "purged": purged.clone(), "snapshot": snapshot,
+                }),
+            );
+        }
+        purged
+    }
     /// Relit la v5 (lecture seule), met à jour le cache, publie un delta coalescé si les compteurs changent.
     pub fn refresh_shadow(&self, publish_delta: bool) -> Result<(), String> {
         match read_shadow(&self.v5_paths) {
@@ -343,6 +624,15 @@ impl AppState {
                     "divergences": r.divergences,
                 }),
                 Err(_) => json!({"identities_total": null, "active_assignments": null, "divergences": []}),
+            },
+            "plans": match self.plans.try_read() {
+                Ok(p) => json!({
+                    "plans_total": p.nodes.values().filter(|n| n.parent_id.is_none()).count(),
+                    "nodes_total": p.nodes.len(),
+                    "imports": p.imports.len(),
+                    "retention_days": crate::plans::RETENTION_DAYS,
+                }),
+                Err(_) => json!({"plans_total": null, "nodes_total": null}),
             },
             "write_policy": if self.cfg.tls_cert.is_none() { "loopback_only_tls_pending" } else { "tls_authenticated" },
         })
@@ -601,6 +891,20 @@ async fn write_error<S: AsyncWrite + Unpin>(stream: &mut S, err: &ApiError) {
     .await;
 }
 
+async fn write_text<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    status: u16,
+    content_type: &str,
+    text: &str,
+) {
+    let resp = format!(
+        "HTTP/1.1 {status} OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+        text.len()
+    );
+    let _ = stream.write_all(resp.as_bytes()).await;
+    let _ = stream.flush().await;
+}
+
 fn bearer(head: &RequestHead) -> Option<String> {
     head.headers
         .get("authorization")
@@ -775,6 +1079,35 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             } else {
                 state.apply_agent_command(&principal, peer, typ, &payload, command_id)
             }
+        } else if path == "/api/v1/plans/commands" || path == "/api/v1/plans/import" {
+            // Plans étape 4 : écriture agent-vm plans:write uniquement.
+            let body: Value = match serde_json::from_slice(&head.body) {
+                Ok(v) => v,
+                Err(_) => {
+                    write_error(
+                        stream,
+                        &ApiError::new("validation_failed", "Corps JSON illisible"),
+                    )
+                    .await;
+                    return;
+                }
+            };
+            if path == "/api/v1/plans/import" {
+                let command_id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                state.apply_plan_import(&principal, peer, &body, command_id)
+            } else {
+                let typ = body.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                let command_id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let payload = body.get("payload").cloned().unwrap_or(json!({}));
+                if typ.starts_with("plans.") {
+                    state.apply_plan_command(&principal, peer, typ, &payload, command_id)
+                } else {
+                    Err(ApiError::new(
+                        "validation_failed",
+                        "Type de commande inconnu",
+                    ))
+                }
+            }
         } else if path == "/api/monitor/vm" || path == "/api/v1/monitor/vm" {
             // Publish VM en HTTP : même gate monitor:write + kind agent-vm
             // que le WS (iPhone lecture seule = 403).
@@ -816,6 +1149,21 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                 .with_details(json!({"stage": 2})),
         )
         .await;
+        return;
+    }
+    if path.starts_with("/api/v1/plans/") && path.ends_with("/export.md") {
+        // Export markdown lisible (étape 4), scope plans:read.
+        let id = path
+            .trim_start_matches("/api/v1/plans/")
+            .trim_end_matches("/export.md");
+        let exported = state.plans.read().unwrap().export_markdown(id);
+        match principal.require("plans:read") {
+            Ok(()) => match exported {
+                Some(md) => write_text(stream, 200, "text/markdown; charset=utf-8", &md).await,
+                None => write_error(stream, &ApiError::new("not_found", "Plan inconnu")).await,
+            },
+            Err(e) => write_error(stream, &e).await,
+        }
         return;
     }
     if matches!(path, "/api/monitor/pc" | "/api/v1/monitor/pc") {
@@ -884,6 +1232,18 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             };
             json!({"source": "eve-core-registry", "agents": cards, "next_cursor": next_cursor, "seq_head": state.hub.head_seq()})
         }),
+        "/api/v1/plans" => principal.require("plans:read").map(|_| {
+            let limit: usize = query_param(&head.path, "limit").parse().unwrap_or(200).min(500);
+            let mut body = state.plans.read().unwrap().list(
+                &query_param(&head.path, "project_id"),
+                &query_param(&head.path, "status"),
+                &query_param(&head.path, "q"),
+                &query_param(&head.path, "cursor"),
+                limit,
+            );
+            body["seq_head"] = json!(state.hub.head_seq());
+            body
+        }),
         "/api/v1/registry/export-v5" => principal
             .require("agents:read")
             .map(|_| registry.export_v5()),
@@ -915,6 +1275,19 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                                 .ok_or_else(|| ApiError::new("not_found", "Agent inconnu")),
                             _ => Err(ApiError::new("not_found", "Endpoint inconnu")),
                         }
+                    }));
+                }
+                if parts.len() == 4 && parts[0] == "api" && parts[2] == "plans" {
+                    return Some(principal.require("plans:read").and_then(|_| {
+                        state.plans.read().unwrap().tree(parts[3])
+                            .ok_or_else(|| ApiError::new("not_found", "Plan inconnu"))
+                    }));
+                }
+                if parts.len() == 5 && parts[0] == "api" && parts[2] == "projects" && parts[4] == "plan" {
+                    return Some(principal.require("plans:read").map(|_| {
+                        let mut body = state.plans.read().unwrap().project_plans(parts[3]);
+                        body["seq_head"] = json!(state.hub.head_seq());
+                        body
                     }));
                 }
                 if parts.len() == 5 && parts[0] == "api" && parts[2] == "projects" && parts[4] == "agents" {
@@ -1035,14 +1408,27 @@ async fn ws_session<S>(
     // agents -> agents:read, monitor -> monitor:read (point 3.1).
     let monitor_denied =
         requested.iter().any(|c| c == "monitor") && principal.require("monitor:read").is_err();
-    let channels: Vec<String> = requested
-        .into_iter()
-        .filter(|c| {
-            c == "sys"
-                || (c == "agents" && principal.require("agents:read").is_ok())
-                || (c == "monitor" && principal.require("monitor:read").is_ok())
-        })
-        .collect();
+    // Plans étape 4 : canal `plans` (alias `plans:<project_id>` normalisé,
+    // filtrage projet côté client), scope plans:read.
+    let plans_denied = requested
+        .iter()
+        .any(|c| c == "plans" || c.starts_with("plans:"))
+        && principal.require("plans:read").is_err();
+    let mut channels: Vec<String> = Vec::new();
+    for c in requested {
+        let normalized = if c == "plans" || c.starts_with("plans:") {
+            "plans".to_string()
+        } else {
+            c
+        };
+        let allowed = normalized == "sys"
+            || (normalized == "agents" && principal.require("agents:read").is_ok())
+            || (normalized == "monitor" && principal.require("monitor:read").is_ok())
+            || (normalized == "plans" && principal.require("plans:read").is_ok());
+        if allowed && !channels.contains(&normalized) {
+            channels.push(normalized);
+        }
+    }
     let channels = if channels.is_empty() {
         vec!["sys".to_string()]
     } else {
@@ -1078,6 +1464,14 @@ async fn ws_session<S>(
         send_error(
             &mut sink,
             &ApiError::forbidden_scope("monitor:read"),
+            Some(&hello_env),
+        )
+        .await;
+    }
+    if plans_denied {
+        send_error(
+            &mut sink,
+            &ApiError::forbidden_scope("plans:read"),
             Some(&hello_env),
         )
         .await;
@@ -1129,6 +1523,15 @@ async fn ws_session<S>(
         let mut snap = state.registry.read().unwrap().snapshot();
         snap["seq_head"] = json!(state.hub.head_seq());
         let mut env = Envelope::new(Kind::Event, "agents.snapshot", "agents", "eve-core", snap);
+        env.seq = Some(state.hub.head_seq());
+        let _ = send_env(&mut sink, &env).await;
+    }
+    // Snapshot Plans (étape 4) si canal plans abonné et pas de replay
+    // couvrant : snapshot + delta live ensuite.
+    if channels.iter().any(|c| c == "plans") && last_seq == 0 {
+        let mut snap = state.plans.read().unwrap().snapshot();
+        snap["seq_head"] = json!(state.hub.head_seq());
+        let mut env = Envelope::new(Kind::Event, "plans.snapshot", "plans", "eve-core", snap);
         env.seq = Some(state.hub.head_seq());
         let _ = send_env(&mut sink, &env).await;
     }
@@ -1251,6 +1654,14 @@ async fn ws_session<S>(
                                         snap_env.seq = Some(state.hub.head_seq());
                                         let _ = send_env(&mut sink, &snap_env).await;
                                     }
+                                    if channels.iter().any(|c| c == "plans")
+                                        && principal.require("plans:read").is_ok() {
+                                        let mut snap = state.plans.read().unwrap().snapshot();
+                                        snap["seq_head"] = json!(state.hub.head_seq());
+                                        let mut snap_env = Envelope::new(Kind::Event, "plans.snapshot", "plans", "eve-core", snap);
+                                        snap_env.seq = Some(state.hub.head_seq());
+                                        let _ = send_env(&mut sink, &snap_env).await;
+                                    }
                                 }
                             }
                             continue;
@@ -1348,7 +1759,27 @@ async fn ws_session<S>(
                             }
                             continue;
                         }
-                        // Types réservés étapes 3-9 : refus typé, aucun branchement.
+                        if env.typ.starts_with("plans.") && env.kind == Kind::Command {
+                            match state.apply_plan_command(&principal, peer, &env.typ, &env.payload, &env.id) {
+                                Ok(response) => {
+                                    let mut resp = Envelope::new(
+                                        Kind::Response,
+                                        "plans.command_result",
+                                        "plans",
+                                        "eve-core",
+                                        response,
+                                    );
+                                    resp.correlation_id = Some(env.id.clone());
+                                    if !send_env(&mut sink, &resp).await { break; }
+                                }
+                                Err(e) => {
+                                    log(&format!("refus WS {} client {} depuis {}: {}", env.typ, principal.client_id, peer.ip(), e.code));
+                                    send_error(&mut sink, &e, Some(&env)).await;
+                                }
+                            }
+                            continue;
+                        }
+                        // Types réservés étapes 5-9 : refus typé, aucun branchement.
                         let err = match reserved_stage(&env.typ) {
                             Some(stage) => ApiError::not_implemented(stage),
                             None => ApiError::new("validation_failed", "Type inconnu"),
@@ -1491,6 +1922,8 @@ mod tests {
             poll_ms: 100,
             registry_seed: None,
             v5_export_shadow: export,
+            plans_snapshot: None,
+            plans_files: vec![],
         };
         AppState::new(cfg, AuthStore::default(), Hub::new(store))
     }

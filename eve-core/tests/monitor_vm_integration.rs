@@ -72,6 +72,8 @@ async fn fixture() -> (std::net::SocketAddr, std::path::PathBuf) {
         poll_ms: 1_000,
         registry_seed: None,
         v5_export_shadow: dir.join("status-source.core-shadow.json"),
+        plans_snapshot: None,
+        plans_files: vec![],
     };
     let rec = |id: &str, kind: &str, tok: &str, scopes: &[&str]| ClientRecord {
         client_id: id.into(),

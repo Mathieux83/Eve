@@ -356,3 +356,60 @@ Procédure sûre, shadow uniquement, prod v5 jamais touchée :
    inchangés. Rejoué le 25/12/2026 (Jade ID19) : backup, restauration
    miroir, relance seed correct, retour prouvé à 61 identités / 93 skills
    sans toucher la prod.
+
+## Étape 4 — Plans live (backend, UI Jade ensuite)
+
+Modèle `plan`/`etape`/`point` (`src/plans.rs`) : dépendances `depends_on`
+(cycle/inconnue refusés) + texte historique `dependency`, liens
+`agent_id` (0-60) / `task_id`, poids, preuve. **Progression officielle**
+entière calculée depuis les points prouvés uniquement (terminé + `proof`
+non vide, pondéré, floor comme le registre, plafond 99 avant tout prouvé,
+100 seulement si tout est prouvé, `null` sans point) ;
+`declared_progress_pct` (0-99) reste une estimation séparée, jamais agrégée.
+Commande `plans.set_status` vers `termine` sans preuve = 422
+`proof_missing`. Journal + projection `plans.json` via le seam `Store`.
+
+Import double lecture, idempotent par source + hash du contenu
+(`replayed=true`, aucun doublon) : instantané JSON
+(`EVE_CORE_PLANS_SNAPSHOT`, défaut livré `eve-core/plans-snapshot.json`,
+41 nœuds de l'instantané dashboard du 24/12/2026) et fichiers markdown
+(`EVE_CORE_PLANS_FILES`, chemins séparés par `;`, projet optionnel suffixé `#projet` : `#` plan, `##` étape,
+`###` point, `- Point X : …`, cases à cocher) importés au démarrage.
+Réimport divergent : l'état live gagne (statut/titre jamais écrasés ; structure kind/parent corrigée depuis la source et rapportée `kept=imported`),
+les champs vides sont complétés, chaque écart est rapporté dans
+`divergences[]` — aucune perte. Export markdown lisible par plan.
+Rétention : plans racines terminés depuis plus de 30 jours purgés
+(descendants inclus) au démarrage et via `purge_finished_plans`, événement
+`plans.purged`.
+
+API HTTPS (même port/TLS) :
+
+- `GET /api/v1/plans?project_id=&status=&q=&cursor=&limit=` (`plans:read`) :
+  `{source, plans[] arbre, nodes[] plat filtré, counts, next_cursor, seq_head}`
+- `GET /api/v1/plans/{id}` (`plans:read`) : arbre du nœud, enfants inclus,
+  `progress_official_pct`/`proven_points`/`total_points`/`root_id` par nœud
+- `GET /api/v1/projects/{id}/plan` (`plans:read`)
+- `GET /api/v1/plans/{id}/export.md` (`plans:read`, `text/markdown`)
+- `POST /api/v1/plans/commands` `{type, id, payload}` : `plans.upsert_node`,
+  `plans.set_status`, `plans.link`, `plans.import` (idempotence par `id`)
+- `POST /api/v1/plans/import` `{source, format: json|markdown, nodes[]|content, project_id?}`
+
+WSS canal `plans` (alias `plans:<project_id>` normalisé, filtrage projet
+côté client), scope `plans:read` : `plans.snapshot` à l'abonnement et en
+resync sans replay couvrant, `plans.node_changed` (nœud + plan racine
+recalculé, `seq` journalisé), `plans.imported`, `plans.purged`,
+réponse `plans.command_result`. Replay par `seq` comme les autres canaux ;
+trou = `sys.resync_required` + snapshot.
+
+Scopes : `dashboard-pc` = `plans:read` (lecture), `iphone` = `plans:read`
+(lecture seule, écriture 403 même si `plans:write` fuit dans sa config),
+`agent-vm` = `plans:read,plans:write` (seul kind écrivain, TLS requis hors
+loopback). L'agent VM Linux s'abonne `sys` + `plans`.
+
+Rollback étape 4 : arrêter le shadow supervisé (procédure complète
+ci-dessous), restaurer l'exe backup daté + data dir backup (la projection
+`plans.json` nouvelle disparaît avec la restauration miroir), relancer ;
+la section Plans dashboard relit son instantané `data.ts` et les fichiers
+plans, export Core conservé dans le backup, aucune perte d'état, v5
+intacte, aucune rotation de token (ajout de scope `plans:*` à `agent-vm`
+dans `clients.json` réversible depuis son backup daté).

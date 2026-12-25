@@ -120,7 +120,8 @@ async fn main() {
         println!("  eve-core agent command <agents.*> '<json>' | export-v5 | memory <id> | list");
         println!("Env: EVE_CORE_BIND (loopback/tailnet), EVE_CORE_DATA_DIR, EVE_CORE_ALLOW,");
         println!("     EVE_CORE_ORIGINS, EVE_CORE_TLS_CERT/KEY, EVE_CORE_V5_STATUS/CHAT/COMMANDS,");
-        println!("     EVE_CORE_REGISTRY_SEED, EVE_CORE_V5_EXPORT_SHADOW, EVE_CORE_URL, EVE_CORE_TOKEN_FILE");
+        println!("     EVE_CORE_REGISTRY_SEED, EVE_CORE_V5_EXPORT_SHADOW, EVE_CORE_URL, EVE_CORE_TOKEN_FILE,");
+        println!("     EVE_CORE_PLANS_SNAPSHOT, EVE_CORE_PLANS_FILES (; séparés)");
         return;
     }
     if let Err(e) = std::fs::create_dir_all(&cfg.data_dir) {

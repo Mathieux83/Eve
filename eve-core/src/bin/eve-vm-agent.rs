@@ -1,4 +1,5 @@
-//! Agent VM Eve Core (point 3.2) : connexion WSS sortante unique vers Core,
+//! Agent VM Eve Core (point 3.2 + étape 4) : connexion WSS sortante unique vers Core,
+//! abonné aux canaux sys + plans (snapshot/delta reçus, lecture seule côté agent),
 //! publie monitor.vm_publish toutes les 2–5 s (coalescé côté Core, hub
 //! 150 ms), reconnexion backoff exponentiel borné. Token depuis fichier ou
 //! env, jamais loggé. Client WebSocket : tokio-tungstenite déjà dépendance
@@ -169,7 +170,7 @@ async fn run_session(
             "client_id": client_id,
             "token": token,
             "protocol_versions": [1],
-            "channels": ["sys"],
+            "channels": ["sys", "plans"],
         }),
     );
     ws.send(Message::Text(

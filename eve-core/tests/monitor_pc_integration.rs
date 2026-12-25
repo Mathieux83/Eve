@@ -52,6 +52,8 @@ async fn fixture() -> Fixture {
         poll_ms: 60_000,
         registry_seed: None,
         v5_export_shadow: dir.join("status-source.core-shadow.json"),
+        plans_snapshot: None,
+        plans_files: vec![],
     };
     let auth = AuthStore::from_records(vec![
         ClientRecord {
