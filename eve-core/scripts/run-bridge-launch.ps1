@@ -1,5 +1,5 @@
 # Eve Run shadow etape 7 - lanceur pont session utilisateur.
-# Demarre eve-session-bridge minimise dans la session interactive si
+# Demarre eve-session-bridge en arriere-plan (Hidden, aucune fenetre visible) dans la session interactive si
 # absent (heartbeat frais = deja actif, adoption sans interruption).
 # PAS un service Windows (etape 9), aucun schtasks, prod v5 intacte :
 # le pont ne lit que la file shadow <data>\run-shadow, jamais
@@ -29,10 +29,10 @@ if (-not (Test-Path -LiteralPath $BridgeExe)) {
 Remove-Item -LiteralPath (Join-Path $dir 'bridge.stop') -Force -ErrorAction SilentlyContinue
 $log = Join-Path $dir 'bridge.log'
 # Start-Process direct : herite la session interactive de l'appelant
-# (Eve Run), fenetre minimisee, aucun focus vole. JAMAIS CIM Create
+# (Eve Run), arriere-plan sans fenetre visible, aucun focus vole. JAMAIS CIM Create
 # (session 0, pont invisible et hors session utilisateur).
 $proc = Start-Process -FilePath $BridgeExe -ArgumentList @('--dir', "`"$dir`"") `
-  -WindowStyle Minimized -PassThru `
+  -WindowStyle Hidden -PassThru `
   -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 "pont lance pid=$($proc.Id) session=$($proc.SessionId), log=$log"
 Start-Sleep -Seconds 2

@@ -460,14 +460,14 @@ async fn negatifs_scopes_iphone_spoof_cible_pc() {
     assert_eq!(err.payload["code"], "forbidden_scope");
     assert_eq!(err.payload["details"]["reason"], "agent_vm_seul_executant");
 
-    // Cible PC : not_implemented point 8.2, dimensions invalides.
+    // Cible PC sans pont frais : refus type 8.2, aucune session fantome.
     dash.command(
         "pty.open",
         json!({"session_id": "session-pc-1", "target": "pc", "cols": 80, "rows": 24}),
     )
     .await;
     let err = dash.wait_for("sys.error").await;
-    assert_eq!(err.payload["code"], "not_implemented");
+    assert_eq!(err.payload["code"], "pty_pc_bridge_offline");
     assert_eq!(err.payload["details"]["point"], "8.2");
     dash.command(
         "pty.open",

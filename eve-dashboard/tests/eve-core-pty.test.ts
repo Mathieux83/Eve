@@ -190,3 +190,19 @@ test('API GET /api/v1/pty : snapshot agent/sessions, erreurs typées', async () 
   }
   await assert.rejects(fetchPtySnapshot(), /indisponible/);
 });
+
+test('snapshot 8.2 : pont PC ConPTY visible, session cible pc', () => {
+  const s = reduceCorePty(initialCorePtyState, env('pty.snapshot', {
+    sessions: [session('dash-pc111111', 'open', { target: 'pc', executor_online: true })],
+    agent_online: false, pc_bridge_online: true,
+    relay_fallback: '8767/8768_conserve', shadow: true,
+  }, 1));
+  assert.equal(s.pcBridgeOnline, true);
+  assert.equal(s.agentOnline, false);
+  assert.equal(s.sessions[0].target, 'pc');
+  assert.equal(s.sessions[0].executor_online, true);
+  const off = reduceCorePty(s, env('pty.snapshot', {
+    sessions: [], agent_online: false, pc_bridge_online: false, shadow: true,
+  }, 2));
+  assert.equal(off.pcBridgeOnline, false);
+});

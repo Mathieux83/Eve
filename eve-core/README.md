@@ -676,17 +676,39 @@ Core shadow, v5 intacte.
 ## Etape 8 - PTY unifie backend shadow (UI Jade ensuite)
 
 Perimetre shadow strict : canal `pty` du WSS Core, shell VM dans
-l'agent unique (`eve-vm-agent`, point 8.1), **relay separe
-8767/8768 conserve en fallback prod** (jamais ferme ni retire ici ;
-suppression = etape 9 sur go explicite), v5 intacte, aucun service
-Windows, aucune rotation de jeton. Point 8.2 (PTY PC ConPTY via pont
-session) **non branche** : le pont actuel est un dispatch fichiers,
-pas un flux interactif ; `target:"pc"` repond `not_implemented`
-`{stage:8, point:"8.2"}`. A faire en chantier dedie.
+l'agent unique (`eve-vm-agent`, point 8.1) et shell PC PowerShell
+en ConPTY via le pont session utilisateur (point 8.2, ci-dessous),
+**relay separe 8767/8768 conserve en fallback prod** (jamais ferme
+ni retire ici ; suppression = etape 9 sur go explicite), v5 intacte,
+aucun service Windows, aucune rotation de jeton.
+
+- **Point 8.2 PTY PC ConPTY (shadow/isole)** : `pty.open`
+  `{target:"pc"}` route par le meme broker (controleur unique,
+  scrollback anneau 256 Kio, rattachement meme pid + rejeu) vers le
+  pont session, proprietaire des sessions ConPTY
+  (`src/pty_pc.rs`, FFI kernel32 sans dependance, job
+  kill-on-close = zero orphelin, `STARTF_USESTDHANDLES` handles
+  invalides = aucune fenetre visible et aucun prompt dans le log du
+  pont). Core <-> pont par flux fichiers borne sous
+  `<data>/run-shadow/pty-pc/` (requetes atomiques, sortie brute par
+  offset, etat JSON ; meme frontiere ACL que le dispatch Eve Run,
+  aucun reseau). Heartbeat pont absent = refus type
+  `pty_pc_bridge_offline`, aucune session fantome. Resize =
+  `ResizePseudoConsole` verifie depuis PowerShell, Ctrl+C reel,
+  flood borne (canal sortie 64, fichier sortie tronque a ~1 Mio).
+  Dashboard : selecteur Terminal VM / Terminal PC (ConPTY),
+  sessions vivantes visibles avec cible/pid/scrollback, etat pont
+  reel (`pc_bridge_online` = heartbeat) dans snapshot/API/health.
+  Sonde : `cargo run --example pty-pc-probe -- ws://127.0.0.1:<port>/ws <token-file> dashboard-pc`.
+- **Terminaux arriere-plan sans fenetre visible** : Core, pont
+  session et superviseur shadow demarrent en `Hidden`/`/b`
+  (lanceurs repo + scripts work, backups dates), visibilite par
+  logs, Dashboard health/sessions et Eve Run, jamais par une
+  fenetre console. Handles verifies a 0 en preuve live isolee.
 
 - **Protocole WSS** (enveloppe v1, canal `pty`, alias
   `pty:<session_id>` normalise) : commandes dashboard `pty.open`
-  `{session_id?, target:"vm", cols, rows}`, `pty.input`
+  `{session_id?, target:"vm"|"pc", cols, rows}`, `pty.input`
   `{session_id, data_b64}`, `pty.resize` `{session_id, cols, rows}`,
   `pty.close` `{session_id}`, `pty.list`, `pty.get` ->
   `pty.command_result` correle. Evenements : `pty.snapshot` a
