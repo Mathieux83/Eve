@@ -250,7 +250,7 @@ jobs:
           # ligne change le hash et fait echouer le scan ; une entree dont
           # le motif ne matche plus (obsolete) fait aussi echouer.
           ALLOW = {
-              "tailnet_ip": {
+              "tailnet_ip": {  # IP tailnet fictive des exemples docs et fixtures scripts, ligne exacte epinglee.
                   "docs/config.example.env:4": "367a69f1ca603b8af705fc3ea69ea8367cf9357084b61e1ec6499bacd69b9a87",
                   "docs/config.example.env:27": "712b2e84d0b2302871c0080e26b7dcdc8a7d0d90dfba52a0e7d9165f2917a8ef",
                   "docs/config.example.env:68": "5f88017f82a02e2a624233ad2a70fd37f7dfa392d98a3c6079877c27052f32f6",
@@ -283,7 +283,7 @@ jobs:
                   "eve-core/scripts/test-service-evecore.ps1:13": "65d18d557ec2cc139a1cacc2fa9e1072bb77e1484c6ddfb5421abc86cb76cd3d",
                   "eve-core/scripts/test-service-evecore.ps1:14": "a33e5b65269c3fa467081fd61a0804b5ce8807774c083944a2c1258d791c36cf",
               },
-              "win_user_path": {
+              "win_user_path": {  # Chemins utilisateur Windows fictifs (tests, fixtures scripts), ligne exacte epinglee.
                   "eve-console-app/src/data/tests/command_git.rs:75": "a35fda20a43e57f6757d337a7b5e1ed12e4607775acf68e335eed250744be204",
                   "eve-console-app/src/ui_chat.rs:426": "bb898767fe2364169bd0c6e178e0f3041f0ad5045e29d91035ddfbb5ea1531a6",
                   "eve-console-app/src/ui_logic.rs:3209": "38787c0b35097c4d3a5531c6cb030a64d2f66858f13faff17a774031c946167e",
@@ -296,7 +296,7 @@ jobs:
                   "scripts/windows/install-app.ps1:595": "38bbde07c68870ab3961f0189cdc0692b1b10359b31f3d4d5edec1ff585b9bb0",
                   "scripts/windows/test-install-scripts.ps1:296": "8a31ff26ec3a534ba19137634c8b0b73979aabc2d2f75a7838720d1e1d111f24",
               },
-              "home_path": {
+              "home_path": {  # Chemins home fictifs (tests config eve-bridge, fixtures scripts), ligne exacte epinglee.
                   "eve-bridge/src/config.rs:144": "289b6eb6dee7a39f6542bceefb920ba05e4517e4b297e859e3281897cb86539c",
                   "eve-bridge/src/config.rs:148": "27d4740b2e48037c1ca4e1e330cde4cacf89669ee49fcae1d94731cbce62065e",
                   "eve-bridge/src/config.rs:151": "63a42ce97dcc8f2c0844b144aebea09503b3183db929b636527005945d58cbe0",
@@ -317,7 +317,7 @@ jobs:
                   "scripts/vm/tests/tests-eve-ssh-mock.sh:201": "bc3247d723a631aa622312ad8d0898d8894f941b8d20feca70f911ee8ad683fa",
                   "scripts/vm/tests/tests-eve-ssh.sh:198": "bc3247d723a631aa622312ad8d0898d8894f941b8d20feca70f911ee8ad683fa",
               },
-              "known_token_prefix": {
+              "known_token_prefix": {  # Prefixes fictifs des fixtures tests-eve-ssh, ligne exacte epinglee.
                   "scripts/vm/tests/tests-eve-ssh-mock.sh:153": "6a19f9e1851fc09ab477b35395167feff65d711e926dff06a0cd4d1d68963429",
                   "scripts/vm/tests/tests-eve-ssh-mock.sh:165": "48c4984143c533d45a3936e290a3d126409c10e252a22e2138706392fbbf7255",
                   "scripts/vm/tests/tests-eve-ssh.sh:150": "6a19f9e1851fc09ab477b35395167feff65d711e926dff06a0cd4d1d68963429",

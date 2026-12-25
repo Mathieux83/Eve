@@ -101,9 +101,11 @@ fn ctrl_c_interrompt_malgre_sigint_ignore_herite() {
     // Régression : agent lancé en arrière-plan => SIGINT ignoré, hérité par
     // fork/exec jusqu'à bash puis transmis à ses enfants ; Ctrl+C doit
     // quand même interrompre la commande au premier plan.
+    // SAFETY: signal(SIGINT, SIG_IGN) sans pointeur ; disposition restaurée après le spawn.
     unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
     let mut pty = PtySession::spawn(80, 24).expect("spawn PTY");
     // Restaurer dès le fork fait : ne pas polluer les autres tests du binaire.
+    // SAFETY: signal(SIGINT, SIG_DFL) sans pointeur ; restaure la disposition par défaut.
     unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
     write_all(&mut pty, b"echo pret-$((40+2)); sleep 60\n");
     read_until(&mut pty, "pret-42", Duration::from_secs(10));
@@ -131,11 +133,13 @@ fn terminate_meme_si_shell_sorti_job_groupe_tue() {
         assert!(Instant::now() < deadline, "shell non terminé");
         std::thread::sleep(Duration::from_millis(20));
     }
+    // SAFETY: kill(job_pid, 0) sans pointeur : test d'existence seul, aucun signal envoyé.
     assert_eq!(unsafe { libc::kill(job_pid, 0) }, 0, "job déjà mort ?");
     // Le job ignore SIGHUP : c'est SIGKILL au groupe qui doit le tuer.
     let code = pty.terminate(Duration::from_millis(500));
     assert_eq!(code, 3);
     let deadline = Instant::now() + Duration::from_secs(5);
+    // SAFETY: kill(job_pid, 0) sans pointeur : test d'existence seul, aucun signal envoyé.
     while unsafe { libc::kill(job_pid, 0) } == 0 {
         assert!(Instant::now() < deadline, "job survivant après terminate");
         std::thread::sleep(Duration::from_millis(20));
@@ -153,6 +157,7 @@ fn terminate_job_foreground_tue() {
     let code = pty.terminate(Duration::from_secs(2));
     assert!(code == 129 || code == 137, "code inattendu: {code}");
     let deadline = Instant::now() + Duration::from_secs(5);
+    // SAFETY: kill(fg_pid, 0) sans pointeur : test d'existence seul, aucun signal envoyé.
     while unsafe { libc::kill(fg_pid, 0) } == 0 {
         assert!(
             Instant::now() < deadline,
