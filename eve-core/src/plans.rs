@@ -196,8 +196,7 @@ impl Plans {
             let kids = self.children_of(&node.id);
             if kids.is_empty() {
                 let w = node.weight as u64;
-                let has_proof =
-                    node.proof.as_deref().is_some_and(|p| !p.trim().is_empty());
+                let has_proof = node.proof.as_deref().is_some_and(|p| !p.trim().is_empty());
                 return match (node.status.as_str(), has_proof) {
                     ("termine", true) => (w, 0, w),
                     ("termine", false) => (0, w, w),
@@ -220,9 +219,7 @@ impl Plans {
     /// Nœud « terminé » sans preuve propre et sans points tous prouvés :
     /// distinct visuellement, jamais pastille verte (R4).
     fn done_unproven(&self, node: &PlanNode) -> bool {
-        if node.status != "termine"
-            || node.proof.as_deref().is_some_and(|p| !p.trim().is_empty())
-        {
+        if node.status != "termine" || node.proof.as_deref().is_some_and(|p| !p.trim().is_empty()) {
             return false;
         }
         let (proven, _, total) = self.progress_counts(node);

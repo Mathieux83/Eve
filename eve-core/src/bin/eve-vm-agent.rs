@@ -37,6 +37,8 @@ fn main() {
 }
 
 #[cfg(unix)]
+use eve_core::chat_inbox::{default_state_dir, ChatInbox, ChatOutbox};
+#[cfg(unix)]
 use eve_core::monitor_vm::{VmCollector, CHANNEL, PUBLISH_TYPE};
 #[cfg(unix)]
 use eve_core::panel::PanelExecutor;
@@ -44,8 +46,6 @@ use eve_core::panel::PanelExecutor;
 use eve_core::protocol::{Envelope, Kind};
 #[cfg(unix)]
 use eve_core::pty_agent::{spawn_manager, PtyEvent, PtyManagerConfig, PtyManagerHandle};
-#[cfg(unix)]
-use eve_core::chat_inbox::{default_state_dir, ChatInbox, ChatOutbox};
 #[cfg(unix)]
 use eve_core::status_publish::{desired_from_status_source, Coalescer, Publisher};
 #[cfg(unix)]
@@ -178,14 +178,20 @@ async fn main() {
     let mut chat_inbox = match ChatInbox::open(&state_dir) {
         Ok(inbox) => inbox,
         Err(e) => {
-            eprintln!("eve-vm-agent: inbox chat impossible ({}): {e}", state_dir.display());
+            eprintln!(
+                "eve-vm-agent: inbox chat impossible ({}): {e}",
+                state_dir.display()
+            );
             std::process::exit(2);
         }
     };
     let mut chat_outbox = match ChatOutbox::open(&state_dir) {
         Ok(outbox) => outbox,
         Err(e) => {
-            eprintln!("eve-vm-agent: outbox chat impossible ({}): {e}", state_dir.display());
+            eprintln!(
+                "eve-vm-agent: outbox chat impossible ({}): {e}",
+                state_dir.display()
+            );
             std::process::exit(2);
         }
     };

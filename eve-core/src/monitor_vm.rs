@@ -826,7 +826,10 @@ mod tests {
 
     #[test]
     fn outils_versions_mesurees_parse_et_roundtrip() {
-        assert_eq!(parse_tool_version("v24.11.1\n").as_deref(), Some("v24.11.1"));
+        assert_eq!(
+            parse_tool_version("v24.11.1\n").as_deref(),
+            Some("v24.11.1")
+        );
         assert_eq!(
             parse_tool_version("git version 2.55.0\n").as_deref(),
             Some("git version 2.55.0")
