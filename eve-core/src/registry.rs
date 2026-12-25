@@ -595,10 +595,46 @@ impl Registry {
         ids.sort();
         ids.iter().filter_map(|id| self.card(*id)).collect()
     }
+    /// Dernière affectation d'un agent (active ou clôturée), pour les
+    /// événements delta : compteurs du jour et journal sans re-snapshot.
+    pub fn latest_assignment(&self, id: i64) -> Value {
+        self.assignments
+            .iter()
+            .rev()
+            .find(|a| a.agent_id == id)
+            .map(|a| serde_json::to_value(a).unwrap_or(Value::Null))
+            .unwrap_or(Value::Null)
+    }
+    /// Entrées mémoire bornées d'un agent (journal réel, point 15).
+    pub fn memory_entries(&self, id: i64) -> Value {
+        let entries = self
+            .memory
+            .get(&id.to_string())
+            .cloned()
+            .unwrap_or_default();
+        let start = entries.len().saturating_sub(50);
+        serde_json::to_value(&entries[start..]).unwrap_or(json!([]))
+    }
     pub fn snapshot(&self) -> Value {
+        // Historique borné : compteurs Europe/Paris du jour et journal
+        // agents lisent la même source que les cartes (spec R2/R5).
+        let start = self.assignments.len().saturating_sub(500);
+        let assignments: Vec<Value> = self.assignments[start..]
+            .iter()
+            .map(|a| serde_json::to_value(a).unwrap_or(Value::Null))
+            .collect();
+        let mut memory = serde_json::Map::new();
+        for ident in &self.identities {
+            let entries = self.memory_entries(ident.agent_id);
+            if entries.as_array().map(|a| !a.is_empty()).unwrap_or(false) {
+                memory.insert(ident.agent_id.to_string(), entries);
+            }
+        }
         json!({
             "source": "eve-core-registry",
             "agents": self.cards(),
+            "assignments": assignments,
+            "memory": Value::Object(memory),
             "identities_total": self.identities.len(),
             "divergences": self.divergences,
         })
@@ -1572,6 +1608,27 @@ mod tests {
         .unwrap();
         assert_eq!(r.card(53).unwrap()["specialty"], "UI + a11y");
         assert_eq!(r.card(53).unwrap()["family"], "testeurs");
+    }
+    #[test]
+    fn snapshot_assignments_memory_pour_compteurs_et_journal() {
+        let mut r = seeded();
+        assign_bob(&mut r, "status-source");
+        r.apply(
+            "agents.set_status",
+            &json!({"agent_id": 1, "status": "done", "reason": "preuve"}),
+        )
+        .unwrap();
+        r.apply(
+            "agents.unassign",
+            &json!({"agent_id": 1, "outcome": "done", "summary": "preuve"}),
+        )
+        .unwrap();
+        let snap = r.snapshot();
+        assert_eq!(snap["assignments"][0]["agent_id"], 1);
+        assert_eq!(snap["assignments"][0]["outcome"], "done");
+        assert!(snap["assignments"][0]["ended_at"].is_string());
+        assert!(!snap["memory"]["1"].as_array().unwrap().is_empty());
+        assert_eq!(r.latest_assignment(1)["outcome"], "done");
     }
     #[test]
     fn export_v5_id_conserve() {

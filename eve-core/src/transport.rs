@@ -351,7 +351,10 @@ impl AppState {
                     events.push((
                         event.typ.clone(),
                         event.coalesce,
-                        json!({"card": card, "coalesce_key": format!("agent-{}", event.agent_id)}),
+                        json!({"card": card,
+                               "assignment": registry.latest_assignment(event.agent_id),
+                               "memory": registry.memory_entries(event.agent_id),
+                               "coalesce_key": format!("agent-{}", event.agent_id)}),
                     ));
                 }
             }

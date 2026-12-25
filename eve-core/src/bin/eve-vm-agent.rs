@@ -20,6 +20,8 @@
 //!   EVE_VM_AGENT_PANEL_JOURNAL journal panneau (défaut eve-file-writes.jsonl)
 //!   EVE_VM_AGENT_PTY_DETACHED_IDLE_S idle sans controleur (defaut 600)
 //!   EVE_VM_AGENT_PTY_IDLE_S        idle attache (defaut 3600)
+//!   EVE_VM_AGENT_STATUS_SOURCE status-source.json publié vers Core
+//!                            (défaut $HOME/workspace/eve-chat-v2/status-source.json)
 //!   EVE_VM_AGENT_TARGET      optionnel host:port cible du CONNECT
 //!                            (défaut : hôte URL + port explicite ou
 //!                            port du schéma 443/80)
@@ -42,6 +44,8 @@ use eve_core::panel::PanelExecutor;
 use eve_core::protocol::{Envelope, Kind};
 #[cfg(unix)]
 use eve_core::pty_agent::{spawn_manager, PtyEvent, PtyManagerConfig, PtyManagerHandle};
+#[cfg(unix)]
+use eve_core::status_publish::{desired_from_status_source, Coalescer, Publisher};
 #[cfg(unix)]
 use eve_core::vm_agent::{backoff_delay, connect_ws, parse_agent_url};
 #[cfg(unix)]
@@ -159,6 +163,12 @@ async fn main() {
     );
     let (pty_handle, mut pty_events) = spawn_manager(pty_config);
     let mut last_seq: u64 = 0;
+    let mut status_publisher = Publisher::default();
+    let status_source_path = env("EVE_VM_AGENT_STATUS_SOURCE").unwrap_or_else(|| {
+        let home = std::env::var("HOME").unwrap_or_default();
+        format!("{home}/workspace/eve-chat-v2/status-source.json")
+    });
+    eprintln!("eve-vm-agent: status-source publie depuis {status_source_path}");
     let mut seen_chat: std::collections::HashSet<String> = std::collections::HashSet::new();
     loop {
         let mut healthy = false;
@@ -176,6 +186,8 @@ async fn main() {
             &panel,
             &pty_handle,
             &mut pty_events,
+            &mut status_publisher,
+            &status_source_path,
         )
         .await
         {
@@ -204,6 +216,8 @@ async fn run_session(
     panel: &std::sync::Arc<PanelExecutor>,
     pty: &PtyManagerHandle,
     pty_events: &mut mpsc::Receiver<PtyEvent>,
+    status_publisher: &mut Publisher,
+    status_source_path: &str,
 ) -> Result<(), String> {
     // Timeout global 10 s dans vm_agent::connect_ws (direct + proxy).
     let mut ws = connect_ws(url, proxy, target).await?;
@@ -216,7 +230,7 @@ async fn run_session(
             "client_id": client_id,
             "token": token,
             "protocol_versions": [1],
-            "channels": ["sys", "plans", "chat", "panel", "pty"],
+            "channels": ["sys", "agents", "plans", "chat", "panel", "pty"],
             "last_seq": *last_seq,
         }),
     );
@@ -293,11 +307,29 @@ async fn run_session(
     // Annonce sessions PTY survivantes (adoption Core, anti-doublon).
     pty.announce();
     let mut pending_pty: Option<(bool, String)> = None;
+    // Point 1.1 : watch status-source (poll 500 ms, coalescing 1 s stable).
+    let mut status_coalescer = Coalescer::default();
+    let mut status_tick = tokio::time::interval(Duration::from_millis(500));
+    let mut status_seeded = false;
     let result: Result<(), String> = loop {
         tokio::select! {
             biased;
             _ = &mut writer_done_rx => {
                 break Err("writer WSS termine".into());
+            }
+            _ = status_tick.tick(), if status_seeded => {
+                if let Ok(bytes) = std::fs::read(status_source_path) {
+                    use std::collections::hash_map::DefaultHasher;
+                    use std::hash::{Hash, Hasher};
+                    let mut hasher = DefaultHasher::new();
+                    bytes.hash(&mut hasher);
+                    let hash = hasher.finish();
+                    let now_ms = chrono_now_ms();
+                    if status_coalescer.observe(hash, now_ms) {
+                        publish_status_source(status_publisher, &bytes, client_id, &high_tx);
+                        status_coalescer.mark_published(hash);
+                    }
+                }
             }
             _ = tick.tick() => {
                 if let Some(snap) = collector.collect() {
@@ -448,6 +480,26 @@ async fn run_session(
                                     }
                                 }
                             }
+                            if env.typ == "agents.snapshot" {
+                                if let Some(assignments) = env.payload.get("assignments") {
+                                    status_publisher.seed_from_snapshot(assignments);
+                                }
+                                status_seeded = true;
+                                if let Ok(bytes) = std::fs::read(status_source_path) {
+                                    use std::collections::hash_map::DefaultHasher;
+                                    use std::hash::{Hash, Hasher};
+                                    let mut hasher = DefaultHasher::new();
+                                    bytes.hash(&mut hasher);
+                                    publish_status_source(status_publisher, &bytes, client_id, &high_tx);
+                                    status_coalescer.mark_published(hasher.finish());
+                                }
+                            }
+                            if env.typ == "agents.command_result" {
+                                let card = env.payload.get("card");
+                                let name = card.and_then(|c| c.get("name")).and_then(|v| v.as_str()).unwrap_or("?");
+                                let status = card.and_then(|c| c.get("status")).and_then(|v| v.as_str()).unwrap_or("?");
+                                eprintln!("eve-vm-agent: agents.command_result {name} status={status}");
+                            }
                             if let Some(seq) = env.seq {
                                 if seq > *last_seq {
                                     *last_seq = seq;
@@ -490,4 +542,48 @@ async fn run_session(
     };
     writer.abort();
     result
+}
+
+#[cfg(unix)]
+fn chrono_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Point 1.1 : diff status-source -> commandes agents.* (file haute).
+/// JSON illisible = aucun envoi, jamais d'affectation fantôme.
+#[cfg(unix)]
+fn publish_status_source(
+    publisher: &mut Publisher,
+    bytes: &[u8],
+    client_id: &str,
+    high_tx: &mpsc::Sender<String>,
+) {
+    let value: serde_json::Value = match serde_json::from_slice(bytes) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("eve-vm-agent: status-source illisible, publish saute ({e})");
+            return;
+        }
+    };
+    let desired = desired_from_status_source(&value);
+    let now_epoch = chrono_now_ms() / 1000;
+    let commands = publisher.diff(&desired, now_epoch);
+    if commands.is_empty() {
+        return;
+    }
+    eprintln!(
+        "eve-vm-agent: status-source -> {} commande(s) agents.* ({} identite(s))",
+        commands.len(),
+        desired.len()
+    );
+    for (typ, payload) in commands {
+        let env = Envelope::new(Kind::Command, &typ, "agents", client_id, payload);
+        let text = serde_json::to_string(&env).unwrap_or_default();
+        if high_tx.try_send(text).is_err() {
+            eprintln!("eve-vm-agent: file haute pleine, commande {typ} sautee (re-diff au prochain changement)");
+        }
+    }
 }

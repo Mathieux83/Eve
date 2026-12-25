@@ -23,6 +23,7 @@ pub mod registry;
 pub mod run_executor;
 pub mod service;
 pub mod session_bridge;
+pub mod status_publish;
 pub mod store;
 pub mod transport;
 pub mod v5;

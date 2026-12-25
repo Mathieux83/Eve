@@ -13,7 +13,10 @@
 # Usage :
 #   status-agent.sh upsert --name "Worker X" --task "..." \
 #       --status running --started-at 2026-12-21T02:33:19+01:00 \
-#       --progress "..." [--parent "Coordinateur Y"]
+#       --progress "..." [--parent "Coordinateur Y"] \
+#       [--identity-id 29] [--parent-identity-id 2]
+# identity_id (registre permanent 61, 0-60) : mapping explicite vers
+# Eve Core ; à défaut, le publisher parse "Nom (ID n)".
 #   status-agent.sh set-status --name "Worker X" --status done \
 #       [--progress "Terminé : ..."]
 #
@@ -31,18 +34,18 @@ STATE_DIR="${EVE_STATE_DIR:-$HOME/.local/state/eve}"
 STATUS_SOURCE="${EVE_STATUS_SOURCE:-$STATE_DIR/status-source.json}"
 
 usage() {
-  echo "usage: status-agent.sh upsert --name N --task T --status S --started-at ISO --progress P [--parent PARENT]" >&2
+  echo "usage: status-agent.sh upsert --name N --task T --status S --started-at ISO --progress P [--parent PARENT] [--identity-id 0-60] [--parent-identity-id 0-60]" >&2
   echo "       status-agent.sh set-status --name N --status S [--progress P]" >&2
   exit 1
 }
 
 [[ $# -ge 1 ]] || usage
 mode="$1"; shift
-name=""; task=""; status=""; started=""; progress=""; parent=""
+name=""; task=""; status=""; started=""; progress=""; parent=""; identity_id=""; parent_identity_id=""
 seen=" "
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --name|--task|--status|--started-at|--progress|--parent)
+    --name|--task|--status|--started-at|--progress|--parent|--identity-id|--parent-identity-id)
       if [[ "$seen" == *" $1 "* ]]; then
         echo "status-agent: option dupliquée: $1" >&2
         usage
@@ -59,6 +62,8 @@ while [[ $# -gt 0 ]]; do
         --started-at) started="$2" ;;
         --progress) progress="$2" ;;
         --parent) parent="$2" ;;
+        --identity-id) identity_id="$2" ;;
+        --parent-identity-id) parent_identity_id="$2" ;;
       esac
       shift 2 ;;
     *) echo "status-agent: option inconnue: $1" >&2; usage ;;
@@ -81,6 +86,7 @@ mkdir -p "$(dirname "$STATUS_SOURCE")"
   flock -x 9 || exit 1
   SA_MODE="$mode" SA_NAME="$name" SA_TASK="$task" SA_STATUS="$status" \
   SA_STARTED="$started" SA_PROGRESS="$progress" SA_PARENT="$parent" \
+  SA_IDENTITY_ID="$identity_id" SA_PARENT_IDENTITY_ID="$parent_identity_id" \
   python3 - "$STATUS_SOURCE" <<'PYEOF'
 import json, os, sys
 from datetime import datetime
@@ -158,6 +164,19 @@ if os.environ["SA_PROGRESS"]:
     target["progress"] = os.environ["SA_PROGRESS"]
 if os.environ["SA_PARENT"]:
     target["parent"] = os.environ["SA_PARENT"]
+for _env, _key in (("SA_IDENTITY_ID", "identity_id"),
+                   ("SA_PARENT_IDENTITY_ID", "parent_identity_id")):
+    _raw = os.environ.get(_env, "")
+    if _raw:
+        try:
+            _id = int(_raw)
+        except ValueError:
+            _id = -1
+        if not 0 <= _id <= 60:
+            print(f"status-agent: {_key} invalide : {_raw!r} "
+                  "(registre permanent 61, entier 0-60)", file=sys.stderr)
+            sys.exit(1)
+        target[_key] = _id
 
 # Ordre d'affichage : agents non-SSH d'abord (running, puis blocked,
 # puis done/failed, chacun du plus récent au plus ancien), sessions SSH

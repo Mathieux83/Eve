@@ -103,5 +103,25 @@ for good in "2026-12-21T01:00:00+01:00" "2026-12-21T01:00:00.123+01:00" \
   else ko "started_at_valide/$good" "rc=$?"; fi
 done
 
+# 6. identity_id registre 61 : stocké, validé 0-60, refus sans écriture.
+if "$SCRIPT" upsert --name "Lola (ID 29)" --task "1.1" --status running \
+     --started-at "2026-12-25T10:20:00+01:00" --progress "en cours" \
+     --parent "Kevin (ID 2)" --identity-id 29 --parent-identity-id 2 >/dev/null &&
+   python3 - "$EVE_STATUS_SOURCE" <<'PYEOF'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+lola = [a for a in data["agents"] if a["name"] == "Lola (ID 29)"][0]
+assert lola["identity_id"] == 29
+assert lola["parent_identity_id"] == 2
+PYEOF
+then ok identity_id_stocke; else ko identity_id_stocke "upsert identity"; fi
+avant="$(cat "$EVE_STATUS_SOURCE")"
+out=$("$SCRIPT" upsert --name "X" --task t --status running \
+  --started-at "2026-12-25T10:20:00+01:00" --identity-id 99 2>"$TMP/err"); rc=$?
+if [[ $rc -ne 0 ]] && grep -q "identity_id invalide" "$TMP/err" &&
+   [[ "$(cat "$EVE_STATUS_SOURCE")" == "$avant" ]]; then
+  ok identity_id_invalide_refuse
+else ko identity_id_invalide_refuse "rc=$rc"; fi
+
 echo "--- $pass ok, $fail fail"
 [[ $fail -eq 0 ]]
