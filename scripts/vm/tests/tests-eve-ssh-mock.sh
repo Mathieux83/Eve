@@ -89,8 +89,8 @@ else
   echo "FAIL UserKnownHostsFile absent des appels ssh"; fails=$((fails+1))
 fi
 printf 'EVE_SSH_TARGET=utilisateur@pc-envfile.invalid\n' >"$TMP/eve.env"
-env -u EVE_SSH_TARGET EVE_ENV_FILE="$TMP/eve.env" "$WRAPPER" "hostname" >/dev/null 2>&1
-if [[ $? -eq 0 ]] && grep -q 'utilisateur@pc-envfile.invalid' "$FAKE_SSH_LOG"; then
+if env -u EVE_SSH_TARGET EVE_ENV_FILE="$TMP/eve.env" "$WRAPPER" "hostname" >/dev/null 2>&1 &&
+   grep -q 'utilisateur@pc-envfile.invalid' "$FAKE_SSH_LOG"; then
   echo "OK   EVE_ENV_FILE chargé si EVE_SSH_TARGET absent"
 else
   echo "FAIL EVE_ENV_FILE non chargé"; fails=$((fails+1))
