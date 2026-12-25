@@ -28,3 +28,5 @@ Baseline tests PC : eve-core 171 verts au rerun complet (1er run : 1 flaky iphon
 10. Positifs verifies : refus bind 0.0.0.0 eve-core/src/config.rs:218, token hash + ct_eq auth.rs:224, CORS allowlist transport.rs:1895, bornes trames eve-chat/server/src/main.rs:87, CSP stricte tauri.conf.json, scan assainissement CI, aucun TODO/FIXME/shortcut hors PoC.md exclu.
 
 Verdict tour 1 : code sain et teste (710 verts), aucun Must code nouveau ; cloture bloquee par les gestes reels UAC/iPhone, pas par le code. Prochain tour : corrections Should 3-6 sur go, re-audit incremental apres bascule.
+
+Assainissement (Sara ID33, sous Bob, 25 dec 2026) : 14 hits preexistants signales par Milo traites sur ticket/sara-assainissement-14-hits depuis 8e1cdfc - 5 faux positifs eve-dashboard/src allowlistes ligne exacte epinglee au hash avec justification dans ci.yml (appels de fonction, nom de cle de stockage, aucun litteral secret), 9 hits plans racine rediges en placeholders (ip tailnet, chemin utilisateur Windows, nom personnel). Preuve : scan extrait de ci.yml relance sur le worktree du ticket, 0 hit.

@@ -296,6 +296,15 @@ jobs:
               },
               "secret_assignment": {
                   "eve-console-app/src/ui_chat.rs:487": "4e4acedd64fb02bd698b640cbc73dc2133251048f0c728b6a24699228e5ca234",
+                  # Faux positifs dashboard verifies (Sara ID33,
+                  # audit Bob, 25 dec 2026) : affectations depuis
+                  # un appel de fonction (aucun litteral) et nom
+                  # de cle de stockage local (pas une valeur).
+                  "eve-dashboard/src/App.tsx:367": "15e6f3842d17734a01b70d8a3afcb09f553552cd24b73e1cc303ecb1b3c46a1a",
+                  "eve-dashboard/src/lib/eve-core-config.ts:77": "f963ad04e1b5d81fd4395a7bfdf334c66afc24644569a471c625e31c97e8f512",
+                  "eve-dashboard/src/lib/iphone-mode.ts:13": "4c26ae551835694159a5a092eb0fbcafff27db233e1b8085855de1d189cad9c5",
+                  "eve-dashboard/src/lib/iphone-mode.ts:62": "7ff33770192e258e28ea51a1059bdc0ebf909b8c346a43210441d75a58d05e6e",
+                  "eve-dashboard/src/lib/iphone-mode.ts:104": "5d4a0684dc17d9cb120a2fd8f4988e5cbad0b144896143e7f3bd56a5236b5218",
               },
           }
           # Identifiants machine/compte connus en empreintes SHA256 des
