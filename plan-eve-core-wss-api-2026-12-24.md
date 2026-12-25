@@ -1,10 +1,10 @@
 # Plan complet — Eve Core, backend unique WSS + API
 
-> **Statut au 25 décembre 2026 (Phil ID 7 + Carl ID 8, preuves vérifiées)** : Étapes 0, 1, 3, 4 terminées prouvées ; Étape 2 terminée prouvée (2.2 CLI processus agents, Carl ID 8) ; Étape 3bis terminée prouvée (10/10, processus agents Carl ID 8) ; Étapes 5, 6, 7, 8 en shadow en cours (bascule/retraits non faits) ; Étape 9 préparée, non appliquée, go Mathieux requis. Correction review 15 points validée 15/15, integre sur `feat/mix-tauri-console` par Tim ID 6, merge local `966c5db` (ticket `7070db6` vers `a9c2c6a`, dry-run merge-tree d'abord, conflit unique plan absorbe). Règle Mathieux 25/12 : ce plan vit à la racine du repo, hérité par les worktrees, étapes/points validés par les agents au fil de l'avancement et commités en local sur la branche de travail.
+> **Statut au 26 decembre 2026 (Phil ID 7, Should Spec Cleo ID 45, base feat b5a96bf)** : etapes 0, 1, 2, 3, 3bis et 4 terminees prouvees (preuves rattachees point par point section 8) ; etape 5 : 5.1 termine shadow, 5.2 bascule garee, 5.3 shadow deploye avec chat ecriture (commits c33c6b7 et 7803b48) mais test iPhone reel Mathieux 26/12 en attente, point non coche ; etape 6 : 6.1 et 6.2 termines shadow, 6.3 retrait write-queue gare ; etape 7 : 7.1 et 7.2 termines shadow, 7.3 bascule exclusive garee ; etape 8 : 8.2 et 8.3 termines shadow, 8.1 suppression relay garee ; etape 9 : service EveCore installe Stopped/Manual, 9.1 rotation et delayed-auto gares, 9.2 duree de coexistence garee, 9.3 retrait v5 gare sur go explicite. CI dispatch run 51861324612 : 12/12 verts sur 25dfabf (plan-audit.md, integration tour3/4) ; 735 tests verts PC sur le HEAD integre du meme tour. Migration production toujours ROUGE justifiee (gestes UAC et iPhone), aucun Must code nouveau (Cleo ID 45, 26/12). Regle Mathieux 25/12 : ce plan vit a la racine du repo, herite par les worktrees, chaque point termine cite sa preuve, aucun 100 pour cent sans preuve.
 
 
 **Date :** 24 décembre 2026, 21 h 09–21 h 14 Europe/Paris
-**Statut :** plan seulement, **aucun code lancé**. Décision de Mathieux : « Plan complet d'abord, aucun code ».
+**Statut historique au 24 decembre 2026 (supersede le 26/12 par le statut en tete) :** plan seulement, aucun code lance a cette date. Decision de Mathieux alors : plan complet en premier, aucun code.
 **Périmètre :** un backend Rust **Eve Core** sur le PC, un agent sur la VM d'Eve, une connexion frontend WSS multiplexée, une API HTTPS du même processus et du même port pour les fichiers et les écritures. Sections : Vue d'ensemble, Chat, Agents, Eve Run, Monitoring, PTY, Panneau Eve, Plans.
 
 Skills appliqués pour ce plan : `mp-grill-with-docs` (grilling + domain-modeling : termes tranchés, décisions restantes listées), `mp-to-spec` (synthèse sans réinterroger), `mp-codebase-design` (modules profonds, seams réels), `frontend-ui-engineering` (contrat UI/accessibilité). Ponytail non appliqué : étape plan, pas implémentation.
@@ -26,7 +26,7 @@ Aujourd'hui l'app repose sur plusieurs fichiers et processus lancés en simultan
 
 Tout le reste passe par le WSS : chat, agents, Eve Run, monitoring, PTY, plans, vue d'ensemble. **Plus aucun polling côté Dashboard** : si la connexion tombe, bannière « déconnecté / reconnexion », resync par snapshot + delta, jamais de boucle de requêtes de secours silencieuse.
 
-Port de travail proposé : **8770**, à confirmer libre au moment de l'implémentation, figé en configuration, jamais codé en dur dans les clients.
+Port propose le 24/12 : **8770** (supersede : D3 tranche port **2027** configurable, spec gelee etape 0 ADR D3, defaut dans eve-core/src/config.rs, shadow live sur 2027 ; jamais code en dur dans les clients).
 
 L'agent VM reste un processus distinct par nécessité physique : la VM est outbound-only, aucun port entrant, tunnel Tailscale hors conteneur via proxy CONNECT. L'agent initie donc **une seule connexion sortante authentifiée** vers Eve Core et y multiplexe statut workers, monitoring VM, PTY bash, panneau et plans côté VM. Deux machines, deux processus, mais un seul protocole et un seul point d'entrée.
 
@@ -296,8 +296,11 @@ Racine : coordinateur Eve. Branche de travail seule poussée si push décidé, b
 Superviseur Spec. Bloque toutes les autres.
 
 - [x] Point 0.1 : valider décisions D1 à D8 section 10, écrire glossaire et ADR D1, protocole, SQLite.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : spec gelee etape 0 eve/work/spec-eve-core-etape0-2026-12-24.md SHA256 8E9332080E79E5E8503D3F78A8D16E549F074591FF51358788B5DC920C2A0BE5 (cite eve-core/README.md:3-4), glossaire section 2, ADR D1-D8 section 3, modele SQLite section 9.
 - [x] Point 0.2 : figer enveloppe v1, catalogue événements/API, codes d'erreur, seuils latence et rétention.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : meme spec gelee etape 0 : enveloppe v1 section 5, catalogue evenements/API section 6, erreurs typees section 7, progression section 10, retention section 11.
 - [x] Point 0.3 : inventaire vivant rejoué, ports libres, propriétaire lock, divergence branches, règle 8768.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : meme spec gelee etape 0, section 13 inventaire vivant releve 24/12/2026 : port 2027 libre verifie, production 8765/8766/8767/8768 intacte, regle pare-feu 8768 corrigee (le plan source disait aucune regle).
 - Validateur étape : spec complète, aucun branchement sans critère de sortie et rollback.
 
 ### Étape 1 — Fondation Eve Core en shadow lecture seule
@@ -305,8 +308,11 @@ Superviseur Spec. Bloque toutes les autres.
 Superviseur Fondation. Bloquée par étape 0.
 
 - [x] Point 1.1 : workspace Rust, `protocol`, `hub`, `store`, `transport`, auth de base, health.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit 34810ee etape 1 shadow lecture seule points 1.1-1.3 ; eve-core/README.md sections Surface, Auth, TLS (D2 actif 24/12/2026).
 - [x] Point 1.2 : `V5Adapter` lecture `status.json`, `chat.jsonl`, `commands.jsonl`, aucune écriture production.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit 34810ee ; eve-core/README.md section V5Adapter lecture seule (status.json, chat.jsonl, commands.jsonl, aucune ecriture production).
 - [x] Point 1.3 : Dashboard client WSS unique en mode shadow, comparaison v5/Core.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit 34810ee ; commit 8cac97a Sous-Agents source unique Core ; eve-dashboard/JOURNAL.md points 1.3+1.4.
 - Critère sortie : cartes et compteurs identiques sur journée réelle, latence mesurée, rollback = arrêter Core shadow, v5 intacte.
 
 ### Étape 2 — Registre agents permanent et push
@@ -314,9 +320,11 @@ Superviseur Fondation. Bloquée par étape 0.
 Superviseur Agents. Bloquée par étape 1. Premier branchement visible.
 
 - [x] Point 2.1 : `registry`, ID/noms/rôles, Bob ID 1 seulement si Mathieux valide le registre initial, affectations, historique projet/repo.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit f9c574a etape 2 registre permanent et push points 2.1-2.3 ; eve-core/README.md section Etape 2, seed 61 identites.
 - [x] Point 2.2 : adapter CLI mince pour inscription workers, remplacement progressif de `status-agent.sh`, export compatibilité v5 généré par Core.
   - Preuve 25/12 (Carl ID 8, commit `0ab6bc5`) : CLI `upsert` par nom/`--identity-id`/sélection libre, `set-status`, `finish`, `spawn-brief`, `export-v5`/`memory` ; export v5 généré par Core enrichi (identité/famille/tags/skills/spawn). Remplacement de `status-agent.sh` progressif : compat conservée, bascule des appelants et production non faites (prod intacte, shadow).
 - [x] Point 2.3 : cartes Dashboard Name Parent Job Progress Started Status Task ID sous-workers, pyramide et liste sur même source.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit f9c574a ; commit 91e2157 pyramide registre Core 61 et recherche globale ; commit 53de72d badges famille/sous-categorie et filtres des memes cartes.
 - Critère sortie : aucun worker invisible, push p95 mesuré, historique Bob séparé par projet/repo prouvé, rollback export JSONL vers v5 sans réattribuer d'ID.
 
 ### Étape 3 — Monitoring réel et Vue d'ensemble
@@ -324,8 +332,11 @@ Superviseur Agents. Bloquée par étape 1. Premier branchement visible.
 Superviseur Temps Réel. Bloquée par étape 1, parallélisable avec étape 2 seulement si fichiers disjoints prouvés.
 
 - [x] Point 3.1 : monitoring PC, processus Eve, services, seuils.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit 0816dc2 monitoring PC reel point 3.1, merge 820c704 ; commit 9ea99d4 Monitoring sans simulation, PTY Core par defaut.
 - [x] Point 3.2 : agent VM monitoring, RAM segmentée 8 Go, balloon, PSI, swap, disques, GPU absent honnête.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit 50099b7 agent VM monitoring RAM segmentee point 3.2, merge 11dba36 ; eve-core/README.md section Etape 3 point 3.2 ; commit 17a6d24 mesure outils agent VM.
 - [x] Point 3.3 : Vue d'ensemble sur événements Core, mini-cartes agents/run, navigation ciblée conservée.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit d039210 vue ensemble et monitoring reels point 3.3, merge 463153b.
 - Rollback : Dashboard rebascule sur sources v5/mock étiqueté, Core monitoring arrêté en lecture, aucune donnée production touchée.
 - Critère sortie : valeurs concordantes sources système, coalescence prouvée, aucun polling.
 
@@ -334,7 +345,9 @@ Superviseur Temps Réel. Bloquée par étape 1, parallélisable avec étape 2 se
 Superviseur Registre. Bloquée par étapes 2 et 3, avant étape 4 Plans live. Ajout demandé par Mathieux le 24 décembre 2026 à 23:50 : le registre final compte **61 identités** (ID 0 Eve direction, 1-5 coordinateurs, 6-15 superviseurs (hiérarchie corrigée Mathieux 25/12), 16-40 workers frontend/backend/transversal, 41-50 reviewers standards/spec/ponytail, 51-60 testeurs) ; l'étape 2 avait branché le seed initial de 51, ce point rebranche le registre final complet sans perturber le monitoring de l'étape 3.
 
 - [x] Point 3bis.1 : schéma `registry.json` versionné et contrat Eve Core alignés — chaque identité porte `id`, `name`, `role`, `family`, `subcategory`, `specialty`, `tags`, `path` et `skills` (`core_socle`, `model_invoked`, `manual_named`, `user_invoked_on_mathieux_demand` et conditions d'accès) ; validation stricte à l'import (ID/nom uniques jamais réutilisés, famille/sous-catégorie connues, skills existants, chemin du dossier identité présent), rejet explicite sans import partiel.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit 8419eb6 registre 61 famille/sous-categorie/specialite/tags/skills testeurs ; preuves finales 3bis.10 ci-dessous : import 61/61, alignement registre/seed 0 ecart, 93 skills 0 orphelin.
 - [x] Point 3bis.2 : seed Eve Core resynchronisé 51 → 61 (ajout testeurs ID 51-60 et métadonnées famille/sous-catégorie/spécialité/tags/skills des 51 existantes), migration idempotente prouvée par double import sans doublon, historique et affectations existants préservés.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit 8419eb6 ; commits 5f75cb0 et 9bc73c2 seed resynchronise hierarchie corrigee 1-5 coordinateurs 6-15 superviseurs ; preuves finales 3bis.10 : import seed 61/61 idempotent.
 - [x] Point 3bis.3 : chargement de l'identité au spawn — avant toute affectation, l'agent lit `AGENTS.md`, `PROFILE.md` et `HISTORY.md` de son dossier registre (historique du projet/repo concerné inclus) ; le brief de spawn porte l'ID, le nom, le rôle, la famille, la sous-catégorie et les skills injectés, et l'inscription `status-source`/Core le prouve.
   - Preuve 25/12 (Carl ID 8, `0ab6bc5`) : `load_spawn_brief` lit `registry.json` + les 3 fichiers du dossier, empreintes sha256, chemin hors registre refusé ; Core vérifie le brief (`proof_missing` si incomplet/incohérent), carte `identity_loaded`/`spawn` ; binaire PC `agent spawn-brief --identity-id 8` rejoué sur fixture. Sans `--registry-dir`, inscription compat possible avec `identity_loaded=false` explicite.
 - [x] Point 3bis.4 : sélection d'un agent libre par famille, sous-catégorie, spécialité et tags selon le point à traiter, anti-double-affectation garantie côté Core (une seule affectation active par identité, refus typé si déjà affecté, libération explicite en fin de run) ; à défaut d'identité libre dans la sous-catégorie visée, escalade au coordinateur, jamais d'usurpation d'identité.
@@ -346,7 +359,9 @@ Superviseur Registre. Bloquée par étapes 2 et 3, avant étape 4 Plans live. Aj
 - [x] Point 3bis.7 : fin de run — mise à jour de `PROFILE.md` et `HISTORY.md` de l'identité (runs, tâches faites, tâches déléguées, résultats, leçons), historique séparé par projet/repo, affectation active libérée ; aucun run inventé, échec noté comme échec.
   - Preuve 25/12 (Carl ID 8, `0ab6bc5`) : `agent finish`/`agents.unassign` libère l'affectation, journalise issue/résumé/leçon/délégations ; `memory_export` relit `PROFILE.md`/`HISTORY.md` générés, historique séparé par projet/repo, échec noté échec, réaffectation testée. Les dossiers VM restent la source durable (D5), aucun écrasement automatique.
 - [x] Point 3bis.8 : distribution et redistribution des skills à chaque ajout, mise à jour, renommage ou retrait d'un skill — `registry.json` et les dossiers identités concernés sont régénérés/contrôlés dans le même geste, diff montré à Mathieux avant écriture pour toute retouche de skill/règle/configuration, aucun skill orphelin ni référence cassée après l'opération.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit ec9d501 seed registre resynchronise 93 skills complets ; preuves finales 3bis.10 : redistribution ajout et retrait rejouee en tests, 93 skills references 0 orphelin.
 - [x] Point 3bis.9 : règle d'affichage des numéros — le numéro affiché est uniquement l'ID permanent du registre (ex. Adam = ID 11, jamais « Sous-Agent 6 » ni un rang recalculé) ; si une position dans la liste est utile, elle est étiquetée séparément (« position 6 dans la liste ») et ne remplace jamais l'ID. Règle appliquée partout : cartes, mini-cartes, recherche, navigation, filtres, pyramide, détail agent et API/WSS (champ `id` = ID permanent, champ de position distinct si exposé).
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit 53de72d cartes et badges registre ; affichage ID permanent : eve-dashboard/src/CoreAgents.tsx:86, App.tsx:524, sections/Overview.tsx:75 (ID suivi de agent_id) ; export identity_id egal agent_id eve-core/src/registry/export.rs:138.
 - [x] Point 3bis.10 : preuves et resynchronisation — chaque redistribution de skill (ajout, mise à jour, renommage, retrait) resynchronise dans le même geste `README.md`, `registry.json`, les dossiers identités concernés et le seed Eve Core, avec preuve par liste vérifiée des identités modifiées et grep sans référence orpheline ; preuves de sortie 3bis : import 61/61, spawn chargé (AGENTS/PROFILE/HISTORY), double affectation refusée en test, fin de run relue dans PROFILE/HISTORY, redistribution testée sur un ajout et un retrait, rollback rejoué.
   - Preuves finales 25/12 (Carl ID 8, branche locale `ticket/agents-processus`, commits `0ab6bc5` + `53de72d`, aucun merge/push main/tag) : import seed 61/61 idempotent, alignement registre VM/seed Core 61/61 0 écart, 183 fichiers d'identité présents, 93 skills référencés 0 orphelin ; spawn chargé, double affectation refusée, fin de run relue, redistribution ajout+retrait et rollback export v5 rejoués en tests ; PC : `cargo fmt --check`, `clippy -D warnings`, `cargo test` eve-core 136 tests verts, dashboard 92/92, build OK.
   - Avancement Phil ID 7 (`5f75cb0`) : seed resynchronisé hiérarchie corrigée et `role_range` corrigé, base des preuves finales Carl ID 8 ci-dessus.
@@ -361,8 +376,11 @@ Superviseur Registre. Bloquée par étapes 2 et 3, avant étape 4 Plans live. Aj
 Superviseur Plans. Bloquée par étapes 1 et 2.
 
 - [x] Point 4.1 : modèle plan/étape/point, dépendances, liens agent/tâche.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit eb46762 etape 4 Plans live backend (modele, import double lecture, API/WSS) ; commit a73dfce termine importe sans preuve egal non prouve (4.1) ; eve-core/README.md section Etape 4, progression officielle depuis points prouves.
 - [x] Point 4.2 : import instantané actuel et plans fichiers, double lecture, export markdown.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit eb46762 import double lecture idempotent par source et hash ; commit c16911a fichier source declare visible et editable, CAS, .bak, diff et confirmation, reimport (4.2) ; commit fd9164a Plans live UI.
 - [x] Point 4.3 : section Plans push, recherche, filtres, détail source/date.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit fd9164a etape 4 Plans live UI (push WSS, recherche globale, detail) ; eve-dashboard/JOURNAL.md section Etape 4 Plans live UI.
 - Rollback : section Plans relit l’instantané et les fichiers plans, export Core conservé, aucune perte d’état.
 - Critère sortie : nœuds de l’instantané Plans retrouvés ou écarts expliqués, changement d'état poussé sans refresh.
 
@@ -371,6 +389,7 @@ Superviseur Plans. Bloquée par étapes 1 et 2.
 Superviseur Chat. Bloquée par étape 1.
 
 - [x] Point 5.1 : import historique chat depuis `C:\ProgramData\Eve\data\chat.jsonl` source actuelle, ancien `C:\Users\Public\eve-chat\chat.jsonl` seulement en contrôle de déduplication par ID/hash, comptage et hash avant/après, canaux et présence.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit 3aa7136 etape 5 Chat Core shadow backend (import v5, WSS/API, pieces jointes, scopes) ; commit 20e4d84 auteurs capitalises normalises ; eve-core/README.md section Etape 5, import historique dedup par id et hash SHA256, compteurs health.chat.
 - Point 5.2 : double écriture transitoire contrôlée puis bascule, pièces jointes API. [partiel Adam 25/12 18:24 : suspendu priorite iPhone unauthorized Sara/Jade, aucun geste Core 2027, observation double ecriture + bascule source restantes] [reprise Adam 25/12 19:20 : gate ready=true go+rollback+prod-safe, chat 2/2, 697/310 hash inchanges, prod garee Otto service+Tim feat, observation+bascule source apres feu Bob] [shadow Adam 25/12 19:30 : double ecriture observation x3 isolee 5/5 suite shadow_migration, chat reel 697/310 hash inchanges, bascule source NON faite]
 - Point 5.3 : clients Dashboard, terminal et iPhone éventuel sur même protocole.
   - Avancement partiel 25/12 (Jade ID 19, branche locale `ticket/iphone-appairage` depuis `feat/mix-tauri-console`, non déployée en shadow sans feu vert Bob, coordination Otto/Adam) : page minimale `GET /iphone` dans Eve Core — token collé ou fragment QR `#…` jamais envoyé au serveur ni journalisé, `localStorage`, WSS canal `chat` lecture seule, scopes iPhone existants, origine même-site autorisée (l'origine tailnet promise par le README n'était pas dans le code), origine tierce refusée. Preuve PC : `iphone_integration` 4/4 + `chat_integration` 2/2. Non prouvé : déploiement shadow, ouverture et snapshot sur l'iPhone réel de Mathieux — point 5.3 non validé.
@@ -389,7 +408,9 @@ Superviseur Chat. Bloquée par étape 1.
 Superviseur Panneau. Bloquée par étapes 1 et 5 si write-queue chat encore utilisée.
 
 - [x] Point 6.1 : module `files`, allowlist, CAS sha256, `.bak`, journal, UTF-8. Lieu d’exécution tranché : Core orchestre et autorise, agent VM exécute lecture/écriture des 7 fichiers vivant sur la VM et renvoie hash et journal ; aucun fichier VM écrit directement depuis le PC.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit e678bc5 etape 6 Panneau Eve fichiers API+WSS shadow (allowlist 7, CAS, agent VM executant) ; eve-core/README.md section Etape 6.
 - [x] Point 6.2 : API lecture/écriture, événement `panel.file_changed`, conflit provoqué.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit e85a4d4 etape 6 Panneau Eve UI Core shadow (7 fichiers, diff et confirmation, CAS 409) ; correctifs 6.2 commits e847b76 et e5bdb00 ; eve-core/README.md API et canal WSS panel.
 - Point 6.3 : retrait write-queue bridge après preuve, rollback fichier. [partiel Adam 25/12 18:24 : suspendu priorite iPhone, rollback fichier shadow deja prouve, panel reel repete + retrait prod restants] [reprise Adam 25/12 19:20 : panel 1/1 isole, gate fallback reel non prouve, retrait write-queue gare, panel reel repete+rollback bridge restants] [shadow Adam 25/12 19:30 : panel CAS repete x3 via Core sans write-queue creee, retrait prod NON fait]
 - Critère sortie : écriture réelle, conflit, sauvegarde, journal et retour arrière prouvés. Diff avant écriture pour toute retouche skill/règle/config d'Eve, règle inchangée.
 
@@ -398,7 +419,9 @@ Superviseur Panneau. Bloquée par étapes 1 et 5 si write-queue chat encore util
 Superviseur Executor. Bloquée par D1 tranchée, étapes 1, 2, exercice rollback.
 
 - [x] Point 7.1 : `executor`, voies, mutex repo/`gh`, porte CPU, timeouts, rédaction, idempotence.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit 717f0db etape 7 Eve Run executor unique backend shadow (voies, mutex, pont session, bascule preparee) ; eve-core/README.md section Etape 7 : voies paralleles, mutex git et gh, porte CPU 85 pour cent, timeouts, idempotence, redaction.
 - [x] Point 7.2 : `session_bridge` si option recommandée, visibilité terminal, `gh` session interactive.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit 717f0db pont session ; eve-core/README.md section Pont : eve-session-bridge en session interactive, lanceur minimise sans schtasks, sortie miroir redactee visible Eve Run shadow ; commit a6b8592 ConPTY via le meme pont (point 8.2).
 - Point 7.3 : bascule exclusive v5 vers Core sous verrou, `send-command` devient client Core. [STOP prod Adam 25/12 18:24, dernier : client Core isole run_client prouve port 0 + retour v5 temp 1/1, refus 2027 exit 2, cablage send-command prod + retour v5 reel restants en fenetre supervisee] [reprise Adam 25/12 19:20 STOP prod dernier : run_client 1/1 rerun, rollback shadow x2 exit 0 temp isole, gate fallback reel non prouve, cablage send-command+retour v5 supervise restants] [shadow Adam 25/12 19:30 : cablage send-command-core-shadow.sh defaut v5/core-shadow hors 2027 self-test 7/7 + client Core puis retour v5 temp, cablage prod NON fait, dernier]
 - Critère sortie : succès, échec, parallélisme, sérialisation git/`gh`, pickup et sorties longues prouvés ; rollback v5 rejoué avant bascule définitive.
 
@@ -411,6 +434,7 @@ Superviseur PTY. Bloquée par étapes 1 et 7 si session bridge partagée.
 - Avancement 25/12 (Jorge ID 9, superviseur sous Bob ID 1) : point 8.2 réalisé en shadow/isolé sur branche ticket locale `ticket/pty-pc-conpty-8-2`, commit local `a6b8592` depuis mix `98fad4f` (aucun merge/push main/tag). ConPTY PowerShell possédé par le pont session (`pty_pc.rs` FFI kernel32, job kill-on-close, handles std invalides), flux fichiers borné `run-shadow/pty-pc/`, même broker/scrollback/contrôleur unique que la VM, refus typé `pty_pc_bridge_offline` sans heartbeat, Dashboard sélecteur Terminal VM/PC + sessions visibles cible/pid. Terminaux Core/bridge/superviseur en arrière-plan sans fenêtre visible (lanceurs `Hidden`/`/b`, backups datés des scripts work, processus courants non touchés). Preuves PC : `cargo test` eve-core 122 unit + intégrations verts, clippy `-D warnings` propre, dashboard tests 100/100 + build Vite vert ; live isolé port 2037/data scratch (jamais 2027) : open 310,8 ms, echo 127,9 ms, resize PowerShell 132x43, Ctrl+C ok, rattachement même pid + scrollback rejoué, shell mort après close, handles Core/bridge/shell/superviseur = 0, ports prod v5 (8765-8768) et shadow 2027 inchangés avant/après, service EveCore toujours arrêté. Limites/garés : intégration vers mix et bascule prod/retrait v5 hors périmètre 8.2 (Bob/Otto/Adam), QR mobile/iPhone non touchés en attente Mathieux, un test reconnexion VM flaky sous charge parallèle (vert isolé 0,53 s et en suite complète finale).
   - Integration + deploiement shadow 25/12 soir (Tim ID6, superviseur sous Bob ID1) : HEAD feat verifie 6bbad0b propre, merge local ticket/pty-pc-conpty-8-2 3e9564e (a6b8592+3e9564e) = b84c4d2, dry-run merge-tree propre, aucun conflit. Preuves PC : frontend 106/106, eve-core cargo test 161 verts (129 unitaires + 32 integration), fmt + clippy -D warnings verts, npm build asset index-fTECvomX.js, cargo release core sha256 4D11C997... bridge 3168D959... probe 4AE84411..., backup shadow complet eve-core-shadow-backup-20261225-192807-tim-pty-pc-8-2 (data+core/bridge avant 0C98E3A0/BC924FD7+scripts+seed, ACL utilisateur+SYSTEM), rollback rejoue prouve (ancien core+bridge, asset index-B1kqAetv.js, PTY VM OK, health sans pont PC) puis redeploiement final shadow 2027 pid 27904 bridge pid 29788 session 1. PTY PC ConPTY shadow reel (probe WSS dashboard-pc) : open 242,7 ms, echo 128,0 ms, resize PowerShell 132x43, Ctrl+C ok, rattachement meme pid 13188 + scrollback rejoue, shell mort apres close, aucun orphelin. PTY VM shadow reel : open target vm pid 96364 303 ms, echo, resize stty 40 120, Ctrl+C, close. Terminaux hidden : avant bridge Minimized handle visible, apres core/bridge/superviseur/shell ConPTY session 1 handle 0 titre vide (phase finale). iPhone : welcome sys/agents/monitor/plans/chat/run scopes chat:write sans pty, panel/pty 403, QR/token/clients inchanges, test iPhone reel Mathieux 26/12 toujours en attente (5.3). v5 intacte (8765 pid 19940, console pid 8684), service EveCore Stopped/Manual. Point 8.2 TERMINE cote integration/deploiement shadow, bascule prod/retrait v5 hors perimetre. Aucun merge/push main/tag, branche ticket locale non poussee.
 - [x] Point 8.3 : xterm Dashboard sur canal `pty`, backpressure et priorités.
+  - Preuve rattachee 26/12 (Phil ID 7, Should Spec Cleo ID 45) : commit decd230 etape 8 PTY UI Core shadow (xterm canal pty, rattachement, relay fallback) ; commit bd86ed2 backend canal pty ; eve-core/README.md section Etape 8, backpressure et priorites ; commit c852a0d xterm en chunk dynamique.
 - Rollback : retour relay PTY séparé et agent actuel, sessions Core fermées proprement, aucun processus orphelin.
 - Critère sortie : frappe, ANSI, resize, Ctrl+C, flood, exit, reconnexion, zéro orphelin, latence mesurée avec plancher DERP assumé.
 
@@ -451,10 +475,10 @@ Validations transverses à chaque étape : tests du point, validateur d'étape, 
 |---|---|---|---|
 | D1 | Service session 0 contre visibilité, `gh`, PTY | Core service + session bridge sans logique | Ne pas lancer étape 7 sans tranchage |
 | D2 | Certificat TLS | `tailscale cert`, nom MagicDNS épinglé | CA interne épinglée si indisponible |
-| D3 | Port Core | 8770 après contrôle libre | Configuration, pas constante |
+| D3 | Port Core | **2027 decide et live en shadow** (spec gelee etape 0 ADR D3 ; eve-core/src/config.rs defaut 2027, EVE_CORE_PORT) | Configuration, jamais 0.0.0.0 ; supersede la proposition 8770 du 24/12 |
 | D4 | Rétention journal et sorties | Replay 7 jours, projections permanentes, sorties run 30 jours | Ajustable sans migration |
 | D5 | Création agents et registre initial | Création explicite, liste noms/rôles validée par Mathieux, Bob ID 1 si confirmé | Aucun agent fantôme auto-créé |
-| D6 | Édition messages chat | Append-only en v1 | Édition versionnée plus tard |
+| D6 | Edition messages chat | **Edition et suppression douce livrees en shadow** (spec gelee etape 0 ADR D6 ; eve-core/README.md section Etape 5, modele edited_at et deleted ; commits 7803b48 composer edition et suppression douce, c33c6b7 chat:write propriete auteur) | Supersede append-only v1 du 24/12 ; bascule production toujours garee (points 5.2 et 5.3) |
 | D7 | Plans source unique | Core source, export markdown | Double lecture coexistence |
 | D8 | Accès iPhone distant | Même WSS/API via Tailscale, scopes réduits | Hors première bascule si non demandé |
 | R1 | Double executor | Verrou exclusif, bascule atomique | Blocage si lock incertain |
@@ -471,11 +495,11 @@ ADR à écrire à l'implémentation : D1 service + session bridge ; protocole sn
 
 ## 11. Hors périmètre de ce plan
 
-Aucun code, aucune installation, aucun service créé, aucun port ouvert, aucun processus fermé, aucun merge, push ou tag. Pas de setup installeur, pas de signing, pas de retrait v5, pas de suppression règle pare-feu 8767, pas de swap VM lancé. Ces sujets restent sur go séparé.
+Historique 24/12 (supersede le 26/12) : aucun code, aucune installation, aucun service cree, aucun port ouvert, aucun processus ferme, aucun merge, push ou tag a la date du plan. Etat au 26/12 : code Eve Core et Dashboard livres en shadow sur feat/mix-tauri-console (etapes 0 a 8, points coches prouves section 8), service EveCore installe Stopped/Manual, CI 12/12. Restent hors perimetre sans go separe de Mathieux : bascules production 5.2/6.3/7.3/8.1, etape 9 complete (rotation, delayed-auto, duree de coexistence), retrait v5 et relay, suppression de la regle pare-feu 8767, setup installeur et signing, swap VM, merge ou push main, tag et release.
 
 ## 12. Prochaine décision
 
-Valider ou corriger D1 à D8, surtout D1 session bridge, D5 registre initial noms/ID/rôles, D2 certificat et D3 port. Ensuite seulement, premier branchement recommandé : **Étape 0 + Étape 1 shadow + Étape 2 registre agents**, sans toucher à l'executor v5.
+D1 a D8 sont tranchees (spec gelee etape 0, ADR section 3 ; D3 port 2027 et D6 edition et suppression douce supersedes dans le tableau ci-dessus). Prochaines decisions et gestes, dans ordre : (1) test iPhone reel par Mathieux le 26/12 (point 5.3, scan QR, Dashboard relie, chat ecriture) ; (2) fenetre supervisee UAC pour les bascules reelles 5.2/6.3/7.3/8.1 et etape 9 (rotation des secrets, delayed-auto, duree de coexistence point 9.2) ; (3) retrait v5, relay et anciens ports (point 9.3) seulement sur go explicite apres coexistence prouvee. Aucun merge ou push main, tag ou release sans go explicite.
 
 ---
 
