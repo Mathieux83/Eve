@@ -373,7 +373,7 @@ export function registerCorePtyTransport(next: CorePtyTransport): () => void {
     transport = transportStack[transportStack.length - 1] ?? null;
   };
 }
-export function getCorePtyTransport(): CorePtyTransport | null { return transport; }
+
 export function sendCorePtyCommand(
   type: string,
   payload: Record<string, unknown>,

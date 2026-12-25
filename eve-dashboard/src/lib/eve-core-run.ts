@@ -354,7 +354,6 @@ export function registerCoreRunTransport(next: CoreRunTransport): () => void {
     transport = transportStack[transportStack.length - 1] ?? null;
   };
 }
-export function getCoreRunTransport(): CoreRunTransport | null { return transport; }
 
 export class RunApiError extends Error {
   status: number;

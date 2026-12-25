@@ -144,31 +144,7 @@ export function Gauge({
 		</div>
 	);
 }
-export function Sparkline({ data, label }: { data: number[]; label: string }) {
-	const values = data.map(clamp);
-	const pts = values
-		.map(
-			(v, i) =>
-				`${(i / Math.max(1, values.length - 1)) * 260},${56 - (v / 100) * 48}`,
-		)
-		.join(" ");
-	const y85 = 56 - 0.85 * 48;
-	const min = Math.min(...values);
-	const max = Math.max(...values);
-	const last = values[values.length - 1];
-	return (
-		<svg
-			className='sparkline'
-			viewBox='0 0 260 60'
-			role='img'
-			aria-label={`${label} : minimum ${min} pour cent, maximum ${max} pour cent, dernière valeur ${last} pour cent, seuil 85 pour cent`}
-			preserveAspectRatio='none'
-		>
-			<line x1='0' x2='260' y1={y85} y2={y85} className='spark-threshold' />
-			<polyline points={pts} className='spark-line' />
-		</svg>
-	);
-}
+
 export function Toggle({
 	label,
 	checked,
