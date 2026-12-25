@@ -158,3 +158,29 @@ test('audit bundle : sections lourdes en lazy, Overview eager, aucun import stat
   assert.match(app, /role='status' aria-live='polite'/);
   assert.match(app, /Chargement de la section/);
 });
+
+test('audit Nice Monitoring : xterm seulement terminal ouvert, chunk Monitoring allege', () => {
+  const monitoring = src('sections/Monitoring.tsx');
+  // Aucun import statique des terminaux (donc aucun xterm) dans Monitoring.
+  assert.doesNotMatch(monitoring, /^import \{[^}]*\b(CorePty|PtyTerminal)\b[^}]*\} from/m);
+  assert.doesNotMatch(monitoring, /@xterm/);
+  // Chaque terminal est un chunk dynamique charge a sa premiere ouverture.
+  assert.match(monitoring, /const CorePty = lazy\(\(\) => import\("\.\.\/CorePty"\)/);
+  assert.match(monitoring, /const PtyTerminal = lazy\(\(\) => import\("\.\.\/PtyTerminal"\)/);
+  assert.match(monitoring, /<Suspense fallback=\{<TerminalFallback \/>\}>/);
+  assert.match(monitoring, /Chargement du terminal/);
+  // Defaut pty-core ouvert, relay monte seulement apres selection, puis conserve.
+  assert.match(monitoring, /useState<ReadonlySet<VmTab>>\(\(\) => new Set\(\["pty-core"\]\)\)/);
+  assert.match(monitoring, /opened\.has\("pty-core"\)/);
+  assert.match(monitoring, /opened\.has\("pty"\)/);
+  assert.match(monitoring, /setOpened/);
+  // iPhone lecture seule : aucun terminal monte, donc aucun chunk xterm demande.
+  assert.match(monitoring, /readOnly \? null : <VmConsole/);
+  // Le partage themes/touches ne tire ni l'autre terminal ni xterm en runtime.
+  const corePty = src('CorePty.tsx');
+  assert.doesNotMatch(corePty, /from "\.\/PtyTerminal"/);
+  assert.match(corePty, /from "\.\/pty-shared"/);
+  const shared = src('pty-shared.ts');
+  assert.doesNotMatch(shared, /^import \{(?! type)/m);
+  assert.match(shared, /import type \{ ITheme \} from "@xterm\/xterm"/);
+});

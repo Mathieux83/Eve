@@ -1,12 +1,23 @@
-import { useRef } from "react";
-import { useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Panel } from "../components";
 import { ToneBadge } from "../components";
-import { PtyTerminal } from "../PtyTerminal";
-import { CorePty } from "../CorePty";
 import { MonitoringCore } from "../CoreOverview";
 import type { Props } from "./shared";
+
+// xterm (le gros du chunk Monitoring) ne charge qu'à l'ouverture d'un
+// terminal : chaque shell est un chunk dynamique séparé, et la lecture
+// seule (iPhone) ne monte aucun terminal, donc ne demande aucun xterm.
+const CorePty = lazy(() => import("../CorePty").then((m) => ({ default: m.CorePty })));
+const PtyTerminal = lazy(() => import("../PtyTerminal").then((m) => ({ default: m.PtyTerminal })));
+
+function TerminalFallback() {
+	return (
+		<p className='muted' role='status' aria-live='polite'>
+			Chargement du terminal…
+		</p>
+	);
+}
 
 type VmTab = "pty-core" | "pty";
 const VM_TABS: { id: VmTab; label: string }[] = [
@@ -17,15 +28,17 @@ const VM_TABS: { id: VmTab; label: string }[] = [
 /**
  * Carte Monitoring VM (point 3.1) : shell PTY Eve Core en premier et par
  * défaut, shell PTY relay en fallback second. La console simulée du
- * template est supprimée : aucun résultat fictif. Les deux shells
- * restent montés (sessions préservées).
+ * template est supprimée : aucun résultat fictif. Chaque shell se monte
+ * à sa première ouverture puis reste monté (sessions préservées).
  */
 export function VmConsole({ theme }: { theme: "dark" | "light" }) {
 	const [tab, setTab] = useState<VmTab>("pty-core");
+	const [opened, setOpened] = useState<ReadonlySet<VmTab>>(() => new Set(["pty-core"]));
 	const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 	const selectTab = (index: number, focus = false) => {
 		const next = VM_TABS[(index + VM_TABS.length) % VM_TABS.length];
 		setTab(next.id);
+		setOpened((prev) => (prev.has(next.id) ? prev : new Set(prev).add(next.id)));
 		if (focus) tabRefs.current[VM_TABS.indexOf(next)]?.focus();
 	};
 	const onTabKey = (e: KeyboardEvent, index: number) => {
@@ -85,7 +98,11 @@ export function VmConsole({ theme }: { theme: "dark" | "light" }) {
 				aria-labelledby='vm-tab-pty-core'
 				hidden={tab !== "pty-core"}
 			>
-				<CorePty theme={theme} active={tab === "pty-core"} />
+				{opened.has("pty-core") ? (
+					<Suspense fallback={<TerminalFallback />}>
+						<CorePty theme={theme} active={tab === "pty-core"} />
+					</Suspense>
+				) : null}
 			</div>
 			<div
 				role='tabpanel'
@@ -93,7 +110,11 @@ export function VmConsole({ theme }: { theme: "dark" | "light" }) {
 				aria-labelledby='vm-tab-pty'
 				hidden={tab !== "pty"}
 			>
-				<PtyTerminal theme={theme} active={tab === "pty"} />
+				{opened.has("pty") ? (
+					<Suspense fallback={<TerminalFallback />}>
+						<PtyTerminal theme={theme} active={tab === "pty"} />
+					</Suspense>
+				) : null}
 			</div>
 		</Panel>
 	);

@@ -18,8 +18,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { ToneBadge } from "./components";
 import type { Tone } from "./components";
-import { ptyTermThemes, ptyTouchKeys } from "./PtyTerminal";
-import type { PtyTheme } from "./PtyTerminal";
+import { ptyTermThemes, ptyTouchKeys } from "./pty-shared";
+import type { PtyTheme } from "./pty-shared";
 import {
 	applyPtySnapshot,
 	clampPtyDims,
