@@ -5,6 +5,11 @@ use std::path::{Path, PathBuf};
 /// Allowlist par défaut resserrée aux pairs documentés (iPhone spec D8, VM, PC),
 /// en /32. Surchargeable par EVE_CORE_ALLOW si un pair change d'IP tailnet.
 pub const DEFAULT_ALLOW: &str = "100.120.96.104,100.81.239.8,100.108.146.3";
+/// Origines WebView/navigateur par défaut. `http://tauri.localhost` est
+/// l'origine réelle de la WebView2 Windows de l'exe Dashboard (prouvé
+/// 25/12/2026 : 403 sans elle, 101 avec) ; `tauri://localhost` couvre
+/// les autres plateformes Tauri.
+pub const DEFAULT_ORIGINS: &str = "tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:5173,http://127.0.0.1:5173,https://iwindows.tail542617.ts.net:2027";
 
 /// Refuse tout export shadow visant la production v5, sous tout nom :
 /// fichier status.json/status-source.json (partout), ou chemin sous les
@@ -164,9 +169,7 @@ impl Config {
             allow.push(Cidr::parse(part.trim())?);
         }
         let origins = get("EVE_CORE_ORIGINS")
-            .unwrap_or_else(|| {
-                "tauri://localhost,http://localhost:5173,http://127.0.0.1:5173,https://iwindows.tail542617.ts.net:2027".into()
-            })
+            .unwrap_or_else(|| DEFAULT_ORIGINS.into())
             .split(',')
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
@@ -291,5 +294,14 @@ mod tests {
         assert!(ok("100.108.146.3")); // PC
         assert!(!ok("100.99.0.1")); // autre pair tailnet : refusé par défaut
         assert!(!ok("192.168.1.10"));
+    }
+    #[test]
+    fn origines_defaut_incluent_webview2_windows() {
+        // Origine réelle de l'exe Dashboard sous Windows (WebView2) :
+        // sans elle, Core refuse l'upgrade WS en 403 (prouvé 25/12/2026).
+        let origins: Vec<&str> = DEFAULT_ORIGINS.split(',').collect();
+        assert!(origins.contains(&"http://tauri.localhost"));
+        assert!(origins.contains(&"tauri://localhost"));
+        assert!(!origins.contains(&"https://evil.example"));
     }
 }

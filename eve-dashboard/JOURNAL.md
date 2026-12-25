@@ -56,3 +56,34 @@ Production v5 / Eve Chat intactes, aucun merge/push/tag.
   (Liste Sous-Agents, lanceur/historique Eve Run, PTY token app, chat).
 - Exe portable régénéré non signé (9 522 688 octets) dans
   `eve\Eve Dashboard\`, backup daté de l'ancien exe à côté.
+## Fix liaisons Eve Core (25/12/2026, Jade ID 19)
+
+- Causes prouvées : Eve Core shadow mort (port 2027 fermé, dernier
+  événement 01:18, aucun crash Windows journalisé, lanceur sans
+  redirection de logs) ; exe sans aucune connexion Core en profil
+  WebView2 vierge (jeton uniquement en stockage local
+  `eve-core-token`/`VITE_EVE_CORE_TOKEN`, défaut `ws://127.0.0.1:2027`
+  clair alors que le shadow est en TLS) ; puis, provisionnement
+  corrigé, upgrade WS refusé 403 : l'origine réelle WebView2 Windows
+  `http://tauri.localhost` manquait dans les origines par défaut Core.
+- Correctifs : commande Tauri `core_config` (Rust lit
+  `dashboard-pc.token` : `EVE_CORE_TOKEN_FILE`, `EVE_CORE_DATA_DIR`,
+  `C:\ProgramData\Eve\core`, puis shadow sous le profil ; défaut
+  `wss://iwindows.tail542617.ts.net:2027/ws`, surcharge refusée hors
+  tailnet/loopback ; jeton mémoire frontend uniquement, jamais
+  journalisé/persisté, journal `core-config.log` sans valeur) ;
+  `DEFAULT_ORIGINS` Core inclut `http(s)://tauri.localhost` ;
+  indicateurs sidebar mesurés (CPU VM Core + fraîcheur, dernier pickup
+  Eve Run réel), plus aucun fictif codé en dur.
+- Relance shadow durable : superviseur
+  `eve/work/eve-core-shadow-supervisor.ps1` (adopte ou relance, logs,
+  backoff, fichier stop), lanceur mis à jour avec backups datés.
+  Pas de service Windows (plan étape 9), aucun schtasks, v5 intacte
+  et jamais fermée, aucun build .exe agent (agent VM Linux, Alba).
+- Preuves conditions réelles : exe portable rebuildé (backup daté),
+  profil WebView2 vierge (ancien sauvegardé), lancement minimisé via
+  Eve Run session 1, `core_config ok` x2, connexions WS Dashboard
+  établies vers 2027, health `subscribers=3` (agent VM + Dashboard),
+  61 identités, monitor PC et VM en direct non périmés, redémarrage
+  Core supervisé prouvé par arrêt contrôlé. Captures exe réel :
+  Emma. Aucun merge/push main/tag, aucune rotation de jeton.

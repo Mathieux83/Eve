@@ -3,14 +3,19 @@
 //! - `get_agents` : lecture seule du snapshot de statut réel de la v5 ;
 //! - PTY (1.3) : proxy Rust vers le relay local, token jamais exposé ;
 //! - Eve Run (1.4) : enqueue file-queue uniquement, executor v5 seul claim ;
-//! - Chat (1.4) : client WebSocket rôle `client`, token côté Rust.
+//! - Chat (1.4) : client WebSocket rôle `client`, token côté Rust ;
+//! - Core : `core_config` lit `dashboard-pc.token` côté Rust et renvoie
+//!   URL WSS tailnet + jeton au frontend (mémoire uniquement, les
+//!   clients WS Core vivent côté frontend ; profil vierge connecté).
 //!
-//! Aucun token n'est journalisé, retourné au frontend ou émis en événement.
+//! Aucun token n'est journalisé ou émis en événement ; seul le jeton
+//! Core transite en mémoire frontend, jamais persisté.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 mod chat;
+mod core;
 mod eve_run;
 mod pty;
 
@@ -221,6 +226,7 @@ pub fn run() {
         .manage(chat::ChatState::default())
         .invoke_handler(tauri::generate_handler![
             get_agents,
+            core::core_config,
             pty::pty_connect,
             pty::pty_write,
             pty::pty_resize,

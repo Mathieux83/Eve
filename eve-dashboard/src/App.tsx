@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MouseEvent, RefObject } from "react";
 import {
-	Activity,
 	Bot,
 	ClipboardList,
 	Gauge,
@@ -19,7 +18,6 @@ import {
 import {
 	agents as mockAgents,
 	commands,
-	gauges,
 	initialMessages,
 	plans,
 	runPlans,
@@ -36,6 +34,7 @@ import {
 	Plans,
 } from "./sections";
 import type { AgentFilter } from "./sections";
+import { SidebarStatus } from "./CoreOverview";
 
 type Variant = "continuite" | "mix" | "saas";
 type Theme = "dark" | "light";
@@ -418,14 +417,7 @@ export default function App() {
 					})}
 				</ul>
 				<div className='sidebar-foot'>
-					<p>
-						<span className='dot dot-success' aria-hidden='true' /> Eve Run{" "}
-						<span className='muted'>{isTauri() ? "prêt (executor v5)" : "prêt (fictif)"}</span>
-					</p>
-					<p>
-						<Activity size={14} aria-hidden='true' /> VM{" "}
-						<span className='muted'>CPU {gauges[0].value} % (fictif)</span>
-					</p>
+					<SidebarStatus />
 				</div>
 			</nav>
 			<div className='main-col'>

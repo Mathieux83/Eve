@@ -5,10 +5,11 @@
  * Lecture seule : aucune écriture depuis le dashboard ; sans jeton local,
  * état explicite (jamais de données inventées).
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Panel, ProgressBar, StatusBadge, ToneBadge } from "./components";
 import { consumeNavTarget, peekNavTarget, revealNavTarget } from "./lib/nav-target";
+import { loadCoreConfig, type CoreConfig } from "./lib/eve-core-config";
 import {
 	buildCoreTree,
 	coreAgentMetaLine,
@@ -19,20 +20,29 @@ import {
 	type CoreTreeNode,
 } from "./lib/eve-core-agents";
 
-export function coreConfig(): { url: string; clientId: string; token: string } {
-	const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
-	const stored = (key: string) => {
-		try {
-			return window.localStorage.getItem(key) ?? "";
-		} catch {
-			return "";
-		}
-	};
-	return {
-		url: stored("eve-core-url") || env.VITE_EVE_CORE_URL || "ws://127.0.0.1:2027/ws",
-		clientId: stored("eve-core-client-id") || env.VITE_EVE_CORE_CLIENT_ID || "dashboard-pc",
-		token: stored("eve-core-token") || env.VITE_EVE_CORE_TOKEN || "",
-	};
+/**
+ * Configuration Core provisionnée par Rust (`core_config`, fichier
+ * `dashboard-pc.token` lu côté Rust) : un profil WebView2 vierge se
+ * connecte sans injection dans le stockage local. Erreur de
+ * provisionnement = état honnête affiché, jamais de repli silencieux.
+ */
+export function useCoreConfig(): { config: CoreConfig | null; configError: string | null } {
+	const [config, setConfig] = useState<CoreConfig | null>(null);
+	const [configError, setConfigError] = useState<string | null>(null);
+	useEffect(() => {
+		let alive = true;
+		loadCoreConfig()
+			.then((loaded) => {
+				if (alive) setConfig(loaded);
+			})
+			.catch((error: unknown) => {
+				if (alive) setConfigError(String(error));
+			});
+		return () => {
+			alive = false;
+		};
+	}, []);
+	return { config, configError };
 }
 
 function statusBadge(card: CoreAgentCard) {
@@ -159,11 +169,10 @@ export function CoreAgents() {
 	const [view, setView] = useState<"pyramid" | "list">("pyramid");
 	const [highlight, setHighlight] = useState<string | null>(null);
 	const [expanded, setExpanded] = useState<Set<number>>(new Set());
-	const configRef = useRef(coreConfig());
-	const config = configRef.current;
+	const { config, configError } = useCoreConfig();
 
 	useEffect(() => {
-		if (!config.token) return;
+		if (!config?.token) return;
 		const connection = connectCoreAgents(config.url, config.clientId, config.token, 0, setState);
 		return () => connection.close();
 	}, [config]);
@@ -238,11 +247,19 @@ export function CoreAgents() {
 					: "."}
 				{state.tls ? ` TLS : ${state.tls}.` : ""}
 			</p>
-			{!config.token ? (
+			{configError ? (
+				<p className='muted' role='alert'>
+					Provisionnement Eve Core impossible : {configError}. Aucune carte inventée en
+					attendant ; la liste v5 ci-dessous reste la source de secours.
+				</p>
+			) : !config ? (
+				<p className='muted'>Provisionnement du jeton Eve Core par l'application…</p>
+			) : !config.token ? (
 				<p className='muted'>
-					Aucun jeton Core local : définissez <code>eve-core-token</code> dans le stockage
-					local de l'appareil (client <code>dashboard-pc</code>, scope <code>agents:read</code>),
-					puis rechargez. Aucune carte inventée en attendant.
+					Aucun jeton Core (mode dev navigateur) : définissez <code>eve-core-token</code> dans
+					le stockage local (client <code>dashboard-pc</code>, scope <code>agents:read</code>),
+					puis rechargez. Dans l'exe, le jeton est lu par Rust depuis
+					<code>dashboard-pc.token</code>. Aucune carte inventée en attendant.
 				</p>
 			) : state.lastError && !state.connected ? (
 				<p className='muted' role='alert'>

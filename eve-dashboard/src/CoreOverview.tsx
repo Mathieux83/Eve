@@ -6,10 +6,10 @@
  * physiques, enveloppe secondaire étiquetée). Push WSS uniquement, aucun
  * polling ; états offline/stale/vide honnêtes, aucune donnée inventée.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { EmptyState, Gauge, Panel, ProgressBar, StatusBadge, ToneBadge } from "./components";
 import type { Tone } from "./components";
-import { coreConfig } from "./CoreAgents";
+import { useCoreConfig } from "./CoreAgents";
 import { buildCoreTree, type CoreAgentCard, type CoreTreeNode } from "./lib/eve-core-agents";
 import {
 	connectCoreMonitor,
@@ -26,13 +26,18 @@ import { requestNavTarget } from "./lib/nav-target";
 
 type Go = (s: "agents" | "run" | "monitoring") => void;
 
-function useCoreMonitor(): { state: CoreMonitorState; hasToken: boolean; now: number } {
+function useCoreMonitor(): {
+	state: CoreMonitorState;
+	hasToken: boolean;
+	configError: string | null;
+	provisioning: boolean;
+	now: number;
+} {
 	const [state, setState] = useState<CoreMonitorState>(initialCoreMonitorState);
 	const [now, setNow] = useState(() => Date.now());
-	const configRef = useRef(coreConfig());
-	const config = configRef.current;
+	const { config, configError } = useCoreConfig();
 	useEffect(() => {
-		if (!config.token) return;
+		if (!config?.token) return;
 		const connection = connectCoreMonitor(config.url, config.clientId, config.token, setState);
 		return () => connection.close();
 	}, [config]);
@@ -41,7 +46,13 @@ function useCoreMonitor(): { state: CoreMonitorState; hasToken: boolean; now: nu
 		const timer = window.setInterval(() => setNow(Date.now()), 5000);
 		return () => window.clearInterval(timer);
 	}, []);
-	return { state, hasToken: Boolean(config.token), now };
+	return {
+		state,
+		hasToken: Boolean(config?.token),
+		configError,
+		provisioning: config === null && configError === null,
+		now,
+	};
 }
 
 const fmtBytes = (bytes: number | null): string => {
@@ -102,13 +113,35 @@ function FreshnessBadge({
 	);
 }
 
-function CoreOfflineNote({ hasToken, state }: { hasToken: boolean; state: CoreMonitorState }) {
+function CoreOfflineNote({
+	hasToken,
+	configError,
+	provisioning,
+	state,
+}: {
+	hasToken: boolean;
+	configError: string | null;
+	provisioning: boolean;
+	state: CoreMonitorState;
+}) {
+	if (configError) {
+		return (
+			<p className='muted' role='alert'>
+				Provisionnement Eve Core impossible : {configError}. Aucune donnée inventée en
+				attendant.
+			</p>
+		);
+	}
+	if (provisioning) {
+		return <p className='muted'>Provisionnement du jeton Eve Core par l'application…</p>;
+	}
 	if (!hasToken) {
 		return (
 			<p className='muted'>
-				Aucun jeton Core local : définissez <code>eve-core-token</code> dans le stockage local
-				de l'appareil (client <code>dashboard-pc</code>, scopes <code>agents:read</code> +{" "}
-				<code>monitor:read</code>), puis rechargez. Aucune donnée inventée en attendant.
+				Aucun jeton Core (mode dev navigateur) : définissez <code>eve-core-token</code> dans le
+				stockage local (client <code>dashboard-pc</code>, scopes <code>agents:read</code> +{" "}
+				<code>monitor:read</code>), puis rechargez. Dans l'exe, le jeton est lu par Rust
+				depuis <code>dashboard-pc.token</code>. Aucune donnée inventée en attendant.
 			</p>
 		);
 	}
@@ -129,9 +162,11 @@ const flattenTree = (node: CoreTreeNode): CoreAgentCard[] => [
 	...node.children.flatMap(flattenTree),
 ];
 
-function AgentMiniCards({ state, hasToken, query, go }: {
+function AgentMiniCards({ state, hasToken, configError, provisioning, query, go }: {
 	state: CoreMonitorState;
 	hasToken: boolean;
+	configError: string | null;
+	provisioning: boolean;
 	query: string;
 	go: Go;
 }) {
@@ -153,7 +188,7 @@ function AgentMiniCards({ state, hasToken, query, go }: {
 				</button>
 			}
 		>
-			<CoreOfflineNote hasToken={hasToken} state={state} />
+			<CoreOfflineNote hasToken={hasToken} configError={configError} provisioning={provisioning} state={state} />
 			{shown.length ? (
 				<ul className='rows'>
 					{shown.map((root) => {
@@ -325,9 +360,11 @@ function RunMiniCards({ query, go }: { query: string; go: Go }) {
 	);
 }
 
-function MonitorSummary({ state, hasToken, now, go }: {
+function MonitorSummary({ state, hasToken, configError, provisioning, now, go }: {
 	state: CoreMonitorState;
 	hasToken: boolean;
+	configError: string | null;
+	provisioning: boolean;
 	now: number;
 	go: Go;
 }) {
@@ -341,7 +378,7 @@ function MonitorSummary({ state, hasToken, now, go }: {
 				</button>
 			}
 		>
-			<CoreOfflineNote hasToken={hasToken} state={state} />
+			<CoreOfflineNote hasToken={hasToken} configError={configError} provisioning={provisioning} state={state} />
 			<div className='monitor-summary-grid'>
 				<button
 					type='button'
@@ -393,14 +430,14 @@ function MonitorSummary({ state, hasToken, now, go }: {
 
 /** Blocs réels de la Vue d'ensemble (agents Core, Eve Run v5, monitoring). */
 export function OverviewCore({ query, go }: { query: string; go: Go }) {
-	const { state, hasToken, now } = useCoreMonitor();
+	const { state, hasToken, configError, provisioning, now } = useCoreMonitor();
 	return (
 		<>
 			<div className='grid-2'>
-				<AgentMiniCards state={state} hasToken={hasToken} query={query} go={go} />
+				<AgentMiniCards state={state} hasToken={hasToken} configError={configError} provisioning={provisioning} query={query} go={go} />
 				<RunMiniCards query={query} go={go} />
 			</div>
-			<MonitorSummary state={state} hasToken={hasToken} now={now} go={go} />
+			<MonitorSummary state={state} hasToken={hasToken} configError={configError} provisioning={provisioning} now={now} go={go} />
 		</>
 	);
 }
@@ -475,9 +512,11 @@ function DiskRows({ disks }: { disks: PcSnapshot["disks"] }) {
 	);
 }
 
-function VmPanel({ state, hasToken, now }: {
+function VmPanel({ state, hasToken, configError, provisioning, now }: {
 	state: CoreMonitorState;
 	hasToken: boolean;
+	configError: string | null;
+	provisioning: boolean;
 	now: number;
 }) {
 	const vm = state.vm;
@@ -486,7 +525,7 @@ function VmPanel({ state, hasToken, now }: {
 			title='VM Eve - ressources réelles (Eve Core)'
 			action={<FreshnessBadge snapshot={vm} connected={state.connected} now={now} />}
 		>
-			<CoreOfflineNote hasToken={hasToken} state={state} />
+			<CoreOfflineNote hasToken={hasToken} configError={configError} provisioning={provisioning} state={state} />
 			{!vm ? (
 				hasToken && (
 					<p className='muted'>
@@ -643,7 +682,7 @@ function PcPanel({ state, hasToken, now }: {
 
 /** Section Monitoring branchée réel (remplace les jauges fictives du template). */
 export function MonitoringCore({ query, setQuery }: { query: string; setQuery: (q: string) => void }) {
-	const { state, hasToken, now } = useCoreMonitor();
+	const { state, hasToken, configError, provisioning, now } = useCoreMonitor();
 	const q = query.trim().toLowerCase();
 	const matches = !q || "monitoring pc vm cpu ram disque swap psi gpu balloon".includes(q);
 	if (!matches) {
@@ -659,8 +698,79 @@ export function MonitoringCore({ query, setQuery }: { query: string; setQuery: (
 	}
 	return (
 		<>
-			<VmPanel state={state} hasToken={hasToken} now={now} />
+			<VmPanel state={state} hasToken={hasToken} configError={configError} provisioning={provisioning} now={now} />
 			<PcPanel state={state} hasToken={hasToken} now={now} />
+		</>
+	);
+}
+
+/**
+ * Indicateurs sidebar mesurés (fix 25/12/2026 : plus aucun fictif codé
+ * en dur). VM : CPU du snapshot monitor Core + fraîcheur. Eve Run :
+ * dernier pickup mesuré dans l'historique réel de la file (executor
+ * v5), relu toutes les 15 s ; file illisible ou dev navigateur =
+ * libellé honnête, jamais « prêt » affirmé sans mesure.
+ */
+export function SidebarStatus() {
+	const { state, configError, provisioning, now } = useCoreMonitor();
+	const [runLabel, setRunLabel] = useState<string>(
+		isTauri() ? "mesure du dernier pickup…" : "fictif (dev navigateur)",
+	);
+	useEffect(() => {
+		if (!isTauri()) return;
+		let alive = true;
+		const read = () => {
+			eveClient
+				.eveRunHistory(5)
+				.then((entries) => {
+					if (!alive) return;
+					const pending = entries.filter((e) => e.state === "pending").length;
+					const lastPickup = entries.find((e) => e.pickup_ms !== null)?.pickup_ms;
+					setRunLabel(
+						pending > 0
+							? `${pending} en attente (executor v5)`
+							: lastPickup !== undefined && lastPickup !== null
+								? `dernier pickup ${Math.round(lastPickup)} ms (executor v5)`
+								: "file lue, aucun pickup mesuré",
+					);
+				})
+				.catch(() => {
+					if (alive) setRunLabel("file Eve Run illisible");
+				});
+		};
+		read();
+		const timer = window.setInterval(read, 15000);
+		return () => {
+			alive = false;
+			window.clearInterval(timer);
+		};
+	}, []);
+	const vm = state.vm;
+	const vmLabel = configError
+		? "Core non provisionné"
+		: provisioning
+			? "provisionnement Core…"
+			: !state.connected
+				? "Core déconnecté"
+				: vm?.cpuPct === null || vm?.cpuPct === undefined
+					? "CPU — (aucune mesure VM)"
+					: `CPU ${fmtPct(vm.cpuPct)} (Core, ${fmtAge(vm.collectedAt, now)}${vm.stale ? ", périmé" : ""})`;
+	return (
+		<>
+			<p>
+				<span
+					className={`dot ${runLabel.includes("illisible") ? "dot-warning" : "dot-success"}`}
+					aria-hidden='true'
+				/>{" "}
+				Eve Run <span className='muted'>{runLabel}</span>
+			</p>
+			<p>
+				<span
+					className={`dot ${state.connected && vm && !vm.stale ? "dot-success" : "dot-warning"}`}
+					aria-hidden='true'
+				/>{" "}
+				VM <span className='muted'>{vmLabel}</span>
+			</p>
 		</>
 	);
 }

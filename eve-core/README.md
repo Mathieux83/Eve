@@ -59,8 +59,23 @@ eve-core
 ```
 
 Lanceur détaché (fenêtre minimisée, survit à la session SSH) :
-`eve/work/eve-core-tls-launch.ps1`. Health : `tls="tls"`,
+`eve/work/eve-core-tls-launch.ps1`, qui démarre le superviseur shadow
+`eve/work/eve-core-shadow-supervisor.ps1` (25/12/2026, fix liaisons) :
+il adopte un Eve Core déjà en écoute sur 2027 sans l'interrompre, le
+relance en TLS avec logs append (`supervisor.log`,
+`core-supervised.log` dans les données shadow) s'il meurt, backoff
+borné. Périmètre shadow uniquement : pas un service Windows (plan
+étape 9), aucun schtasks. Arrêt propre : créer
+`eve-core-shadow-data/supervisor.stop`, arrêter Eve Core et le
+superviseur ; rollback = v5 intacte. Health : `tls="tls"`,
 `write_policy="tls_authenticated"`.
+
+Origines par défaut (`DEFAULT_ORIGINS`, surcharge `EVE_CORE_ORIGINS`) :
+`tauri://localhost`, `http://tauri.localhost` et
+`https://tauri.localhost` (origine réelle de la WebView2 Windows de
+l'exe Dashboard — sans elle, upgrade WS refusé 403, prouvé
+25/12/2026), dev Vite `localhost:5173`/`127.0.0.1:5173`, nom tailnet
+HTTPS. Toute autre origine refusée.
 
 Scopes (spec §8) : `agent-vm` = `agents:read,agents:write` (écriture tailnet
 authentifiée HTTPS/WSS), `dashboard-pc` = `agents:read,plans:read`,
