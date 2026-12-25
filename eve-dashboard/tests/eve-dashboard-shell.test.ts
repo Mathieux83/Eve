@@ -135,3 +135,26 @@ test('6.x Residus template : sidebar sans Template, Eve Run sans presets test, c
   const run = src('CoreRun.tsx');
   assert.doesNotMatch(run, /PRESETS|vm-presets|echo-shadow/);
 });
+
+test('audit bundle : sections lourdes en lazy, Overview eager, aucun import statique xterm via App', () => {
+  const app = src('App.tsx');
+  // Landing eager, import direct (pas le barrel qui tirait toutes les sections).
+  assert.match(app, /import \{ Overview \} from "\.\/sections\/Overview"/);
+  assert.doesNotMatch(app, /from "\.\/sections"/);
+  // Sections non landing + chat Core : chunks separes charges a la demande.
+  for (const [name, path] of [
+    ['Agents', './sections/Agents'],
+    ['EveRun', './sections/EveRun'],
+    ['Monitoring', './sections/Monitoring'],
+    ['PanelSection', './sections/PanelSection'],
+    ['Plans', './CorePlans'],
+    ['CoreChat', './CoreChat'],
+  ]) {
+    assert.match(app, new RegExp(`const ${name} = lazy\\(\\(\\) => import\\("${path.replaceAll('/', '\\/')}"\\)`), `${name} lazy`);
+    assert.doesNotMatch(app, new RegExp(`^import \\{[^}]*\\b${name}\\b[^}]*\\} from`, 'm'), `${name} pas statique`);
+  }
+  // Fallback accessible pendant le chargement d'un chunk (iPhone/desktop).
+  assert.match(app, /<Suspense fallback=\{<SectionFallback \/>\}>/);
+  assert.match(app, /role='status' aria-live='polite'/);
+  assert.match(app, /Chargement de la section/);
+});

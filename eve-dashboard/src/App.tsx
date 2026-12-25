@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import {
 	Bot,
@@ -19,16 +19,8 @@ import { initialMessages, plans as fallbackPlans } from "./data";
 import type { ChatMessage, SectionId } from "./data";
 import { eveClient, isTauri, mapChatMessage } from "./lib/eve-client";
 import type { ChatEvent } from "./lib/eve-client";
-import {
-	Agents,
-	EveRun,
-	Monitoring,
-	Overview,
-	PanelSection,
-} from "./sections";
-import { Plans } from "./CorePlans";
+import { Overview } from "./sections/Overview";
 import { forgetIphoneToken, IPHONE_UNAUTHORIZED_EVENT, isIphoneMode, normalizeIphoneTokenInput, storeIphoneToken, storedIphoneToken } from "./lib/iphone-mode";
-import { CoreChat } from "./CoreChat";
 import { SidebarStatus } from "./CoreOverview";
 import {
 	blockedCoreAgents,
@@ -53,6 +45,25 @@ import {
 	type CorePlanNode,
 	type CorePlansState,
 } from "./lib/eve-core-plans";
+
+// Audit bundle : seule la Vue d'ensemble (landing) est eager. Les autres
+// sections et le chat Core sont des chunks charges a la demande : xterm
+// (Monitoring) et les libs de section ne pesent plus sur le premier rendu,
+// iPhone comme desktop. Aucun prefetch : chunks locaux/LAN, fallback ci-dessous.
+const Agents = lazy(() => import("./sections/Agents").then((m) => ({ default: m.Agents })));
+const EveRun = lazy(() => import("./sections/EveRun").then((m) => ({ default: m.EveRun })));
+const Monitoring = lazy(() => import("./sections/Monitoring").then((m) => ({ default: m.Monitoring })));
+const PanelSection = lazy(() => import("./sections/PanelSection").then((m) => ({ default: m.PanelSection })));
+const Plans = lazy(() => import("./CorePlans").then((m) => ({ default: m.Plans })));
+const CoreChat = lazy(() => import("./CoreChat").then((m) => ({ default: m.CoreChat })));
+
+function SectionFallback() {
+	return (
+		<div className='stack' role='status' aria-live='polite'>
+			<p className='muted'>Chargement de la section…</p>
+		</div>
+	);
+}
 
 type Theme = "dark" | "light";
 const fallbackActiveRootPlans = fallbackPlans.filter(
@@ -629,13 +640,15 @@ export default function App() {
 					)}
 				</header>
 				<main id='contenu' className='content' tabIndex={-1}>
-					{section === "overview" && <Overview {...props} />}
-					{section === "agents" && <Agents {...props} />}
-					{section === "run" && <EveRun {...props} />}
-					{section === "monitoring" && <Monitoring {...props} />}
-					{section === "plans" && <Plans />}
-					{section === "chat" && <div className="stack iphone-chat-section"><CoreChat iphone /></div>}
-					{section === "panel" && <PanelSection {...props} />}
+					<Suspense fallback={<SectionFallback />}>
+						{section === "overview" && <Overview {...props} />}
+						{section === "agents" && <Agents {...props} />}
+						{section === "run" && <EveRun {...props} />}
+						{section === "monitoring" && <Monitoring {...props} />}
+						{section === "plans" && <Plans />}
+						{section === "chat" && <div className="stack iphone-chat-section"><CoreChat iphone /></div>}
+						{section === "panel" && <PanelSection {...props} />}
+					</Suspense>
 				</main>
 			</div>
 			{chatOpen && !iphone && (
@@ -719,7 +732,7 @@ function Chat({ messages, setMessages, onClose, asideRef, detail, presence, eveT
 			<button type="button" role="tab" aria-selected={chatTab === 'v5'} className={`chat-tab${chatTab === 'v5' ? ' active' : ''}`} onClick={() => setChatTab('v5')} data-testid="chat-tab-v5">v5 prod</button>
 			<button type="button" role="tab" aria-selected={chatTab === 'core'} className={`chat-tab${chatTab === 'core' ? ' active' : ''}`} onClick={() => setChatTab('core')} data-testid="chat-tab-core">Core shadow</button>
 		</div>
-		{chatTab === 'core' ? <CoreChat /> : <>
+		{chatTab === 'core' ? <Suspense fallback={<SectionFallback />}><CoreChat /></Suspense> : <>
 		<div className="chat-list" role="log" aria-live="polite" aria-label="Messages du chat" ref={listRef}>{messages.map(m => <div key={m.id} className={`msg msg-${m.author === 'Eve' ? 'eve' : 'user'}`}>
 			<p className="msg-meta"><strong>{m.author}</strong> <span className="muted num">{m.time}</span>{m.pending ? <span className="muted small"> · envoi…</span> : null}{m.failed ? <span className="muted small"> · échec d'envoi (non renvoyé automatiquement)</span> : null}</p><p>{m.text}</p></div>)}
 			{eveTyping && <p className="muted small" role="status">Eve écrit…</p>}
