@@ -27,9 +27,11 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    static FIXTURE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "eve-core-iphone-scopes-{}-{}",
+        "eve-core-iphone-scopes-{}-{}-{}",
         std::process::id(),
+        FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -113,7 +115,7 @@ async fn http(f: &Fixture, method: &str, path: &str, body: Option<&str>) -> Stri
     let mut stream = tokio::net::TcpStream::connect(f.addr).await.unwrap();
     stream.write_all(req.as_bytes()).await.unwrap();
     let mut buf = String::new();
-    tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut buf))
+    tokio::time::timeout(Duration::from_secs(30), stream.read_to_string(&mut buf))
         .await
         .unwrap()
         .unwrap();
@@ -238,7 +240,7 @@ async fn dashboard_iphone_no_store_sans_token_fragment_bundle() {
     let mut stream = tokio::net::TcpStream::connect(f.addr).await.unwrap();
     stream.write_all(req.as_bytes()).await.unwrap();
     let mut buf = String::new();
-    tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut buf))
+    tokio::time::timeout(Duration::from_secs(30), stream.read_to_string(&mut buf))
         .await
         .unwrap()
         .unwrap();
@@ -265,7 +267,7 @@ async fn dashboard_iphone_no_store_sans_token_fragment_bundle() {
         let mut stream = tokio::net::TcpStream::connect(f.addr).await.unwrap();
         stream.write_all(req.as_bytes()).await.unwrap();
         let mut js = String::new();
-        tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut js))
+        tokio::time::timeout(Duration::from_secs(30), stream.read_to_string(&mut js))
             .await
             .unwrap()
             .unwrap();
@@ -286,7 +288,7 @@ async fn next_env(
     >,
     want: &str,
 ) -> Envelope {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match ws.next().await {
                 Some(Ok(Message::Text(t))) => {

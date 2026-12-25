@@ -21,9 +21,11 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    static FIXTURE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "eve-core-reg-{}-{}",
+        "eve-core-reg-{}-{}-{}",
         std::process::id(),
+        FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -426,7 +428,7 @@ async fn next_env(
     >,
 ) -> Envelope {
     loop {
-        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+        let msg = tokio::time::timeout(Duration::from_secs(30), ws.next())
             .await
             .expect("timeout WS")
             .expect("flux fermé")

@@ -1372,9 +1372,11 @@ mod tests {
         "127.0.0.1:40000".parse().unwrap()
     }
     fn executor() -> (RunExecutor, PathBuf) {
+        static FIXTURE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "eve-core-run-{}-{}",
+            "eve-core-run-{}-{}-{}",
             std::process::id(),
+            FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

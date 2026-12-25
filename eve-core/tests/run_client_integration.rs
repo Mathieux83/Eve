@@ -19,9 +19,11 @@ fn echo_cmd(text: &str) -> String {
 
 #[tokio::test]
 async fn client_core_isole_puis_rollback_v5_temp() {
+    static FIXTURE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "eve-core-run-client-it-{}-{}",
+        "eve-core-run-client-it-{}-{}-{}",
         std::process::id(),
+        FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
