@@ -30,6 +30,7 @@ import {
 } from "./lib/eve-core-monitor";
 import { publishCorePlansState } from "./lib/eve-core-plans";
 import { publishCoreChatState } from "./lib/eve-core-chat";
+import { publishCorePanelState } from "./lib/eve-core-panel";
 import { eveClient, formatPickup, isTauri, type EveRunHistoryEntry } from "./lib/eve-client";
 import { requestNavTarget } from "./lib/nav-target";
 
@@ -65,6 +66,11 @@ function useCoreMonitor(): {
 	useEffect(() => {
 		publishCoreChatState(state.chat);
 	}, [state.chat]);
+	// Panneau Eve shadow (étape 6) : même connexion, état publié pour la
+	// section Panneau Eve. Zéro polling, write-queue v5 fallback intacte.
+	useEffect(() => {
+		publishCorePanelState(state.panel);
+	}, [state.panel]);
 	// Horloge d'affichage de la fraîcheur uniquement (aucune requête réseau).
 	useEffect(() => {
 		const timer = window.setInterval(() => setNow(Date.now()), 5000);

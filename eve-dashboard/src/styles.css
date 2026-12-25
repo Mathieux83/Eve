@@ -2084,3 +2084,28 @@ ul {
 	padding: 2px 8px;
 	font-size: 13px;
 }
+
+/* Panneau Eve Core shadow (étape 6) : badges, éditeur, diff avant écriture. */
+.core-panel-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.core-panel-editor {
+  width: 100%; box-sizing: border-box; resize: vertical;
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: var(--radius-control); padding: 10px 12px;
+  color: var(--text); font-size: 13px; line-height: 1.5;
+}
+.core-panel-editor:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.core-panel-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.core-panel-diff {
+  border: 1px solid var(--border); border-radius: var(--radius-control);
+  overflow: auto; max-height: 420px; font-size: 12.5px; line-height: 1.45;
+  background: var(--bg);
+}
+.core-panel-diff-row { display: flex; gap: 8px; padding: 1px 10px; white-space: pre-wrap; word-break: break-word; }
+.core-panel-diff-sign { flex: 0 0 12px; text-align: center; font-weight: 700; }
+.core-panel-diff-add { background: color-mix(in srgb, var(--success) var(--badge-alpha), transparent); }
+.core-panel-diff-del { background: color-mix(in srgb, var(--error) var(--badge-alpha), transparent); }
+.core-panel-diff-ctx { color: var(--text-muted); }
+.core-panel-diff-gap { color: var(--text-muted); font-style: italic; justify-content: center; }
+@media (prefers-reduced-motion: reduce) {
+  .core-panel-editor, .core-panel-diff { transition: none; }
+}

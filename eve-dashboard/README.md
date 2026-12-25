@@ -162,3 +162,25 @@ Branchements restants, un par un, derrière le seam `eve-client.ts` :
   libres+active, recherche nom/ID/famille/spécialité/tags/skills/accents,
   store), `npm test` + `npm run build` verts sur le PC, exe portable
   reconstruit et validé minimisé sur profil vierge connecté à Core.
+
+## Panneau Eve Core shadow (étape 6, 25 déc. 2026, Jade ID19)
+
+- Section « Panneau Eve » branchée Eve Core shadow (backend Sara
+  e678bc5) : canal WSS `panel` ajouté à la connexion monitor existante
+  (snapshot allowlist + agent_online, événements file_changed /
+  write_conflict métadonnées seules), API `GET/PUT
+  /api/v1/panel/files/{path_key}` pour liste (hash/taille), lecture et
+  écriture CAS des 7 fichiers exacts. Aucune connexion en plus, aucun
+  polling, jeton en mémoire seulement.
+- Garde-fous UI : diff ligne à ligne montré avant toute écriture,
+  confirmation explicite séparée, base_sha256 + If-Match, conflit 409 =
+  recharge du contenu actuel + diff avec brouillon conservé (rebase ou
+  abandon explicites), backup .bak daté et journal eve-file-writes.jsonl
+  retournés à l'écran, UTF-8 explicite, état offline/agent hors ligne
+  honnête avec écriture désactivée, write-queue v5 étiquetée
+  « fallback conservé » (retrait seulement après preuve + go Mathieux).
+  Réglages/skills/outils du template restent étiquetés fictifs.
+- Validation sans écriture réelle de configuration : tests TS
+  (reducer, diff, API mockée liste/lecture/écriture CAS/409/503),
+  build, exe réel minimisé profil vierge CDP (lecture des 7 fichiers,
+  conflit simulé par base CAS faussée = 409, rien écrit).

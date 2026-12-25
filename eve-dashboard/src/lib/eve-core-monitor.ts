@@ -1,7 +1,7 @@
 /**
  * Client push Eve Core monitoring (étape 3, point 3.3) : canal WSS
  * "monitor" (events monitor.pc_snapshot / monitor.vm_snapshot), abonnement
- * sys + agents + monitor + plans + chat en une connexion, reducer pur testé, zéro polling.
+ * sys + agents + monitor + plans + chat + panel en une connexion, reducer pur testé, zéro polling.
  * Les cartes agents sont déléguées au reducer registre existant : la Vue
  * d'ensemble et le Monitoring lisent la même source que Sous-Agents.
  * Payloads normalisés de façon tolérante (variantes de noms de champs des
@@ -29,6 +29,12 @@ import {
   registerCoreChatTransport,
   type CoreChatState,
 } from './eve-core-chat.ts';
+import {
+  initialCorePanelState,
+  reduceCorePanel,
+  registerCorePanelTransport,
+  type CorePanelState,
+} from './eve-core-panel.ts';
 
 
 export interface MonitorDisk {
@@ -87,6 +93,7 @@ export interface CoreMonitorState {
   agents: CoreAgentsState;
   plans: CorePlansState;
   chat: CoreChatState;
+  panel: CorePanelState;
   lastError: string | null;
 }
 
@@ -98,6 +105,7 @@ export const initialCoreMonitorState: CoreMonitorState = {
   agents: initialCoreAgentsState,
   plans: initialCorePlansState,
   chat: initialCoreChatState,
+  panel: initialCorePanelState,
   lastError: null,
 };
 
@@ -284,6 +292,7 @@ export function reduceCoreMonitor(state: CoreMonitorState, env: CoreEnvelope): C
   const agents = reduceCoreAgents(state.agents, env);
   const plans = reduceCorePlans(state.plans, env);
   const chat = reduceCoreChat(state.chat, env);
+  const panel = reduceCorePanel(state.panel, env);
   switch (env.type) {
     case 'sys.welcome':
       return {
@@ -291,30 +300,32 @@ export function reduceCoreMonitor(state: CoreMonitorState, env: CoreEnvelope): C
         agents,
         plans,
         chat,
+        panel,
         connected: true,
         seqHead: typeof env.payload.seq_head === 'number' ? env.payload.seq_head : seq,
         lastError: null,
       };
     case 'monitor.pc_snapshot':
-      return { ...state, agents, plans, chat, seqHead: seq, pc: parsePc(env) };
+      return { ...state, agents, plans, chat, panel, seqHead: seq, pc: parsePc(env) };
     case 'monitor.vm_snapshot':
-      return { ...state, agents, plans, chat, seqHead: seq, vm: parseVm(env) };
+      return { ...state, agents, plans, chat, panel, seqHead: seq, vm: parseVm(env) };
     case 'sys.resync_required':
-      return { ...state, agents, plans, chat, lastError: 'resync_required : snapshot demandé à Core' };
+      return { ...state, agents, plans, chat, panel, lastError: 'resync_required : snapshot demandé à Core' };
     case 'sys.slow_consumer':
-      return { ...state, agents, plans, chat, connected: false, lastError: 'slow_consumer : reconnexion + resync' };
+      return { ...state, agents, plans, chat, panel, connected: false, lastError: 'slow_consumer : reconnexion + resync' };
     case 'sys.error': {
       const code = typeof env.payload.code === 'string' ? env.payload.code : 'internal';
       const details = env.payload.details as Record<string, unknown> | undefined;
       const required = typeof details?.required_scope === 'string' ? details.required_scope : null;
       if (required === 'plans:read' || required === 'plans:write'
-        || required === 'chat:read' || required === 'chat:write') {
-        return { ...state, agents, plans, chat };
+        || required === 'chat:read' || required === 'chat:write'
+        || required === 'panel:read' || required === 'panel:write') {
+        return { ...state, agents, plans, chat, panel };
       }
-      return { ...state, agents, plans, chat, lastError: code };
+      return { ...state, agents, plans, chat, panel, lastError: code };
     }
     default:
-      return { ...state, agents, plans, chat, seqHead: seq };
+      return { ...state, agents, plans, chat, panel, seqHead: seq };
   }
 }
 
@@ -333,7 +344,7 @@ export function buildMonitorHello(clientId: string, token: string, lastSeq: numb
       client_kind: 'dashboard-pc',
       last_seq: lastSeq,
       token,
-      channels: ['sys', 'agents', 'monitor', 'plans', 'chat'],
+      channels: ['sys', 'agents', 'monitor', 'plans', 'chat', 'panel'],
     },
   };
 }
@@ -360,6 +371,12 @@ export function connectCoreMonitor(
   let retryTimer: number | undefined;
   // Transport Chat shadow (étape 5) : envoi de commandes sur ce WSS +
   // API pièces jointes/pagination. Jeton en mémoire, jamais stocké.
+  // Transport Panneau shadow (étape 6) : API fichiers sur la même base
+  // HTTPS, jeton en mémoire seulement, jamais stocké.
+  const unregisterPanelTransport = registerCorePanelTransport({
+    apiBase: apiBaseFromWsUrl(url),
+    token,
+  });
   const unregisterChatTransport = registerCoreChatTransport({
     clientId,
     apiBase: apiBaseFromWsUrl(url),
@@ -385,6 +402,7 @@ export function connectCoreMonitor(
     send('sys.resync', { channel: 'agents', since_seq: 0 });
     send('sys.resync', { channel: 'plans', since_seq: 0 });
     send('sys.resync', { channel: 'chat', since_seq: 0 });
+    send('sys.resync', { channel: 'panel', since_seq: 0 });
   };
 
   const connect = () => {
@@ -413,6 +431,7 @@ export function connectCoreMonitor(
         agents: { ...state.agents, connected: false },
         plans: { ...state.plans, connected: false },
         chat: { ...state.chat, connected: false },
+        panel: { ...state.panel, connected: false },
       };
       onState(state);
       if (!closed) {
@@ -431,6 +450,7 @@ export function connectCoreMonitor(
     close: () => {
       closed = true;
       unregisterChatTransport();
+      unregisterPanelTransport();
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       ws?.close();
     },

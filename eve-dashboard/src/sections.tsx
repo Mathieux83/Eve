@@ -12,8 +12,6 @@ import {
 import {
 	agentPlans,
 	commands,
-	configEntries,
-	configFiles,
 
 	lanes,
 
@@ -47,6 +45,7 @@ import {
 import type { Tone } from "./components";
 import { PtyTerminal } from "./PtyTerminal";
 import { CoreAgents } from "./CoreAgents";
+import { CorePanel } from "./CorePanel";
 import { MonitoringCore, OverviewCore } from "./CoreOverview";
 import {
 	consumeNavTarget,
@@ -1716,7 +1715,6 @@ export function PanelSection({
 	setChatPref,
 }: Props) {
 	const entries: [string, string][] = [
-		...configEntries,
 		[
 			"Chat ouvert au démarrage",
 			chatPref
@@ -1727,14 +1725,12 @@ export function PanelSection({
 		["Alertes de blocage", alerts ? "Activées" : "Désactivées"],
 	];
 	const shownEntries = entries.filter(([k, v]) => match(query, k, v));
-	const shownFiles = configFiles.filter((f) => match(query, f));
 	const shownSkills = skills.filter((s) =>
 		match(query, s.name, s.detail, s.status),
 	);
 	const shownTools = tools.filter((t) => match(query, t.name, t.version));
 	const nothing =
 		!shownEntries.length &&
-		!shownFiles.length &&
 		!shownSkills.length &&
 		!shownTools.length;
 	const skillTone = (status: string): Tone =>
@@ -1743,9 +1739,10 @@ export function PanelSection({
 		<div className='stack'>
 			<p className='alert alert-info'>
 				{isTauri()
-					? "Panneau en lecture seule : valeurs fictives du template, aucun fichier de configuration lu ni modifié. Sous-Agents (Liste), Eve Run (lanceur) et chat sont réels ; pyramides fictives étiquetées."
-					: "Template en lecture seule : valeurs fictives, aucun fichier réel lu ni modifié. Les réglages ci-dessous agissent sur l’interface du template."}
+					? "Panneau Eve branché Eve Core shadow (étape 6) : les 7 fichiers de configuration ci-dessous sont réels (agent VM, diff + confirmation avant écriture, write-queue v5 fallback conservée). Réglages, skills et outils restent des valeurs du template, étiquetées fictives."
+					: "Template navigateur : le panneau Core shadow ci-dessous tente la connexion réelle ; réglages, skills et outils sont fictifs."}
 			</p>
+			<CorePanel query={query} toast={toast} />
 			{nothing && (
 				<Panel title='Panneau Eve'>
 					<EmptyState
@@ -1756,7 +1753,7 @@ export function PanelSection({
 				</Panel>
 			)}
 			<div className='grid-2'>
-				<Panel title='Configuration (lecture)'>
+				<Panel title='Réglages interface (template)'>
 					{shownEntries.length ? (
 						<dl className='kv'>
 							{shownEntries.map(([k, v]) => (
@@ -1768,33 +1765,12 @@ export function PanelSection({
 						</dl>
 					) : (
 						<p className='muted'>
-							Aucune entrée de configuration ne correspond.
+							Aucune entrée ne correspond.
 						</p>
-					)}
-					<h3>Fichiers de configuration</h3>
-					{shownFiles.length ? (
-						<ul className='rows'>
-							{shownFiles.map((f) => (
-								<li key={f} className='row'>
-									<span className='mono'>{f}</span>
-									<button
-										type='button'
-										className='btn btn-ghost panel-action'
-										onClick={() =>
-											toast(`Lecture simulée de ${f} : contenu non affiché.`)
-										}
-									>
-										Ouvrir
-									</button>
-								</li>
-							))}
-						</ul>
-					) : (
-						<p className='muted'>Aucun fichier ne correspond.</p>
 					)}
 				</Panel>
 				<div className='stack'>
-					<Panel title='Réglages'>
+					<Panel title='Réglages (template)'>
 						<ul className='rows'>
 							<li className='row'>
 								<span className='row-main'>
@@ -1852,7 +1828,7 @@ export function PanelSection({
 							</li>
 						</ul>
 					</Panel>
-					<Panel title='Skills installés'>
+					<Panel title='Skills installés (template fictif)'>
 						{shownSkills.length ? (
 							<ul className='rows'>
 								{shownSkills.map((s) => (
@@ -1871,7 +1847,7 @@ export function PanelSection({
 							<p className='muted'>Aucun skill ne correspond.</p>
 						)}
 					</Panel>
-					<Panel title='Outils'>
+					<Panel title='Outils (template fictif)'>
 						{shownTools.length ? (
 							<ul className='rows'>
 								{shownTools.map((t) => (
