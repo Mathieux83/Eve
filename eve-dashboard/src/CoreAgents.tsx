@@ -10,12 +10,11 @@ import { ChevronDown } from "lucide-react";
 import { Panel, ProgressBar, StatusBadge, ToneBadge } from "./components";
 import { consumeNavTarget, peekNavTarget, revealNavTarget } from "./lib/nav-target";
 import { loadCoreConfig, type CoreConfig } from "./lib/eve-core-config";
+import { acquireCoreMonitor } from "./lib/eve-core-monitor";
 import {
 	buildCoreRegistryPyramid,
 	coreAgentMetaLine,
-	connectCoreAgents,
 	initialCoreAgentsState,
-	publishCoreRegistryCards,
 	searchCoreAgents,
 	type CoreAgentCard,
 	type CoreAgentsState,
@@ -249,16 +248,18 @@ export function CoreAgents({
 	const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 	const { config, configError } = useCoreConfig();
 
+	// R1 : consommateur du singleton monitor (publieur unique), aucun
+	// second socket agents, aucune republication dans le store.
 	useEffect(() => {
 		if (!config?.token) return;
-		const connection = connectCoreAgents(config.url, config.clientId, config.token, 0, setState);
+		const connection = acquireCoreMonitor(
+			config.url,
+			config.clientId,
+			config.token,
+			(monitor) => setState(monitor.agents),
+		);
 		return () => connection.close();
 	}, [config]);
-
-	// Recherche globale de l'en-tête : publier les cartes reçues en push.
-	useEffect(() => {
-		if (state.cards.length) publishCoreRegistryCards(state.cards);
-	}, [state.cards]);
 
 	const searching = query.trim() !== "";
 	const matched = useMemo(
@@ -309,7 +310,7 @@ export function CoreAgents({
 
 	return (
 		<Panel
-			title='Registre Eve Core (push, étape 2)'
+			title='Sous-Agents — registre Eve Core (source unique)'
 			action={
 				<span className='muted small num'>
 					{state.connected ? `connecté · seq ${state.seqHead}` : "déconnecté"}
@@ -328,8 +329,8 @@ export function CoreAgents({
 			</p>
 			{configError ? (
 				<p className='muted' role='alert'>
-					Provisionnement Eve Core impossible : {configError}. Aucune carte inventée en
-					attendant ; la liste v5 ci-dessous reste la source de secours.
+					Provisionnement Eve Core impossible : {configError}. Aucune carte inventée :
+					état vide honnête en attendant Eve Core.
 				</p>
 			) : !config ? (
 				<p className='muted'>Provisionnement du jeton Eve Core par l'application…</p>
@@ -343,7 +344,7 @@ export function CoreAgents({
 			) : state.lastError && !state.connected ? (
 				<p className='muted' role='alert'>
 					Eve Core injoignable ou refusé : {state.lastError}. Vérifiez le processus Core
-					(port 2027) et le jeton ; la liste v5 ci-dessous reste la source de secours.
+					(port 2027) et le jeton ; aucune donnée fictive affichée.
 				</p>
 			) : (
 				<>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Agent, AgentStatus, AgentTreeNode, RunCommandStatus, RunLane, RunPlanCard } from "../data";
+import type { AgentStatus, AgentTreeNode, RunCommandStatus, RunLane, RunPlanCard } from "../data";
 import type { Tone } from "../components";
 import { consumeNavTarget, peekNavTarget, revealNavTarget, type NavTargetKind } from "../lib/nav-target";
 export type AgentFilter = AgentStatus | "all";
@@ -15,27 +15,10 @@ export type Props = {
 	chatPref: boolean;
 	setChatPref: (v: boolean) => void;
 	onSeeBlocked: () => void;
-	agentFilter: AgentFilter;
-	setAgentFilter: (f: AgentFilter) => void;
-	openAgent: string | null;
-	setOpenAgent: (id: string | null) => void;
 	theme: "dark" | "light";
-	/** Sous-Agents via eve-client : réel (Tauri) ou mock étiqueté. Pyramides : nouveautés fictives. */
-	agents: Agent[];
-	agentsDetail: string;
-	agentsReal: boolean;
 };
 export const match = (q: string, ...parts: string[]) =>
 	!q.trim() || parts.join(" ").toLowerCase().includes(q.trim().toLowerCase());
-/** Priorité d'affichage : bloqués, puis échecs, en cours, terminés. */
-const priority: Record<AgentStatus, number> = {
-	blocked: 0,
-	failed: 1,
-	running: 2,
-	done: 3,
-};
-export const byPriority = (a: Agent, b: Agent) =>
-	priority[a.status] - priority[b.status];
 
 /** Avancement agrégé : un parent vaut la moyenne arrondie de ses enfants directs, une feuille son champ progress (backend de suivi futur). */
 export const nodeProgress = (n: AgentTreeNode): number =>
@@ -139,13 +122,6 @@ export function useNavHighlight(kind: NavTargetKind, reveal: (id: string) => voi
 	return highlight;
 }
 
-export const filters: { id: AgentFilter; label: string }[] = [
-	{ id: "all", label: "Tous" },
-	{ id: "running", label: "En cours" },
-	{ id: "done", label: "Terminés" },
-	{ id: "failed", label: "Échecs" },
-	{ id: "blocked", label: "Bloqués" },
-];
 
 export const formatSimDuration = (ms: number) =>
 	(ms / 1000).toFixed(1).replace(".", ",") + " s";

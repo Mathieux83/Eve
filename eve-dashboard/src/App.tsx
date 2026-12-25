@@ -16,13 +16,12 @@ import {
 	X,
 } from "lucide-react";
 import {
-	agents as mockAgents,
 	commands,
 	initialMessages,
 	plans as fallbackPlans,
 	runPlans,
 } from "./data";
-import type { Agent, ChatMessage, SectionId } from "./data";
+import type { ChatMessage, SectionId } from "./data";
 import { eveClient, isTauri, mapChatMessage } from "./lib/eve-client";
 import type { ChatEvent } from "./lib/eve-client";
 import {
@@ -34,7 +33,6 @@ import {
 } from "./sections";
 import { Plans } from "./CorePlans";
 import { CoreChat } from "./CoreChat";
-import type { AgentFilter } from "./sections";
 import { SidebarStatus } from "./CoreOverview";
 import {
 	getCoreRegistryCards,
@@ -160,11 +158,6 @@ export default function App() {
 	const [navOpen, setNavOpen] = useState(false);
 	const [alerts, setAlerts] = useState(true);
 	const [dense, setDense] = useState(false);
-	const [agentList, setAgentList] = useState<Agent[]>(mockAgents);
-	const [agentsDetail, setAgentsDetail] = useState('Données fictives du template (mock) : chargement du statut…');
-	const [agentsReal, setAgentsReal] = useState(false);
-	const [agentFilter, setAgentFilter] = useState<AgentFilter>("all");
-	const [openAgent, setOpenAgent] = useState<string | null>("a1");
 	const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
 	const [chatDetail, setChatDetail] = useState(isTauri() ? 'connexion au serveur Eve Chat…' : 'données fictives');
 	const [chatPresence, setChatPresence] = useState<{ eve: boolean; client: boolean } | null>(null);
@@ -225,17 +218,6 @@ export default function App() {
 	useEffect(() => {
 		document.documentElement.dataset.theme = theme;
 	}, [theme]);
-	// Sous-Agents réel (prototype 1.2) : lecture du statut via le seam, toutes les 2 s.
-	useEffect(() => {
-		let alive = true;
-		const load = () => { eveClient.getAgents().then(r => {
-			if (!alive) return;
-			setAgentList(r.agents); setAgentsDetail(r.detail); setAgentsReal(r.source === 'reel');
-		}).catch(() => { /* getAgents ne rejette pas : repli étiqueté côté seam */ }); };
-		load();
-		const id = window.setInterval(load, 2000);
-		return () => { alive = false; window.clearInterval(id); };
-	}, []);
 	// Chat réel (prototype 1.4) : client Rust rôle client, token côté Rust,
 	// historique + présence + typing + reconnexion auto. Hors exe : mock.
 	useEffect(() => {
@@ -317,10 +299,9 @@ export default function App() {
 		setSection(s);
 		setNavOpen(false);
 	};
-	const blocked = agentList.filter((a) => a.status === "blocked");
+	const blocked = coreCards.filter((c) => c.status === "blocked" && !c.archived);
 	const goBlocked = () => {
-		setAgentFilter("blocked");
-		setOpenAgent(blocked[0]?.id ?? null);
+		if (blocked[0]) requestNavTarget("core-agent", String(blocked[0].agent_id));
 		go("agents");
 	};
 	const title = sections.find((s) => s.id === section)!.label;
@@ -365,11 +346,7 @@ export default function App() {
 		? {
 				core: coreMatches.length,
 				plans: planMatches.length,
-				agents: agentList.filter((a) =>
-					`${a.name} ${a.task} ${a.worktree} ${a.branch}`
-						.toLowerCase()
-						.includes(q),
-				).length,
+							agents: coreMatches.length,
 				commands:
 					commands.filter((c) =>
 						`${c.command} ${c.worker} ${c.lane}`.toLowerCase().includes(q),
@@ -391,7 +368,7 @@ export default function App() {
 					),
 			}
 		: null;
-	const runningCount = agentList.filter((a) => a.status === "running").length;
+	const runningCount = coreCards.filter((c) => c.status === "running" && !c.archived).length;
 	const runShadowCounts = runCounts(runState.runs);
 	const runShadowActive = runShadowCounts.queued + runShadowCounts.running;
 	const runCountLabel = runState.snapshotReceived
@@ -410,13 +387,6 @@ export default function App() {
 		chatPref,
 		setChatPref: setChatPrefOnly,
 		onSeeBlocked: goBlocked,
-		agentFilter,
-		setAgentFilter,
-		openAgent,
-		setOpenAgent,
-		agents: agentList,
-		agentsDetail,
-		agentsReal,
 	};
 	return (
 		<div
