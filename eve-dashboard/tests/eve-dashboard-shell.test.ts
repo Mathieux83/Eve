@@ -75,3 +75,16 @@ test('3.3 Éditeur fichier fermable : bouton Fermer, garde brouillon, retour foc
   assert.match(panel, /core-panel-open-\$\{.*\}.*focus|focus\(\)/);
   assert.match(panel, /setLoaded\(null\)/);
 });
+
+test('3.4 Sidebar sobre : pastilles + libellés courts Eve Run/VM/Core, détail en tooltip', () => {
+  const overview = src('CoreOverview.tsx');
+  const sidebar = overview.slice(overview.indexOf('export function SidebarStatus'));
+  assert.match(sidebar, /Eve Run/);
+  assert.match(sidebar, />\s*VM\s*</);
+  assert.match(sidebar, />\s*Core\s*</);
+  assert.doesNotMatch(sidebar, /Eve Run shadow <span/);
+  assert.match(sidebar, /title=\{`Eve Run : \$\{runLabel\}`\}/);
+  assert.match(sidebar, /title=\{`VM : \$\{vmLabel\}`\}/);
+  assert.match(sidebar, /title=\{`Eve Core : \$\{runShadowLabel\}`\}/);
+  assert.match(sidebar, /aria-label=/);
+});

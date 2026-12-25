@@ -775,28 +775,56 @@ export function SidebarStatus() {
 				: vm?.cpuPct === null || vm?.cpuPct === undefined
 					? "CPU — (aucune mesure VM)"
 					: `CPU ${fmtPct(vm.cpuPct)} (Core, ${fmtAge(vm.collectedAt, now)}${vm.stale ? ", périmé" : ""})`;
+	const runShort = runLabel.includes("illisible")
+		? "illisible"
+		: runLabel.includes("fictif")
+			? "fictif"
+			: runLabel.includes("en attente")
+				? "en attente"
+				: runLabel.includes("mesure")
+					? "mesure…"
+					: "prêt";
+	const vmShort = !state.connected
+		? "déconnectée"
+		: vm?.cpuPct === null || vm?.cpuPct === undefined
+			? "—"
+			: vm.stale
+				? "périmée"
+				: `CPU ${fmtPct(vm.cpuPct)}`;
+	const coreShort = configError
+		? "non provisionné"
+		: provisioning
+			? "provisionnement…"
+			: !state.connected
+				? "déconnecté"
+				: runShadow.bridgeOnline
+					? "connecté"
+					: "pont hors ligne";
+	// Point 3.4 : sidebar sobre, pastille + libellé court par source,
+	// détail complet en tooltip (title) et aria-label, monitoring pour
+	// le détail. Aucune information retirée, seulement déplacée.
 	return (
 		<>
-			<p>
+			<p title={`Eve Run : ${runLabel}`} aria-label={`Eve Run : ${runLabel}`}>
 				<span
 					className={`dot ${runLabel.includes("illisible") ? "dot-warning" : "dot-success"}`}
 					aria-hidden='true'
 				/>{" "}
-				Eve Run <span className='muted'>{runLabel}</span>
+				Eve Run <span className='muted'>{runShort}</span>
 			</p>
-			<p>
-				<span
-					className={`dot ${state.connected && runShadow.bridgeOnline ? "dot-success" : "dot-warning"}`}
-					aria-hidden='true'
-				/>{" "}
-				Eve Run shadow <span className='muted'>{runShadowLabel}</span>
-			</p>
-			<p>
+			<p title={`VM : ${vmLabel}`} aria-label={`VM : ${vmLabel}`}>
 				<span
 					className={`dot ${state.connected && vm && !vm.stale ? "dot-success" : "dot-warning"}`}
 					aria-hidden='true'
 				/>{" "}
-				VM <span className='muted'>{vmLabel}</span>
+				<span>VM</span> <span className='muted'>{vmShort}</span>
+			</p>
+			<p title={`Eve Core : ${runShadowLabel}`} aria-label={`Eve Core : ${runShadowLabel}`}>
+				<span
+					className={`dot ${state.connected && runShadow.bridgeOnline ? "dot-success" : "dot-warning"}`}
+					aria-hidden='true'
+				/>{" "}
+				<span>Core</span> <span className='muted'>{coreShort}</span>
 			</p>
 		</>
 	);
