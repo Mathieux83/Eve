@@ -981,8 +981,12 @@ fn main() -> ExitCode {
         connections: AtomicUsize::new(0),
         auth_window: Mutex::new(AuthWindow::new(Instant::now())),
     });
+    // Adresses reelles apres bind (port 0 ephemere inclus) : lues par
+    // les tests pour connaitre les ports attribues.
+    let browser_local = browser_listener.local_addr().unwrap_or(browser_addr);
+    let agent_local = agent_listener.local_addr().unwrap_or(agent_addr);
     eprintln!(
-        "eve-pty-relay: browser {browser_bind}, agent {agent_bind}, idle {}s",
+        "eve-pty-relay: browser {browser_local}, agent {agent_local}, idle {}s",
         shared.idle.as_secs()
     );
     let s2 = shared.clone();

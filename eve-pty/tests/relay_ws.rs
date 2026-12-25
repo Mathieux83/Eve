@@ -1,9 +1,9 @@
 //! Intégration relay : auth, agent_offline, doublon, forward validé.
 //! Lance le binaire eve-pty-relay sur des ports éphémères, token temporaire.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -21,48 +21,97 @@ struct Relay {
     _token_file: std::path::PathBuf,
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
+static RELAY_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn start_relay() -> Relay {
     start_relay_env(&[])
 }
 
+/// Extrait (browser, agent) de la ligne de demarrage du relay :
+/// "eve-pty-relay: browser 127.0.0.1:PORT, agent 127.0.0.1:PORT, idle 30s"
+fn parse_relay_addrs(line: &str) -> Option<(String, String)> {
+    let rest = line.strip_prefix("eve-pty-relay: browser ")?;
+    let (browser, rest) = rest.split_once(", agent ")?;
+    let (agent, _) = rest.split_once(", idle ")?;
+    Some((browser.to_string(), agent.to_string()))
+}
+
 fn start_relay_env(extra: &[(&str, &str)]) -> Relay {
-    let browser_port = free_port();
-    let agent_port = free_port();
+    // Fichier token unique par demarrage : l'ancien chemin partage par
+    // PID etait tronque/supprime par les tests paralleles (Drop), un
+    // relay lent a lire son token refusait alors de demarrer.
+    let n = RELAY_COUNTER.fetch_add(1, Ordering::SeqCst);
     let token_file =
-        std::env::temp_dir().join(format!("eve-pty-test-token-{}.txt", std::process::id()));
+        std::env::temp_dir().join(format!("eve-pty-test-token-{}-{n}.txt", std::process::id()));
     std::fs::File::create(&token_file)
         .unwrap()
         .write_all(TOKEN.as_bytes())
         .unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_eve-pty-relay"))
+    // Port 0 : le noyau attribue un port libre au bind et le relay
+    // annonce l'adresse reelle sur stderr. L'ancien free_port()
+    // (bind :0 puis drop) rendait le port au pool avant le bind du
+    // relay : un test parallele le recuperait, bind agent impossible
+    // (os error 10048), relay mort, "relay non demarre" apres 10 s
+    // de poll aveugle (echec CI du 25 dec 2026, reproduit en local).
+    let mut child = Command::new(env!("CARGO_BIN_EXE_eve-pty-relay"))
         .env("EVE_PTY_TOKEN_FILE", &token_file)
-        .env("EVE_PTY_BROWSER_BIND", format!("127.0.0.1:{browser_port}"))
-        .env("EVE_PTY_AGENT_BIND", format!("127.0.0.1:{agent_port}"))
+        .env("EVE_PTY_BROWSER_BIND", "127.0.0.1:0")
+        .env("EVE_PTY_AGENT_BIND", "127.0.0.1:0")
         .env("EVE_PTY_IDLE_TIMEOUT_SECS", "30")
         .envs(extra.iter().copied())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("lancer le relay");
-    let relay = Relay {
-        child,
-        browser: format!("127.0.0.1:{browser_port}"),
-        agent: format!("127.0.0.1:{agent_port}"),
-        _token_file: token_file,
-    };
-    // Attendre l'écoute.
+    let stderr = child.stderr.take().expect("stderr relay");
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            match line {
+                // Apres la ligne de demarrage le recepteur est ferme :
+                // continuer a drainer pour ne jamais bloquer le relay
+                // sur un pipe stderr plein.
+                Ok(line) => {
+                    let _ = tx.send(line);
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    // Attente active bornee sur la disponibilite reelle : la ligne
+    // n'est emise qu'apres les deux binds, backlog deja en ecoute.
+    // Sortie prematuree du relay = echec immediat avec son log,
+    // plus 10 s de poll sur un processus deja mort.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while TcpStream::connect(&relay.browser).is_err() {
-        assert!(Instant::now() < deadline, "relay non démarré");
-        std::thread::sleep(Duration::from_millis(50));
+    let mut log: Vec<String> = Vec::new();
+    let (browser, agent) = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "relay non demarre sous 10 s, log: {log:?}"
+        );
+        match rx.recv_timeout(remaining) {
+            Ok(line) => {
+                if let Some(addrs) = parse_relay_addrs(&line) {
+                    break addrs;
+                }
+                log.push(line);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                panic!("relay non demarre sous 10 s, log: {log:?}")
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let status = child.wait().ok();
+                panic!("relay termine avant demarrage ({status:?}), log: {log:?}")
+            }
+        }
+    };
+    Relay {
+        child,
+        browser,
+        agent,
+        _token_file: token_file,
     }
-    relay
 }
 
 impl Drop for Relay {
@@ -506,4 +555,36 @@ fn flood_agent_lecteur_actif_ctrl_c_transmis() {
         sent < 100_000,
         "l'agent a atteint le plafond sans recevoir Ctrl+C"
     );
+}
+
+#[test]
+fn demarrages_paralleles_ports_distincts() {
+    // Regression CI 25 dec 2026 : 16 demarrages simultanes ne doivent
+    // ni collisionner sur un port (ancien free_port bind+drop, TOCTOU)
+    // ni partager le fichier token. Tous les relays restent vivants
+    // pendant la verification : 32 adresses distinctes, toutes joignables.
+    // Plusieurs rounds : les drops entre rounds rouvrent la fenetre de
+    // reutilisation des ports ephemeres qui a produit le bind 10048.
+    for _round in 0..5 {
+        let handles: Vec<_> = (0..16).map(|_| std::thread::spawn(start_relay)).collect();
+        let relays: Vec<Relay> = handles
+            .into_iter()
+            .map(|h| h.join().expect("thread de demarrage relay"))
+            .collect();
+        let mut addrs: Vec<&str> = relays
+            .iter()
+            .flat_map(|r| [r.browser.as_str(), r.agent.as_str()])
+            .collect();
+        addrs.sort_unstable();
+        addrs.dedup();
+        assert_eq!(
+            addrs.len(),
+            32,
+            "adresses relay en collision entre demarrages paralleles"
+        );
+        for relay in &relays {
+            TcpStream::connect(&relay.browser).expect("browser joignable");
+            TcpStream::connect(&relay.agent).expect("agent joignable");
+        }
+    }
 }
