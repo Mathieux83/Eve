@@ -3194,10 +3194,16 @@ mod tests {
             "powershell -NoProfile -ExecutionPolicy Bypass -File '{}'",
             inner.display()
         );
+        // Id unique par processus de test : les temporaires du wrapper
+        // vivent dans le temp systeme (eve-run-<id>-<pid wrapper>), un id
+        // fixe "901" fait echouer le balayage des qu'une autre suite
+        // concurrente execute ce meme test (fichiers de l'autre instance
+        // comptes comme residus, prouve le 25 Dec 2026).
+        let id = format!("901-{}", std::process::id());
         let started = Instant::now();
-        let out = run_command(&dir, &line("901", &cmd, None), &stop, &mut |_| {});
+        let out = run_command(&dir, &line(&id, &cmd, None), &stop, &mut |_| {});
         let elapsed = started.elapsed();
-        let exit_exists = dir.join("results").join("901.exit").exists();
+        let exit_exists = dir.join("results").join(format!("{id}.exit")).exists();
         println!("REPRO2 elapsed={elapsed:?} outcome={out:?} exit_exists={exit_exists}");
         assert_eq!(out, RunOutcome::Completed(0));
         // Le .exit est écrit par l'appelant après le .meta (revue 15a0) :
@@ -3206,8 +3212,8 @@ mod tests {
             !exit_exists,
             ".exit écrit par run_command (ordre meta/exit)"
         );
-        assert!(write_exit(&dir.join("results"), "901", 0));
-        let txt = std::fs::read_to_string(dir.join("results").join("901.txt")).unwrap();
+        assert!(write_exit(&dir.join("results"), &id, 0));
+        let txt = std::fs::read_to_string(dir.join("results").join(format!("{id}.txt"))).unwrap();
         assert!(txt.contains("DONE"), "sortie: {txt}");
         assert!(
             elapsed < Duration::from_secs(12),
@@ -3235,16 +3241,29 @@ mod tests {
             !pid_alive(grandchild_pid),
             "petit-fils {grandchild_pid} encore vivant"
         );
-        let (_removed, failed) = sweep_temp_dir(&std::env::temp_dir(), &pid_alive_strict);
-        let residus: Vec<String> = std::fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().to_string())
-            .filter(|n| n.starts_with("eve-run-901-"))
-            .collect();
+        // Balayage borne a 5 s : la liberation des handles par le
+        // petit-fils tue n'est pas synchronisee avec sa disparition de
+        // tasklist ; on reessaie, assertion inchangee ensuite. Le prefixe
+        // est celui de cette execution (id unique), jamais celui d'une
+        // suite concurrente.
+        let prefix = format!("eve-run-{id}-");
+        let sweep_deadline = Instant::now() + Duration::from_secs(5);
+        let (residus, failed) = loop {
+            let (_removed, failed) = sweep_temp_dir(&std::env::temp_dir(), &pid_alive_strict);
+            let residus: Vec<String> = std::fs::read_dir(std::env::temp_dir())
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|n| n.starts_with(&prefix))
+                .collect();
+            if residus.is_empty() || Instant::now() >= sweep_deadline {
+                break (residus, failed);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
         assert!(
             residus.is_empty(),
-            "residus 901 apres balayage: {residus:?} (echecs balayage: {failed:?})"
+            "residus {id} apres balayage: {residus:?} (echecs balayage: {failed:?})"
         );
         cleanup(&dir);
     }
