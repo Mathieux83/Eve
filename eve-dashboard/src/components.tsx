@@ -47,12 +47,14 @@ export function StatusBadge({ status }: { status: AgentStatus }) {
 export function ToneBadge({
 	tone,
 	children,
+	title,
 }: {
 	tone: Tone;
 	children: ReactNode;
+	title?: string;
 }) {
 	return (
-		<span className={`badge badge-${tone}`}>
+		<span className={`badge badge-${tone}`} title={title}>
 			<span className='dot' aria-hidden='true' />
 			{children}
 		</span>

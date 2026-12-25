@@ -10,6 +10,7 @@ import {
   reduceCoreRun,
   registerCoreRunTransport,
   runCounts,
+  runHistoryGroups,
   submitRun,
 } from '../src/lib/eve-core-run.ts';
 import type { CoreEnvelope } from '../src/lib/eve-core-shadow.ts';
@@ -157,4 +158,18 @@ test('voies actives accueil : file/en cours par voie reelle, terminees exclues, 
   ]);
   assert.equal(lanes[0].runs.length, 2);
   assert.deepEqual(activeRunLanes([]), []);
+});
+test('historique Eve Run allege : groupes execute-par > tache, file/en cours exclus', () => {
+  const runs = [
+    run('1', 'running', { submitted_by: 'bob', lane: '2.2' }),
+    run('2', 'queued', { submitted_by: 'bob', lane: '2.2' }),
+    run('3', 'finished', { submitted_by: 'bob', lane: '2.2', exit_code: 0 }),
+    run('4', 'failed', { submitted_by: 'eli', lane: null, exit_code: 1 }),
+  ].map((r) => reduceCoreRun(initialCoreRunState, env('run.queued', { run: r })).runs[0]);
+  const groups = runHistoryGroups(runs);
+  assert.deepEqual(groups.map((g) => [g.executor, g.total, g.lanes.map((l) => l.lane)]), [
+    ['bob', 1, ['2.2']],
+    ['eli', 1, ['sans voie']],
+  ]);
+  assert.deepEqual(runHistoryGroups([]), []);
 });

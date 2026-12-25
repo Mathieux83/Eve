@@ -1,13 +1,14 @@
 /**
- * Section Eve Run branchée Eve Core shadow (étape 7, UI Jade).
+ * Section Eve Run branchée Eve Core (étape 7, allégée point 2.2).
  * Canal WSS `run` sur la connexion monitor existante (snapshot + delta
  * live queued/deferred/started/output/finished/cancelled), API
- * POST /api/v1/run/commands pour soumettre/annuler. Shadow étiqueté :
- * executor Core shadow + pont session, bascule préparée non appliquée,
- * executor v5 prod intacte ci-dessous, jamais fermée. Aucun polling.
+ * POST /api/v1/run/commands pour soumettre/annuler. Core en parallèle
+ * de la v5 : bascule préparée non appliquée, executor v5 prod intacte,
+ * jamais fermée. Aucun polling. File/en cours visibles, historique
+ * groupé exécuté-par > tâche, rétractable, conteneur scrollable borné.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Play, Square } from "lucide-react";
+import { ChevronDown, Play, Square } from "lucide-react";
 import { Panel, ToneBadge } from "./components";
 import type { Tone } from "./components";
 import {
@@ -15,9 +16,9 @@ import {
 	cancelRun,
 	deferredLabel,
 	getCoreRunState,
-	groupRunsPyramid,
 	newRunId,
 	runCounts,
+	runHistoryGroups,
 	runStatusLabel,
 	submitRun,
 	subscribeCoreRun,
@@ -55,6 +56,10 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 	const [notice, setNotice] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+	// Groupes historique rétractables : ouverts par défaut, repliés à la
+	// demande ; une recherche rouvre tout pour ne rien masquer.
+	const [closedGroups, setClosedGroups] = useState<Set<string>>(new Set());
+	const [closedLanes, setClosedLanes] = useState<Set<string>>(new Set());
 	const outputRef = useRef<HTMLPreElement | null>(null);
 	const followRef = useRef(true);
 
@@ -68,9 +73,8 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 			: state.runs),
 		[state.runs, q],
 	);
-	const pyramid = useMemo(() => groupRunsPyramid(shown), [shown]);
 	const active = shown.filter((r) => r.status === "queued" || r.status === "running");
-	const history = shown.filter((r) => r.status !== "queued" && r.status !== "running");
+	const historyGroups = useMemo(() => runHistoryGroups(shown), [shown]);
 	const selected = state.runs.find((r) => r.id === selectedId)
 		?? state.runs.find((r) => r.status === "running")
 		?? state.runs[0]
@@ -90,6 +94,17 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 			? `pont en ligne${state.bridgePid ? ` (pid ${state.bridgePid})` : ""}`
 			: "pont hors ligne";
 
+	const toggleIn = (
+		setter: (fn: (prev: Set<string>) => Set<string>) => void,
+		id: string,
+	) =>
+		setter((prev) => {
+			const next = new Set(prev);
+			if (next.has(id)) next.delete(id);
+			else next.add(id);
+			return next;
+		});
+
 	const submit = async (raw: string) => {
 		const cmd = raw.trim();
 		if (!cmd || busy) return;
@@ -99,10 +114,10 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 			const run = await submitRun(cmd, newRunId());
 			setSelectedId(run.id);
 			followRef.current = true;
-			setNotice(`Commande shadow soumise (${run.id}) : ${runStatusLabel(run.status)}${run.deferred_reason ? `, différée : ${deferredLabel(run.deferred_reason)}` : ""}. Executor v5 prod inchangé.`);
-			toast("Commande Eve Run shadow soumise.");
+			setNotice(`Commande Core soumise (${run.id}) : ${runStatusLabel(run.status)}${run.deferred_reason ? `, différée : ${deferredLabel(run.deferred_reason)}` : ""}. Executor v5 prod inchangé.`);
+			toast("Commande Eve Run Core soumise.");
 		} catch (e) {
-			const message = e instanceof RunApiError ? `${e.code} : ${e.message}` : "Soumission shadow échouée.";
+			const message = e instanceof RunApiError ? `${e.code} : ${e.message}` : "Soumission Core échouée.";
 			setError(message);
 			toast(message);
 		} finally {
@@ -146,7 +161,7 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 					<button
 						type="button"
 						className="btn btn-ghost"
-						aria-label={`Annuler la commande shadow ${run.cmd_redacted}`}
+						aria-label={`Annuler la commande Core ${run.cmd_redacted}`}
 						onClick={() => void cancel(run)}
 					>
 						<Square size={14} aria-hidden="true" /> Annuler
@@ -165,33 +180,38 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 	return (
 		<div data-testid="core-run">
 		<Panel
-			title="Eve Run — Eve Core shadow (étape 7)"
+			title="Eve Run — Eve Core"
 			action={(
 				<>
-					<ToneBadge tone="warning">Core shadow</ToneBadge>{" "}
+					<ToneBadge
+						tone="warning"
+						title="Executor Core en parallèle de la v5 prod : bascule préparée, non appliquée, executor v5 intacte et jamais fermée."
+					>
+						Core — parallèle v5
+					</ToneBadge>{" "}
 					<ToneBadge tone={state.bridgeOnline ? "success" : "warning"}>{bridgeLabel}</ToneBadge>
 				</>
 			)}
 		>
 			<p className="muted small vm-note">
-				Executor Core <strong>shadow</strong> (pont session, voies parallèles
+				Executor Core <strong>en parallèle de la v5</strong> (pont session, voies parallèles
 				{state.lanes !== null ? ` : ${state.lanes}` : ""}) : bascule préparée,
 				<strong> non appliquée</strong>. L'executor <strong>v5 prod</strong> reste
-				le maître ci-dessous, jamais fermé. Commandes et sorties affichées
+				intact, jamais fermé. Commandes et sorties affichées
 				rédigées uniquement.
 			</p>
 			<p className="muted small" aria-live="polite" data-testid="core-run-status">
 				{offline
 					? state.subscribed === false
-						? "Canal run refusé (scope run:read absent) : provisionnement shadow requis, aucune donnée inventée."
+						? "Canal run refusé (scope run:read absent) : provisionnement requis, aucune donnée inventée."
 						: "Eve Core déconnecté : derniers runs reçus affichés, soumission indisponible tant que la connexion n'est pas revenue."
-					: `${bridgeLabel} · ${counts.queued} en file${counts.deferred ? ` (${counts.deferred} différée${counts.deferred > 1 ? "s" : ""})` : ""} · ${counts.running} en cours · ${counts.finished} terminée${counts.finished > 1 ? "s" : ""} (historique shadow, ${state.runs.length} affichés)`}
+					: `${bridgeLabel} · ${counts.queued} en file${counts.deferred ? ` (${counts.deferred} différée${counts.deferred > 1 ? "s" : ""})` : ""} · ${counts.running} en cours · ${counts.finished} terminée${counts.finished > 1 ? "s" : ""} (historique Core, ${state.runs.length} affichés)`}
 			</p>
 			{state.lastError && <p className="muted small">{state.lastError}</p>}
 			{error && <p className="alert alert-info" role="alert">{error}</p>}
 			{notice && <p className="muted small" aria-live="polite">{notice}</p>}
 
-			<div className="vm-presets" role="group" aria-label="Commandes test sûres Eve Run shadow">
+			<div className="vm-presets" role="group" aria-label="Commandes test sûres Eve Run Core">
 				{PRESETS.map((preset) => (
 					<button
 						key={preset}
@@ -205,12 +225,12 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 				))}
 			</div>
 			<form className="vm-form" onSubmit={(e) => { e.preventDefault(); void submit(input); }}>
-				<label className="vm-label" htmlFor="eve-run-shadow-input">
-					Commande PowerShell à exécuter via le pont shadow (ton PC, session interactive)
+				<label className="vm-label" htmlFor="eve-run-core-input">
+					Commande PowerShell à exécuter via le pont Core (ton PC, session interactive)
 				</label>
 				<div className="vm-form-row">
 					<input
-						id="eve-run-shadow-input" data-testid="core-run-input"
+						id="eve-run-core-input" data-testid="core-run-input"
 						className="vm-input mono"
 						value={input}
 						onChange={(e) => setInput(e.target.value)}
@@ -219,7 +239,7 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 						placeholder="Write-Output 'echo-shadow'"
 					/>
 					<button type="submit" data-testid="core-run-submit" className="btn btn-accent vm-btn" disabled={offline || busy || !input.trim()}>
-						<Play size={16} aria-hidden="true" /> Soumettre (shadow)
+						<Play size={16} aria-hidden="true" /> Soumettre (Core)
 					</button>
 				</div>
 			</form>
@@ -238,7 +258,7 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 						className="vm-output run-shadow-output" data-testid="core-run-output"
 						role="log"
 						aria-live="polite"
-						aria-label={`Sortie live shadow de ${selected.cmd_redacted}`}
+						aria-label={`Sortie live Core de ${selected.cmd_redacted}`}
 						tabIndex={0}
 						onScroll={(e) => {
 							const el = e.currentTarget;
@@ -252,39 +272,74 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 				</>
 			)}
 
-			<h3>File et en cours (shadow)</h3>
+			<h3>File et en cours</h3>
 			{active.length
 				? <ul className="rows">{active.map(runRow)}</ul>
-				: <p className="muted small">Aucune commande shadow en file ou en cours{state.snapshotReceived ? "" : " (pas encore de snapshot)"}.</p>}
+				: <p className="muted small">Aucune commande Core en file ou en cours{state.snapshotReceived ? "" : " (pas encore de snapshot)"}.</p>}
 
-			<h3>Pyramide shadow — exécuté par &gt; voie/tâche &gt; commande</h3>
-			{pyramid.length ? (
-				<ul className="rows">
-					{pyramid.map((group) => (
-						<li key={group.executor} className="agent-item">
-							<div className="row">
-								<span className="row-main">
-									<strong>{group.executor}</strong>
-									<span className="muted num">{group.total} commande{group.total > 1 ? "s" : ""} shadow</span>
-								</span>
-							</div>
-							{group.lanes.map((lane) => (
-								<div key={lane.lane}>
-									<p className="muted small">Voie / tâche : <strong>{lane.lane}</strong> ({lane.runs.length})</p>
-									<ul className="rows">{lane.runs.map(runRow)}</ul>
-								</div>
-							))}
-						</li>
-					))}
-				</ul>
+			<h3>Historique — exécuté par &gt; tâche</h3>
+			{historyGroups.length ? (
+				<div
+					className="run-history-scroll"
+					tabIndex={0}
+					role="region"
+					aria-label="Historique Eve Run Core, groupes exécuté par puis tâche"
+				>
+					<ul className="rows">
+						{historyGroups.map((group, gi) => {
+							const groupOpen = q !== "" || !closedGroups.has(group.executor);
+							const groupId = `run-history-group-${gi}`;
+							return (
+								<li key={group.executor} className="agent-item">
+									<div className="row">
+										<button
+											type="button"
+											className="row-main row-btn-inline"
+											aria-expanded={groupOpen}
+											aria-controls={groupId}
+											onClick={() => toggleIn(setClosedGroups, group.executor)}
+										>
+											<strong>
+												<ChevronDown size={14} aria-hidden="true" className={groupOpen ? "chev open" : "chev"} />{" "}
+												{group.executor}
+											</strong>
+											<span className="muted num">{group.total} commande{group.total > 1 ? "s" : ""} terminée{group.total > 1 ? "s" : ""}</span>
+										</button>
+									</div>
+									{groupOpen && (
+										<div id={groupId}>
+											{group.lanes.map((lane, li) => {
+												const laneKey = `${group.executor}/${lane.lane}`;
+												const laneOpen = q !== "" || !closedLanes.has(laneKey);
+												const laneId = `run-history-lane-${gi}-${li}`;
+												return (
+													<div key={lane.lane}>
+														<button
+															type="button"
+															className="btn btn-ghost"
+															aria-expanded={laneOpen}
+															aria-controls={laneId}
+															onClick={() => toggleIn(setClosedLanes, laneKey)}
+														>
+															<ChevronDown size={14} aria-hidden="true" className={laneOpen ? "chev open" : "chev"} />{" "}
+															Tâche / voie : {lane.lane} ({lane.runs.length})
+														</button>
+														{laneOpen && (
+															<ul className="rows" id={laneId}>{lane.runs.map(runRow)}</ul>
+														)}
+													</div>
+												);
+											})}
+										</div>
+									)}
+								</li>
+							);
+						})}
+					</ul>
+				</div>
 			) : (
-				<p className="muted small">Aucune donnée run shadow à regrouper{q ? " pour cette recherche" : ""}.</p>
+				<p className="muted small">Aucune commande Core terminée dans l'historique reçu{q ? " pour cette recherche" : ""}.</p>
 			)}
-
-			<h3>Historique shadow</h3>
-			{history.length
-				? <ul className="rows">{history.slice(0, 20).map(runRow)}</ul>
-				: <p className="muted small">Aucune commande shadow terminée dans l'historique reçu.</p>}
 		</Panel>
 		</div>
 	);

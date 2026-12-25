@@ -2112,3 +2112,6 @@ ul {
 
 /* Eve Run Core shadow (étape 7) : fenêtre sortie live scrollable. */
 .run-shadow-output { max-height: 320px; overflow: auto; }
+
+/* Eve Run allege (2.2) : historique groupe, conteneur scrollable borne. */
+.run-history-scroll { max-height: 420px; overflow: auto; }

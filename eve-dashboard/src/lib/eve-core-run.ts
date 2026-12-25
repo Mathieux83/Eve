@@ -313,6 +313,17 @@ export function groupRunsPyramid(runs: CoreRun[]): RunPyramidGroup[] {
   return groups;
 }
 
+/**
+ * Historique allege (point 2.2) : groupes execute-par > tache/voie des
+ * seules commandes terminees ; file et en cours restent visibles a part,
+ * jamais melangees a l'historique.
+ */
+export function runHistoryGroups(runs: CoreRun[]): RunPyramidGroup[] {
+  return groupRunsPyramid(
+    runs.filter((r) => r.status !== 'queued' && r.status !== 'running'),
+  );
+}
+
 /* Store module (même patron que Panneau/Chat) : publié par la connexion
  * monitor de la sidebar, lu par la section Eve Run et l'indicateur. */
 let runState: CoreRunState = initialCoreRunState;
