@@ -1974,13 +1974,14 @@ where
         }
         // Auth par en-tête si présent : invalide = refus avant upgrade.
         let header_principal = match bearer(&head) {
-            Some(token) => match state.auth.authenticate(Some(&token), None) {
+            Some(token) => match state.auth.authenticate_reason(Some(&token), None) {
                 Ok(p) => Some(p),
-                Err(e) => {
+                Err((e, reason)) => {
                     log(&format!(
-                        "refus WS auth en-tête depuis {}: {}",
+                        "refus WS auth en-tete depuis {}: {} ({})",
                         peer.ip(),
-                        e.code
+                        e.code,
+                        reason
                     ));
                     write_error(&mut stream, &e).await;
                     return;
@@ -2034,14 +2035,15 @@ async fn handle_http<S: AsyncWrite + Unpin>(
         String::new()
     };
     let token = bearer(head);
-    let principal = match state.auth.authenticate(token.as_deref(), None) {
+    let principal = match state.auth.authenticate_reason(token.as_deref(), None) {
         Ok(p) => p,
-        Err(e) => {
+        Err((e, reason)) => {
             log(&format!(
-                "refus HTTP {} depuis {}: {}",
+                "refus HTTP {} depuis {}: {} ({})",
                 path,
                 peer.ip(),
-                e.code
+                e.code,
+                reason
             ));
             write_error_h(stream, &e, &cors).await;
             return;
@@ -2748,14 +2750,15 @@ async fn ws_session<S>(
         }
         None => {
             let token = hello_env.payload.get("token").and_then(|v| v.as_str());
-            match state.auth.authenticate(token, Some(&client_id)) {
+            match state.auth.authenticate_reason(token, Some(&client_id)) {
                 Ok(p) => p,
-                Err(e) => {
+                Err((e, reason)) => {
                     log(&format!(
-                        "refus WS hello depuis {} client {}: {}",
+                        "refus WS hello depuis {} client {}: {} ({})",
                         peer.ip(),
                         client_id,
-                        e.code
+                        e.code,
+                        reason
                     ));
                     send_error(&mut sink, &e, Some(&hello_env)).await;
                     return;

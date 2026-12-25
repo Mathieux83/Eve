@@ -1,6 +1,6 @@
 //! Binaire eve-core. Étape 1 : shadow lecture seule, aucun service installé (D1 cible,
 //! pas en étape 1), executor v5 intact. Rollback = arrêter ce processus + export v5 shadow.
-use eve_core::auth::{generate_token, hash_token, AuthStore, ClientRecord};
+use eve_core::auth::{provision_client, AuthStore, ClientRecord};
 use eve_core::config::Config;
 use eve_core::hub::Hub;
 use eve_core::store::JsonlStore;
@@ -35,43 +35,60 @@ fn acl_restrict(path: &std::path::Path) {
     }
 }
 
-fn init_client(cfg: &Config, client_id: &str, kind: &str, scopes: &str) -> Result<(), String> {
+fn init_client(
+    cfg: &Config,
+    client_id: &str,
+    kind: &str,
+    scopes: &str,
+    rotate: bool,
+) -> Result<(), String> {
     std::fs::create_dir_all(&cfg.data_dir).map_err(|e| format!("data dir: {e}"))?;
     acl_restrict(&cfg.data_dir);
-    let mut clients: Vec<ClientRecord> = if cfg.clients_file.exists() {
+    let clients: Vec<ClientRecord> = if cfg.clients_file.exists() {
         let text = std::fs::read_to_string(&cfg.clients_file).map_err(|e| e.to_string())?;
         serde_json::from_str(&text).map_err(|e| format!("clients.json invalide: {e}"))?
     } else {
         Vec::new()
     };
-    let token = generate_token();
-    clients.retain(|c| c.client_id != client_id);
-    clients.push(ClientRecord {
-        client_id: client_id.into(),
-        kind: kind.into(),
-        token_sha256: hash_token(&token),
-        scopes: scopes
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect(),
-        revoked: false,
-    });
-    // Écriture atomique du registre clients (hash seulement, jamais le jeton).
+    // Appairage durable : sans --rotate, un client existant garde son
+    // token (mise a jour scopes/kind seulement), l'appareil deja
+    // appaire (localStorage iPhone) continue de fonctionner.
+    let out = provision_client(clients, client_id, kind, scopes, rotate)?;
+    // Ecriture atomique du registre clients (hash seulement, jamais le jeton).
     let tmp = cfg.clients_file.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&clients).unwrap())
+    std::fs::write(&tmp, serde_json::to_string_pretty(&out.clients).unwrap())
         .map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &cfg.clients_file).map_err(|e| e.to_string())?;
     acl_restrict(&cfg.clients_file);
-    // Jeton en clair uniquement dans le fichier du client, ACL restreinte, jamais affiché.
     let token_file: PathBuf = cfg.data_dir.join(format!("{client_id}.token"));
-    std::fs::write(&token_file, &token).map_err(|e| e.to_string())?;
-    acl_restrict(&token_file);
-    println!("client {client_id} ({kind}) scopes={scopes}");
     println!(
-        "jeton écrit dans {} (ACL restreinte, non affiché)",
-        token_file.display()
+        "client {client_id} ({kind}) scopes={}",
+        out.scopes.join(",")
     );
+    match &out.new_token {
+        Some(token) => {
+            // Jeton en clair uniquement dans le fichier du client, ACL
+            // restreinte, jamais affiche. Nouveau QR a scanner requis.
+            std::fs::write(&token_file, token).map_err(|e| e.to_string())?;
+            acl_restrict(&token_file);
+            println!(
+                "nouveau jeton genere ({}), appairage a refaire (nouveau QR)",
+                token_file.display()
+            );
+        }
+        None => {
+            println!("jeton existant preserve : appairage durable, aucun nouveau QR requis (--rotate pour regenerer)");
+            if !token_file.exists() {
+                eprintln!(
+                    "avertissement: {} absent, QR impossible sans --rotate",
+                    token_file.display()
+                );
+            }
+        }
+    }
+    if out.revoked {
+        eprintln!("avertissement: client {client_id} revoque, etat preserve (fail-closed) ; --rotate pour re-emettre");
+    }
     println!("registre clients (hash) : {}", cfg.clients_file.display());
     Ok(())
 }
@@ -88,11 +105,19 @@ async fn main() {
     };
     if args.first().map(|s| s.as_str()) == Some("init-client") {
         let (Some(client_id), Some(kind)) = (args.get(1), args.get(2)) else {
-            eprintln!("usage: eve-core init-client <client_id> <dashboard-pc|agent-vm|iphone> <scopes-csv>");
+            eprintln!("usage: eve-core init-client <client_id> <dashboard-pc|agent-vm|iphone> <scopes-csv> [--rotate]");
             std::process::exit(2);
         };
         let scopes = args.get(3).map(|s| s.as_str()).unwrap_or("");
-        if let Err(e) = init_client(&cfg, client_id, kind, scopes) {
+        let rotate = match args.get(4).map(|s| s.as_str()) {
+            None => false,
+            Some("--rotate") => true,
+            Some(other) => {
+                eprintln!("option init-client inconnue: {other} (seul --rotate est accepte)");
+                std::process::exit(2);
+            }
+        };
+        if let Err(e) = init_client(&cfg, client_id, kind, scopes, rotate) {
             eprintln!("init-client échoué: {e}");
             std::process::exit(1);
         }
