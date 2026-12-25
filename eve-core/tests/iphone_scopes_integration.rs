@@ -235,7 +235,7 @@ async fn http_iphone_refus_ecritures_panel_pty_admin() {
 }
 
 #[tokio::test]
-async fn page_iphone_fragment_efface_avant_stockage_no_store() {
+async fn dashboard_iphone_no_store_sans_token_fragment_bundle() {
     let f = fixture().await;
     let req = format!(
         "GET /iphone HTTP/1.1\r\nhost: {}\r\nconnection: close\r\n\r\n",
@@ -248,14 +248,41 @@ async fn page_iphone_fragment_efface_avant_stockage_no_store() {
         .await
         .unwrap()
         .unwrap();
-    assert_status(&buf, 200, "GET /iphone");
+    // Integration Jade : GET /iphone sert le vrai Dashboard embarque
+    // (shell index.html) ou un 503 honnete si Core compile avant le
+    // build dashboard. Jamais l'ancienne page chat lecture seule.
     assert!(buf.to_lowercase().contains("cache-control: no-store"));
     assert!(!buf.contains(TOKEN), "token dans la page");
-    assert!(!buf.contains("console.log"), "log navigateur");
-    // Fragment QR efface de l'URL avant tout stockage/utilisation.
-    let erase = buf.find("replaceState").expect("replaceState absent");
-    let store = buf.find("stocker(fragment)").expect("stocker absent");
-    assert!(erase < store, "fragment stocke avant effacement URL");
+    assert!(!buf.contains("chat (lecture seule)"), "ancienne page chat");
+    if buf.starts_with("HTTP/1.1 200") {
+        assert!(buf.contains("id=\"root\""), "root Dashboard absent");
+        assert!(buf.contains("Eve Dashboard"), "titre Dashboard absent");
+        // Asset JS principal : capture fragment QR (replaceState +
+        // cle localStorage iPhone), aucun token embarque. L'ordre
+        // effacement avant stockage est prouve par le test frontend
+        // eve-iphone-mode sur la source iphone-mode.ts.
+        let start = buf.find("/assets/").expect("asset dashboard absent");
+        let end = buf[start..].find(".js").expect("asset js absent") + start + 3;
+        let asset = &buf[start..end];
+        let req = format!(
+            "GET {asset} HTTP/1.1\r\nhost: {}\r\nconnection: close\r\n\r\n",
+            f.addr
+        );
+        let mut stream = tokio::net::TcpStream::connect(f.addr).await.unwrap();
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut js = String::new();
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut js))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_status(&js, 200, "GET asset dashboard");
+        assert!(js.contains("replaceState"), "replaceState absent du bundle");
+        assert!(js.contains("eve-iphone-token"), "cle token iPhone absente");
+        assert!(!js.contains(TOKEN), "token dans le bundle");
+    } else {
+        assert_status(&buf, 503, "GET /iphone sans dist");
+        assert!(buf.contains("npm run build"), "ordre de build absent");
+    }
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 

@@ -463,6 +463,10 @@ function parsePlanSourceFile(raw: unknown): PlanSourceFile | null {
 
 async function planSourceApi(path: string, init: RequestInit, fetchFn?: SourceFetchFn): Promise<Obj> {
   const transport = getCorePanelTransport();
+  if (transport?.readOnly) {
+    throw new PanelApiError(403, 'lecture_seule',
+      'Fichiers source des plans refuses sur iPhone : lecture de l arbre seule, aucune requete.', null);
+  }
   if (!transport) {
     throw new PanelApiError(0, 'transport_indisponible',
       'Transport Core indisponible (connexion non provisionnée) : source plans hors ligne.', null);

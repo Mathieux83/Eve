@@ -4,12 +4,13 @@
  * Le token arrive en fragment QR (#... ou #token=...), jamais envoye au
  * serveur : lu une fois, efface de URL (replaceState), garde en
  * localStorage sur iPhone seul. WSS meme origine (port 2027), client
- * iphone, aucun canal pty ; panel/run demandes en lecture, accordes ou
- * refuses par Core selon les scopes (sys.welcome fait foi).
+ * iphone, scopes Sara : agents/plans/monitor/chat/run en lecture.
+ * Panneau et PTY refuses en totalite cote Core : jamais demandes ici
+ * (ni canal, ni fetch), refus explicite affiche sans requete.
  */
 export const IPHONE_TOKEN_KEY = "eve-iphone-token";
 export const IPHONE_CHANNELS: string[] = [
-  "sys", "agents", "monitor", "plans", "chat", "panel", "run",
+  "sys", "agents", "monitor", "plans", "chat", "run",
 ];
 
 export function isIphonePath(pathname: string): boolean {

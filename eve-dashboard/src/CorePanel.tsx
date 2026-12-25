@@ -79,7 +79,7 @@ export function CorePanel({ query, toast, readOnly = false }: { query: string; t
 	// Liste réelle dès que la connexion Core est là (snapshot WSS donne
 	// l'allowlist + agent_online, l'API donne hash/taille par fichier).
 	useEffect(() => {
-				{readOnly && <p className="muted small">Lecture seule iPhone : liste et contenu si le canal panel est accorde par Core, aucune ecriture.</p>}
+		if (readOnly) return;
 		if (!panel.connected || panel.subscribed === false) return;
 		const key = `${panel.connected}:${panel.subscribed}:${panel.agentOnline}`;
 		if (fetchedForRef.current === key) return;

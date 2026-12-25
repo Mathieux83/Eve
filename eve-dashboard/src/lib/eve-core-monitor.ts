@@ -475,7 +475,7 @@ export function connectCoreMonitor(
     send('sys.resync', { channel: 'agents', since_seq: 0 });
     send('sys.resync', { channel: 'plans', since_seq: 0 });
     send('sys.resync', { channel: 'chat', since_seq: 0 });
-    send('sys.resync', { channel: 'panel', since_seq: 0 });
+    if (!options.readOnly) send('sys.resync', { channel: 'panel', since_seq: 0 });
     send('sys.resync', { channel: 'run', since_seq: 0 });
     if (!options.readOnly) send('sys.resync', { channel: 'pty', since_seq: 0 });
   };

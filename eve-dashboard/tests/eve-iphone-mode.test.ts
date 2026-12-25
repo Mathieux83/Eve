@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { IPHONE_CHANNELS, isIphonePath, sameOriginWsUrl, tokenFromFragment } from "../src/lib/iphone-mode.ts";
 import { resolveCoreConfig } from "../src/lib/eve-core-config.ts";
 import { buildMonitorHello, initialCoreMonitorState, reduceCoreMonitor } from "../src/lib/eve-core-monitor.ts";
-import { registerCorePanelTransport, writePanelFile } from "../src/lib/eve-core-panel.ts";
+import { fetchPanelFile, fetchPanelFiles, registerCorePanelTransport, writePanelFile } from "../src/lib/eve-core-panel.ts";
+import { fetchPlanSourceFiles } from "../src/lib/eve-core-plans.ts";
 import { cancelRun, registerCoreRunTransport, submitRun } from "../src/lib/eve-core-run.ts";
 import { registerCoreChatTransport, sendCoreChatCommand, uploadChatAttachment } from "../src/lib/eve-core-chat.ts";
 const src = (rel: string) => readFileSync(new URL("../src/" + rel, import.meta.url), "utf8");
@@ -18,11 +19,13 @@ test("iphone mode: chemin /iphone seul, fragment token= ou brut, jamais query", 
   assert.equal(tokenFromFragment("#"), "");
   assert.equal(tokenFromFragment(""), "");
 });
-test("iphone mode: WSS meme origine, canaux lecture sans pty", () => {
+test("iphone mode: WSS meme origine, canaux lecture sans panel ni pty, run accorde", () => {
   assert.equal(sameOriginWsUrl({ protocol: "https:", host: "pc.exemple.ts.net:2027" }), "wss://pc.exemple.ts.net:2027/ws");
   assert.equal(sameOriginWsUrl({ protocol: "http:", host: "127.0.0.1:2027" }), "ws://127.0.0.1:2027/ws");
-  assert.deepEqual(IPHONE_CHANNELS, ["sys", "agents", "monitor", "plans", "chat", "panel", "run"]);
+  assert.deepEqual(IPHONE_CHANNELS, ["sys", "agents", "monitor", "plans", "chat", "run"]);
+  assert.ok(!IPHONE_CHANNELS.includes("panel"));
   assert.ok(!IPHONE_CHANNELS.includes("pty"));
+  assert.ok(IPHONE_CHANNELS.includes("run"));
 });
 test("config iphone: meme origine + client iphone + lecture seule", async () => {
   const config = await resolveCoreConfig({
@@ -36,14 +39,14 @@ test("config iphone: meme origine + client iphone + lecture seule", async () => 
   assert.equal(config.kind, "iphone");
   assert.equal(config.readOnly, true);
 });
-test("hello iphone: client_kind iphone, canaux sans pty; dashboard inchange", () => {
+test("hello iphone: client_kind iphone, canaux sans panel/pty; dashboard inchange", () => {
   const iphone = buildMonitorHello("iphone", "tok", 7, "iphone");
   assert.equal(iphone.payload.client_kind, "iphone");
   assert.deepEqual(iphone.payload.channels, IPHONE_CHANNELS);
   const dash = buildMonitorHello("dashboard-pc", "tok", 7);
   assert.equal(dash.payload.client_kind, "dashboard-pc");
   assert.deepEqual(dash.payload.channels, ["sys", "agents", "monitor", "plans", "chat", "panel", "run", "pty"]);
-});test("welcome: canaux accordes par Core exposes (panel/run selon scopes)", () => {
+});test("welcome: canaux accordes par Core exposes (run lecture accorde)", () => {
   const s = reduceCoreMonitor(initialCoreMonitorState, {
     v: 1, kind: "control", type: "sys.welcome", id: "w", seq: 3,
     ts: "2026-12-25T17:00:00+01:00", channel: "sys",
@@ -64,6 +67,9 @@ test("lecture seule: transports panel/run/chat refusent toute ecriture sans fetc
   });
   try {
     await assert.rejects(writePanelFile("agents", "x", "sha", "cmd", fetchFn as never), /lecture seule/i);
+    await assert.rejects(fetchPanelFiles(fetchFn as never), /refuse sur iPhone/i);
+    await assert.rejects(fetchPanelFile("agents", fetchFn as never), /refuse sur iPhone/i);
+    await assert.rejects(fetchPlanSourceFiles(fetchFn as never), /refuses sur iPhone/i);
     await assert.rejects(submitRun("echo x", "id", fetchFn as never), /lecture seule/i);
     await assert.rejects(cancelRun("id", fetchFn as never), /lecture seule/i);
     await assert.rejects(uploadChatAttachment(
@@ -90,6 +96,18 @@ test("shell iphone: sections completes, chat Core lecture seule, aucun PTY ni ac
   assert.match(run, /!readOnly && \(/);
   const panel = src("CorePanel.tsx");
   assert.match(panel, /readOnly/);
+  const panelSection = src("sections/PanelSection.tsx");
+  assert.match(panelSection, /Panneau Eve refuse sur iPhone/);
+  const plans = src("CorePlans.tsx");
+  assert.match(plans, /isIphoneMode\(\) \?/);
+  assert.match(plans, /fichiers source non demandes/);
+  const iphoneMode = src("lib/iphone-mode.ts");
+  assert.ok(
+    iphoneMode.indexOf("replaceState") < iphoneMode.indexOf("storeIphoneToken(token)"),
+    "fragment QR efface de l URL avant stockage",
+  );
+  const monitor = src("lib/eve-core-monitor.ts");
+  assert.match(monitor, /if \(!options\.readOnly\) send\('sys\.resync', \{ channel: 'panel'/);
   const chat = src("CoreChat.tsx");
   assert.match(chat, /readOnly/);
   const css = src("styles.css");

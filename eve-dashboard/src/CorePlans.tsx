@@ -30,6 +30,7 @@ import {
 	type PrunedPlanNode,
 } from "./lib/eve-core-plans";
 import { PlanSourcePanel } from "./CorePlanSource";
+import { isIphoneMode } from "./lib/iphone-mode";
 import {
 	getCoreRegistryCards,
 	subscribeCoreRegistry,
@@ -564,8 +565,12 @@ export function Plans() {
 					/>
 				)}
 			</Panel>
-			<PlanSourcePanel openKey={sourceOpen.key} openNonce={sourceOpen.nonce}
-				onFiles={onSourceFiles} />
+			{isIphoneMode() ? (
+				<p className="muted small">iPhone lecture seule : arbre des plans seul, fichiers source non demandes (refus Core sans requete).</p>
+			) : (
+				<PlanSourcePanel openKey={sourceOpen.key} openNonce={sourceOpen.nonce}
+					onFiles={onSourceFiles} />
+			)}
 		</div>
 	);
 }

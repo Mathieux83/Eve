@@ -330,6 +330,7 @@ async function panelApi(path: string, init: RequestInit, fetchFn?: FetchFn): Pro
 }
 
 export async function fetchPanelFiles(fetchFn?: FetchFn): Promise<PanelFileMeta[]> {
+  if (transport?.readOnly) throw new PanelApiError(403, "lecture_seule", "Panneau refuse sur iPhone : aucun acces, aucune requete.", null);
   const result = await panelApi('/api/v1/panel/files', { method: 'GET' }, fetchFn);
   const files = Array.isArray(result.files)
     ? result.files.map(parsePanelFile).filter((f): f is PanelFileMeta => f !== null)
@@ -340,6 +341,7 @@ export async function fetchPanelFiles(fetchFn?: FetchFn): Promise<PanelFileMeta[
 
 export interface PanelFileContent extends PanelFileMeta { content: string }
 export async function fetchPanelFile(pathKey: string, fetchFn?: FetchFn): Promise<PanelFileContent> {
+  if (transport?.readOnly) throw new PanelApiError(403, "lecture_seule", "Panneau refuse sur iPhone : aucun acces, aucune requete.", null);
   const result = await panelApi(
     `/api/v1/panel/files/${encodeURIComponent(pathKey)}`, { method: 'GET' }, fetchFn,
   );
