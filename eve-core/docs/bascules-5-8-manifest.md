@@ -208,3 +208,58 @@ token/scope. Preparation isolee seulement, ordre manifeste respecte,
   Reste 7.3 prod : cablage send-command reel + retour v5 en
   fenetre supervisee apres 8.1, fallback prod NON prouve,
   porte bascule reste fermee, aucun forcage du canal PC unique.
+
+## Reprise Adam ID 11 - 25/12/2026 19:20 (sous Bob ID 1)
+
+Contexte recu : Mathieux autorise bascule prod + retrait v5 SI tout
+prouve, suppression directe en cas de doute = garee. Feu Bob
+migration verte requis avant toute suppression v5. Fenetre prod
+NON sure a 19:20 : Otto ID10 bascule service EveCore prod en cours
+(arret shadow annonce), Tim ID6 integration ConPTY 8.2 dans
+feat/mix-tauri-console b84c4d2 tests en cours. Donc AUCUN geste
+prod Adam, aucun toucher Core 2027/v5/relay, preuves isolees
+worktree ticket/bascules-core seulement, ordre 5.2 -> 6.3 -> 8.1
+-> 7.3 dernier respecte.
+
+- Tests isoles rerun 19dd31e : bascule+run_client unit 8/8,
+  chat_integration 2/2, panel_integration 1/1, pty_integration
+  4/4, run_integration 1/1, run_client_integration 1/1, exit 0.
+  cargo fmt --check exit 0.
+- Porte : bascule check --go --rollback-rehearsed --prod-safe
+  exit 0 : 5.2 ready=true ; 6.3/7.3/8.1 ready=false blocker
+  fallback_non_prouve_en_conditions_reelles ; 5.3 appairage
+  iPhone (hors perimetre) ; 8.2 conpty_non_branche dans CETTE
+  branche (ConPTY Jorge integre par Tim dans feat, pas ici).
+  bascule apply refuse exit 2, prod inchangee.
+- Rollback shadow rejoue x2 exit 0 : bascules-manifest
+  -RehearseRollback (temp) + run-bascule-prep -RehearseRollback
+  -DataDir temp isole (pas le shadow Otto), temp nettoye.
+  v5 pid 8684, Core pid 20136, relay pid 28848 inchanges,
+  ports 2027/8765/8766/8767/8768 en ecoute.
+- 5.2 partiel : chat ProgramData 697 lignes sha12=549CF0440E5E,
+  Public 310 lignes sha12=729FF03862E1, inchanges. Observation
+  double ecriture mesuree prod + bascule source : NON faites,
+  attendent service Otto stable + fenetre sure + feu Bob.
+- 6.3 partiel : panel 1/1 isole, rollback fichier shadow deja
+  prouve (17:09). Panel reel repete + retrait write-queue prod
+  + rollback bridge : NON faits, fallback reel non prouve.
+- 8.1 partiel : pty 4/4, relay prod 28848 conserve, relance
+  shadow deja prouvee (17:09). PTY Core prod observe +
+  suppression relay : NON faits, doute = gare.
+- 7.3 STOP prod dernier : run_client isole 1/1 + retour v5 temp
+  prouves (18:24, rerun vert), cablage send-command reel +
+  retour v5 fenetre supervisee : NON faits, canal PC unique.
+- Integration feat : ticket = 8 fichiers (bascule.rs, lib.rs,
+  main.rs, run_client.rs, run_client_integration.rs, manifeste,
+  bascules-manifest.ps1, plan). merge-tree vs feat b84c4d2 :
+  conflit plan seul, lib.rs/main.rs auto-merge OK. Merge a faire
+  par/avec Tim ID6 (coordination fichiers, plan lignes Tim/Jorge/
+  Adam conservees), pas pendant ses tests feat. Aucun merge/
+  push main/tag/secret, v5 non supprimee.
+
+Restants prod dans l ordre, apres Otto service stable + Tim feat
+vert + feu Bob migration verte : 5.2 observation mesuree puis
+source Core ; 6.3 panel reel repete puis retrait write-queue ;
+8.1 PTY Core prod observe puis suppression relay ; 7.3 dernier
+send-command client Core + retour v5 prouve en fenetre
+supervisee ; retrait v5 seulement ensuite, doute = gare.

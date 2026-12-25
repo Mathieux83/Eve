@@ -359,7 +359,7 @@ Superviseur Plans. Bloquée par étapes 1 et 2.
 Superviseur Chat. Bloquée par étape 1.
 
 - [x] Point 5.1 : import historique chat depuis `C:\ProgramData\Eve\data\chat.jsonl` source actuelle, ancien `C:\Users\Public\eve-chat\chat.jsonl` seulement en contrôle de déduplication par ID/hash, comptage et hash avant/après, canaux et présence.
-- Point 5.2 : double écriture transitoire contrôlée puis bascule, pièces jointes API. [partiel Adam 25/12 18:24 : suspendu priorite iPhone unauthorized Sara/Jade, aucun geste Core 2027, observation double ecriture + bascule source restantes]
+- Point 5.2 : double écriture transitoire contrôlée puis bascule, pièces jointes API. [partiel Adam 25/12 18:24 : suspendu priorite iPhone unauthorized Sara/Jade, aucun geste Core 2027, observation double ecriture + bascule source restantes] [reprise Adam 25/12 19:20 : gate ready=true go+rollback+prod-safe, chat 2/2, 697/310 hash inchanges, prod garee Otto service+Tim feat, observation+bascule source apres feu Bob]
 - Point 5.3 : clients Dashboard, terminal et iPhone éventuel sur même protocole.
 - Rollback : arrêt double écriture, retour chat v5 source unique, messages Core exportés et dédupliqués par ID avant réimport éventuel.
 - Critère sortie : round-trip VM, Dashboard, terminal prouvé, aucune perte ni doublon après reconnexion.
@@ -370,7 +370,7 @@ Superviseur Panneau. Bloquée par étapes 1 et 5 si write-queue chat encore util
 
 - [x] Point 6.1 : module `files`, allowlist, CAS sha256, `.bak`, journal, UTF-8. Lieu d’exécution tranché : Core orchestre et autorise, agent VM exécute lecture/écriture des 7 fichiers vivant sur la VM et renvoie hash et journal ; aucun fichier VM écrit directement depuis le PC.
 - [x] Point 6.2 : API lecture/écriture, événement `panel.file_changed`, conflit provoqué.
-- Point 6.3 : retrait write-queue bridge après preuve, rollback fichier. [partiel Adam 25/12 18:24 : suspendu priorite iPhone, rollback fichier shadow deja prouve, panel reel repete + retrait prod restants]
+- Point 6.3 : retrait write-queue bridge après preuve, rollback fichier. [partiel Adam 25/12 18:24 : suspendu priorite iPhone, rollback fichier shadow deja prouve, panel reel repete + retrait prod restants] [reprise Adam 25/12 19:20 : panel 1/1 isole, gate fallback reel non prouve, retrait write-queue gare, panel reel repete+rollback bridge restants]
 - Critère sortie : écriture réelle, conflit, sauvegarde, journal et retour arrière prouvés. Diff avant écriture pour toute retouche skill/règle/config d'Eve, règle inchangée.
 
 ### Étape 7 — Eve Run executor unique
@@ -379,14 +379,14 @@ Superviseur Executor. Bloquée par D1 tranchée, étapes 1, 2, exercice rollback
 
 - [x] Point 7.1 : `executor`, voies, mutex repo/`gh`, porte CPU, timeouts, rédaction, idempotence.
 - [x] Point 7.2 : `session_bridge` si option recommandée, visibilité terminal, `gh` session interactive.
-- Point 7.3 : bascule exclusive v5 vers Core sous verrou, `send-command` devient client Core. [STOP prod Adam 25/12 18:24, dernier : client Core isole run_client prouve port 0 + retour v5 temp 1/1, refus 2027 exit 2, cablage send-command prod + retour v5 reel restants en fenetre supervisee]
+- Point 7.3 : bascule exclusive v5 vers Core sous verrou, `send-command` devient client Core. [STOP prod Adam 25/12 18:24, dernier : client Core isole run_client prouve port 0 + retour v5 temp 1/1, refus 2027 exit 2, cablage send-command prod + retour v5 reel restants en fenetre supervisee] [reprise Adam 25/12 19:20 STOP prod dernier : run_client 1/1 rerun, rollback shadow x2 exit 0 temp isole, gate fallback reel non prouve, cablage send-command+retour v5 supervise restants]
 - Critère sortie : succès, échec, parallélisme, sérialisation git/`gh`, pickup et sorties longues prouvés ; rollback v5 rejoué avant bascule définitive.
 
 ### Étape 8 — PTY unifié
 
 Superviseur PTY. Bloquée par étapes 1 et 7 si session bridge partagée.
 
-- Point 8.1 : PTY VM dans agent unique, suppression relay séparé après preuve. [partiel Adam 25/12 18:24 : suspendu priorite iPhone, relance relay shadow deja prouvee, relay prod conserve, suppression restante apres PTY Core prod observe]
+- Point 8.1 : PTY VM dans agent unique, suppression relay séparé après preuve. [partiel Adam 25/12 18:24 : suspendu priorite iPhone, relance relay shadow deja prouvee, relay prod conserve, suppression restante apres PTY Core prod observe] [reprise Adam 25/12 19:20 : pty 4/4, relay 28848 conserve, gate fallback reel non prouve, suppression relay garee doute, PTY Core prod observe restant]
 - Point 8.2 : PTY PC éventuel via session bridge, ConPTY, resize, scrollback. [bloque Adam 25/12 reprise 17:09 : ConPTY non branche, not_implemented, chantier dedie independant]
 - [x] Point 8.3 : xterm Dashboard sur canal `pty`, backpressure et priorités.
 - Rollback : retour relay PTY séparé et agent actuel, sessions Core fermées proprement, aucun processus orphelin.
