@@ -65,3 +65,13 @@ test('3.2 Panneau : grille 2 colonnes équilibrée, aucun doublon template, sour
   assert.match(panel, /registrySkills/);
   assert.match(panel, /vm\?\.tools|vm\.tools/);
 });
+
+test('3.3 Éditeur fichier fermable : bouton Fermer, garde brouillon, retour focus', () => {
+  const panel = src('CorePanel.tsx');
+  assert.match(panel, /data-testid='core-panel-close'/);
+  assert.match(panel, />\s*Fermer\s*</);
+  assert.match(panel, /core-panel-close-confirm/);
+  assert.match(panel, /brouillon.*perdu|perdre.*brouillon/i);
+  assert.match(panel, /core-panel-open-\$\{.*\}.*focus|focus\(\)/);
+  assert.match(panel, /setLoaded\(null\)/);
+});

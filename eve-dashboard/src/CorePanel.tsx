@@ -52,6 +52,7 @@ export function CorePanel({ query, toast }: { query: string; toast: (m: string) 
 	const [busy, setBusy] = useState(false);
 	const [lastWrite, setLastWrite] = useState<PanelWriteResult | null>(null);
 	const [externalSha, setExternalSha] = useState<string | null>(null);
+	const [confirmClose, setConfirmClose] = useState(false);
 	const commandIdRef = useRef<string | null>(null);
 	const ownWriteShaRef = useRef<string | null>(null);
 	const fetchedForRef = useRef<string>("");
@@ -106,6 +107,32 @@ export function CorePanel({ query, toast }: { query: string; toast: (m: string) 
 			setBusy(false);
 		}
 	}, []);
+
+	// Point 3.3 : fermeture de l'éditeur, garde brouillon avec
+	// confirmation explicite, retour du focus au bouton d'ouverture.
+	const closeEditor = () => {
+		const pathKey = loaded?.path_key;
+		setLoaded(null);
+		setSelected(null);
+		setDraft("");
+		setPhase("edit");
+		setDiffBase(null);
+		setConflictCurrent(null);
+		setExternalSha(null);
+		setConfirmClose(false);
+		commandIdRef.current = null;
+		if (pathKey) {
+			window.requestAnimationFrame(() => {
+				document
+					.querySelector<HTMLButtonElement>(`[data-testid='core-panel-open-${pathKey}']`)
+					?.focus();
+			});
+		}
+	};
+	const requestClose = () => {
+		if (dirty) setConfirmClose(true);
+		else closeEditor();
+	};
 
 	const requestOpen = (pathKey: string) => {
 		if (dirty && pathKey !== selected) {
@@ -315,7 +342,29 @@ export function CorePanel({ query, toast }: { query: string; toast: (m: string) 
 							onClick={showDiff} disabled={!dirty || Boolean(validation) || busy}>
 							Voir le diff avant écriture
 						</button>
+						<button type='button' className='btn' data-testid='core-panel-close'
+							onClick={requestClose} disabled={busy}>
+							Fermer
+						</button>
 					</div>
+					{confirmClose && (
+						<div className='alert' role='alert' data-testid='core-panel-close-guard'>
+							<p>
+								Modifications non écrites sur {loaded.file_name} : fermer
+								maintenant perdra le brouillon. Écris-le (diff + confirmation)
+								ou confirme la fermeture.
+							</p>
+							<div className='core-panel-actions'>
+								<button type='button' className='btn' onClick={() => setConfirmClose(false)}>
+									Garder le brouillon
+								</button>
+								<button type='button' className='btn btn-accent' data-testid='core-panel-close-confirm'
+									onClick={closeEditor}>
+									Fermer et perdre le brouillon
+								</button>
+							</div>
+						</div>
+					)}
 
 					{diff && phase !== "edit" && (
 						<div data-testid={phase === "conflict" ? "core-panel-conflict" : "core-panel-diff"}>
