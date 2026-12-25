@@ -294,6 +294,9 @@ impl Chat {
                 invalid += 1;
                 continue;
             };
+            // Auteurs v5 historiques en minuscules, récents capitalisés
+            // (Eve/Mathieux prouvés 25/12) : normalisation avant contrôle.
+            let from = from.to_lowercase();
             if v.get("type").and_then(|x| x.as_str()).unwrap_or("msg") != "msg"
                 || !matches!(from.as_str(), "mathieux" | "eve")
                 || !valid_id(&id)
@@ -559,12 +562,16 @@ mod tests {
             "{\"id\":\"b2\",\"from\":\"eve\",\"text\":\"yo\",\"ts\":\"2026-12-20T20:01:00Z\",\"type\":\"msg\"}\n",
             "pas json\n",
             "{\"id\":\"c3\",\"from\":\"intrus\",\"text\":\"x\",\"ts\":\"2026-12-20T20:02:00Z\",\"type\":\"msg\"}\n",
+            "{\"id\":\"d4\",\"from\":\"Eve\",\"text\":\"capitalise\",\"ts\":\"2026-12-22T17:13:05Z\",\"type\":\"msg\"}\n",
+            "{\"id\":\"e5\",\"from\":\"Mathieux\",\"text\":\"aussi\",\"ts\":\"2026-12-22T17:14:05Z\",\"type\":\"msg\"}\n",
         );
         let (report, added) = chat.import_v5_text("test", text);
-        assert_eq!(report["added"], 2);
+        assert_eq!(report["added"], 4);
+        assert_eq!(chat.messages["d4"].author, "eve");
+        assert_eq!(chat.messages["e5"].author, "mathieux");
         assert_eq!(report["duplicates"], 1);
         assert_eq!(report["invalid"], 2);
-        assert_eq!(added.len(), 2);
+        assert_eq!(added.len(), 4);
         let (report2, added2) = chat.import_v5_text("test", text);
         assert_eq!(report2["added"], 0);
         assert_eq!(report2["replayed"], true);
