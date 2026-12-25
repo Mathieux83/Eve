@@ -208,9 +208,11 @@ fn eve_file_write_action(
     }
     match register_pending_write(pending, id, conn_id) {
         PendingWriteOutcome::Tracked => EveFileWriteAction::Relay,
-        PendingWriteOutcome::Duplicate => EveFileWriteAction::Error(
-            eve_file_write_error_fanout(conn_id, id, "id deja en attente"),
-        ),
+        PendingWriteOutcome::Duplicate => EveFileWriteAction::Error(eve_file_write_error_fanout(
+            conn_id,
+            id,
+            "id deja en attente",
+        )),
         PendingWriteOutcome::Full => EveFileWriteAction::Error(eve_file_write_error_fanout(
             conn_id,
             id,
@@ -284,10 +286,7 @@ fn eve_info_persist_allowed(role: Role, info: &serde_json::Value) -> bool {
 /// Cible du resultat d'une ecriture : la connexion emettrice suivie
 /// par id. Id inconnu (emettrice partie, id forge) : aucun relais —
 /// le contenu d'un resultat "conflict" ne fuit vers aucun autre client.
-fn eve_file_write_result_target(
-    pending: &HashMap<String, u64>,
-    id: &str,
-) -> Option<FanoutTarget> {
+fn eve_file_write_result_target(pending: &HashMap<String, u64>, id: &str) -> Option<FanoutTarget> {
     pending.get(id).map(|conn| FanoutTarget::Conn(*conn))
 }
 
@@ -434,11 +433,7 @@ fn eve_command_action(
         return EveCommandAction::Ignore;
     }
     if !eve_command_relay_allowed(role, frame_len) {
-        return EveCommandAction::Error(eve_command_error_fanout(
-            conn_id,
-            id,
-            "trame trop grosse",
-        ));
+        return EveCommandAction::Error(eve_command_error_fanout(conn_id, id, "trame trop grosse"));
     }
     match register_pending_command(pending, id, conn_id, cmd) {
         PendingCommandOutcome::Tracked => EveCommandAction::Relay,
@@ -537,7 +532,9 @@ fn eve_command_result_target(
     pending: &HashMap<String, PendingCommand>,
     id: &str,
 ) -> Option<FanoutTarget> {
-    pending.get(id).map(|tracked| FanoutTarget::Conn(tracked.conn))
+    pending
+        .get(id)
+        .map(|tracked| FanoutTarget::Conn(tracked.conn))
 }
 
 struct Shared {
@@ -627,7 +624,9 @@ fn load_or_create_token() -> std::io::Result<String> {
         resolve_token(env_raw.as_deref(), &token_candidate_paths(), &create_path)?;
     let source = match source {
         TokenSource::Env => {
-            eprintln!("[eve-chat-server] token fourni par EVE_CHAT_TOKEN (aucun fichier lu ni cree)");
+            eprintln!(
+                "[eve-chat-server] token fourni par EVE_CHAT_TOKEN (aucun fichier lu ni cree)"
+            );
             return Ok(token);
         }
         TokenSource::File(path) => path,
@@ -676,7 +675,11 @@ fn append_to_log(msg: &Msg) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         Ok(mut f) => {
             if let Ok(line) = serde_json::to_string(msg) {
                 let _ = writeln!(f, "{line}");
@@ -1320,8 +1323,14 @@ fn append_server_log(msg: &str) {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-            let ts = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string();
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            let ts = chrono::Local::now()
+                .format("%Y-%m-%dT%H:%M:%S%:z")
+                .to_string();
             let _ = writeln!(f, "{}", server_log_line(&ts, msg));
         }
     }
@@ -1398,7 +1407,9 @@ mod tests {
 
     #[test]
     fn eve_system_garde_schema_et_taille() {
-        assert!(eve_system_valide(&serde_json::json!({"schema": 1, "cpu": {}})));
+        assert!(eve_system_valide(
+            &serde_json::json!({"schema": 1, "cpu": {}})
+        ));
         // non-objet rejete
         assert!(!eve_system_valide(&serde_json::json!([1, 2, 3])));
         assert!(!eve_system_valide(&serde_json::json!("texte")));
@@ -1463,16 +1474,31 @@ mod tests {
             target: FanoutTarget::Role(Role::Bridge),
             json: "{}".to_string(),
         };
-        assert!(fanout_visible(&fan, 3, Role::Bridge), "le bridge doit recevoir");
-        assert!(!fanout_visible(&fan, 4, Role::Client), "un autre client ne recoit pas");
-        assert!(!fanout_visible(&fan, 2, Role::Client), "l'emetteur ne recoit pas son echo");
+        assert!(
+            fanout_visible(&fan, 3, Role::Bridge),
+            "le bridge doit recevoir"
+        );
+        assert!(
+            !fanout_visible(&fan, 4, Role::Client),
+            "un autre client ne recoit pas"
+        );
+        assert!(
+            !fanout_visible(&fan, 2, Role::Client),
+            "l'emetteur ne recoit pas son echo"
+        );
 
         // Garde d'emission : seul un client relaie ; un bridge emetteur est
         // ignore ; une trame > 4 Mio est refusee avant relais.
         assert!(eve_file_write_relay_allowed(Role::Client, 100));
         assert!(!eve_file_write_relay_allowed(Role::Bridge, 100));
-        assert!(eve_file_write_relay_allowed(Role::Client, EVE_FILE_WRITE_MAX_FRAME));
-        assert!(!eve_file_write_relay_allowed(Role::Client, EVE_FILE_WRITE_MAX_FRAME + 1));
+        assert!(eve_file_write_relay_allowed(
+            Role::Client,
+            EVE_FILE_WRITE_MAX_FRAME
+        ));
+        assert!(!eve_file_write_relay_allowed(
+            Role::Client,
+            EVE_FILE_WRITE_MAX_FRAME + 1
+        ));
 
         // Resultat : cible la connexion emettrice suivie par id, personne d'autre.
         let mut pending: HashMap<String, u64> = HashMap::new();
@@ -1487,9 +1513,18 @@ mod tests {
             target: FanoutTarget::Conn(2),
             json: "{}".to_string(),
         };
-        assert!(fanout_visible(&res, 2, Role::Client), "l'emettrice recoit le resultat");
-        assert!(!fanout_visible(&res, 4, Role::Client), "un autre client ne recoit pas");
-        assert!(!fanout_visible(&res, 5, Role::Bridge), "aucun bridge ne recoit le resultat");
+        assert!(
+            fanout_visible(&res, 2, Role::Client),
+            "l'emettrice recoit le resultat"
+        );
+        assert!(
+            !fanout_visible(&res, 4, Role::Client),
+            "un autre client ne recoit pas"
+        );
+        assert!(
+            !fanout_visible(&res, 5, Role::Bridge),
+            "aucun bridge ne recoit le resultat"
+        );
     }
 
     #[test]
@@ -1507,9 +1542,16 @@ mod tests {
         };
         let frame = serde_json::to_string(&env).unwrap();
         assert!(frame.len() > 1024 * 1024, "trame={}", frame.len());
-        assert!(frame.len() <= EVE_FILE_WRITE_MAX_FRAME, "trame={}", frame.len());
+        assert!(
+            frame.len() <= EVE_FILE_WRITE_MAX_FRAME,
+            "trame={}",
+            frame.len()
+        );
         assert!(eve_file_write_relay_allowed(Role::Client, frame.len()));
-        assert!(!eve_file_write_relay_allowed(Role::Client, EVE_FILE_WRITE_MAX_FRAME + 1));
+        assert!(!eve_file_write_relay_allowed(
+            Role::Client,
+            EVE_FILE_WRITE_MAX_FRAME + 1
+        ));
         // Le pire cas legal est effectivement relaye et suivi.
         let mut pending: HashMap<String, u64> = HashMap::new();
         let action = eve_file_write_action(
@@ -1520,7 +1562,10 @@ mod tests {
             &mut pending,
         );
         assert!(matches!(action, EveFileWriteAction::Relay));
-        assert_eq!(pending.get("3f6b2c1e-0000-4000-8000-000000000001"), Some(&2));
+        assert_eq!(
+            pending.get("3f6b2c1e-0000-4000-8000-000000000001"),
+            Some(&2)
+        );
     }
 
     #[test]
@@ -1534,7 +1579,11 @@ mod tests {
             base_sha256: "a".repeat(64),
         };
         let frame = serde_json::to_string(&env).unwrap();
-        assert!(frame.len() > EVE_FILE_WRITE_MAX_FRAME, "trame={}", frame.len());
+        assert!(
+            frame.len() > EVE_FILE_WRITE_MAX_FRAME,
+            "trame={}",
+            frame.len()
+        );
 
         let mut pending: HashMap<String, u64> = HashMap::new();
         let action = eve_file_write_action(Role::Client, frame.len(), "id-grosse", 2, &mut pending);
@@ -1542,12 +1591,23 @@ mod tests {
             EveFileWriteAction::Error(fan) => {
                 assert_eq!(fan.sender, 0, "emettrice serveur, pas l'echo client");
                 assert_eq!(fan.target, FanoutTarget::Conn(2));
-                assert!(fanout_visible(&fan, 2, Role::Client), "l'emettrice recoit l'erreur");
-                assert!(!fanout_visible(&fan, 4, Role::Client), "un autre client ne recoit pas");
-                assert!(!fanout_visible(&fan, 3, Role::Bridge), "aucun bridge ne recoit");
+                assert!(
+                    fanout_visible(&fan, 2, Role::Client),
+                    "l'emettrice recoit l'erreur"
+                );
+                assert!(
+                    !fanout_visible(&fan, 4, Role::Client),
+                    "un autre client ne recoit pas"
+                );
+                assert!(
+                    !fanout_visible(&fan, 3, Role::Bridge),
+                    "aucun bridge ne recoit"
+                );
                 let back: Envelope = serde_json::from_str(&fan.json).unwrap();
                 match back {
-                    Envelope::EveFileWriteResult { id, status, error, .. } => {
+                    Envelope::EveFileWriteResult {
+                        id, status, error, ..
+                    } => {
                         assert_eq!(id, "id-grosse");
                         assert_eq!(status, "error");
                         assert_eq!(error.as_deref(), Some("trame trop grosse"));
@@ -1561,15 +1621,28 @@ mod tests {
 
         // Un bridge emetteur d'une eve_file_write reste ignore (pas d'erreur).
         let mut pending2: HashMap<String, u64> = HashMap::new();
-        let action2 = eve_file_write_action(Role::Bridge, frame.len(), "id-grosse", 3, &mut pending2);
+        let action2 =
+            eve_file_write_action(Role::Bridge, frame.len(), "id-grosse", 3, &mut pending2);
         assert!(matches!(action2, EveFileWriteAction::Ignore));
 
         // Extraction d'id pour le chemin trame illisible : id present ou non.
-        assert_eq!(extract_eve_file_write_id(&frame), Some("id-grosse".to_string()));
+        assert_eq!(
+            extract_eve_file_write_id(&frame),
+            Some("id-grosse".to_string())
+        );
         assert_eq!(extract_eve_file_write_id("{pas du json"), None);
-        assert_eq!(extract_eve_file_write_id("{\"type\":\"eve_file_write\",\"path_key\":\"tools\"}"), None);
-        assert_eq!(extract_eve_file_write_id("{\"type\":\"msg\",\"id\":\"x\"}"), None);
-        assert_eq!(extract_eve_file_write_id("{\"type\":\"eve_file_write\",\"id\":\"\"}"), None);
+        assert_eq!(
+            extract_eve_file_write_id("{\"type\":\"eve_file_write\",\"path_key\":\"tools\"}"),
+            None
+        );
+        assert_eq!(
+            extract_eve_file_write_id("{\"type\":\"msg\",\"id\":\"x\"}"),
+            None
+        );
+        assert_eq!(
+            extract_eve_file_write_id("{\"type\":\"eve_file_write\",\"id\":\"\"}"),
+            None
+        );
     }
 
     #[test]
@@ -1580,7 +1653,10 @@ mod tests {
         for i in 0..EVE_FILE_WRITE_MAX_PENDING {
             pending.insert(format!("id-{i}"), 9);
         }
-        assert_eq!(register_pending_write(&mut pending, "id-nouveau", 2), PendingWriteOutcome::Full);
+        assert_eq!(
+            register_pending_write(&mut pending, "id-nouveau", 2),
+            PendingWriteOutcome::Full
+        );
         let action = eve_file_write_action(Role::Client, 100, "id-nouveau", 2, &mut pending);
         match action {
             EveFileWriteAction::Error(fan) => {
@@ -1589,7 +1665,9 @@ mod tests {
                 assert!(!fanout_visible(&fan, 4, Role::Client));
                 let back: Envelope = serde_json::from_str(&fan.json).unwrap();
                 match back {
-                    Envelope::EveFileWriteResult { id, status, error, .. } => {
+                    Envelope::EveFileWriteResult {
+                        id, status, error, ..
+                    } => {
                         assert_eq!(id, "id-nouveau");
                         assert_eq!(status, "error");
                         assert_eq!(error.as_deref(), Some("trop de demandes en attente"));
@@ -1606,11 +1684,18 @@ mod tests {
         // l'emettrice suivie n'est pas ecrasee.
         let mut pending2: HashMap<String, u64> = HashMap::new();
         pending2.insert("id-1".to_string(), 2);
-        assert_eq!(register_pending_write(&mut pending2, "id-1", 4), PendingWriteOutcome::Duplicate);
+        assert_eq!(
+            register_pending_write(&mut pending2, "id-1", 4),
+            PendingWriteOutcome::Duplicate
+        );
         let action2 = eve_file_write_action(Role::Client, 100, "id-1", 4, &mut pending2);
         match action2 {
             EveFileWriteAction::Error(fan) => {
-                assert_eq!(fan.target, FanoutTarget::Conn(4), "la seconde emettrice recoit l'erreur");
+                assert_eq!(
+                    fan.target,
+                    FanoutTarget::Conn(4),
+                    "la seconde emettrice recoit l'erreur"
+                );
                 let back: Envelope = serde_json::from_str(&fan.json).unwrap();
                 match back {
                     Envelope::EveFileWriteResult { status, error, .. } => {
@@ -1622,11 +1707,18 @@ mod tests {
             }
             _ => panic!("refus explicite attendu"),
         }
-        assert_eq!(pending2.get("id-1"), Some(&2), "emettrice suivie non ecrasee");
+        assert_eq!(
+            pending2.get("id-1"),
+            Some(&2),
+            "emettrice suivie non ecrasee"
+        );
 
         // Cas normal : suivi puis relais.
         let mut pending3: HashMap<String, u64> = HashMap::new();
-        assert_eq!(register_pending_write(&mut pending3, "id-ok", 2), PendingWriteOutcome::Tracked);
+        assert_eq!(
+            register_pending_write(&mut pending3, "id-ok", 2),
+            PendingWriteOutcome::Tracked
+        );
         assert_eq!(pending3.get("id-ok"), Some(&2));
     }
 
@@ -1652,11 +1744,18 @@ mod tests {
         assert!(!eve_info_valide(&serde_json::json!({"schema": "1"})));
 
         // Borne serialisee exacte : a la borne accepte, un octet de plus refuse.
-        let base = serde_json::to_string(&serde_json::json!({"schema": 1, "x": ""})).unwrap().len();
-        let a_la_borne = serde_json::json!({"schema": 1, "x": "a".repeat(EVE_INFO_MAX_SERIALIZED - base)});
-        assert_eq!(serde_json::to_string(&a_la_borne).unwrap().len(), EVE_INFO_MAX_SERIALIZED);
+        let base = serde_json::to_string(&serde_json::json!({"schema": 1, "x": ""}))
+            .unwrap()
+            .len();
+        let a_la_borne =
+            serde_json::json!({"schema": 1, "x": "a".repeat(EVE_INFO_MAX_SERIALIZED - base)});
+        assert_eq!(
+            serde_json::to_string(&a_la_borne).unwrap().len(),
+            EVE_INFO_MAX_SERIALIZED
+        );
         assert!(eve_info_valide(&a_la_borne));
-        let trop_gros = serde_json::json!({"schema": 1, "x": "a".repeat(EVE_INFO_MAX_SERIALIZED - base + 1)});
+        let trop_gros =
+            serde_json::json!({"schema": 1, "x": "a".repeat(EVE_INFO_MAX_SERIALIZED - base + 1)});
         assert!(!eve_info_valide(&trop_gros));
 
         // Garde bridge-only du bras EveInfo : un client emetteur est ignore.
@@ -1670,8 +1769,14 @@ mod tests {
         assert_eq!(EVE_FILE_WRITE_RESULT_MAX_FRAME, 4 * 1024 * 1024);
         assert!(eve_file_write_result_relay_allowed(Role::Bridge, 100));
         assert!(!eve_file_write_result_relay_allowed(Role::Client, 100));
-        assert!(eve_file_write_result_relay_allowed(Role::Bridge, EVE_FILE_WRITE_RESULT_MAX_FRAME));
-        assert!(!eve_file_write_result_relay_allowed(Role::Bridge, EVE_FILE_WRITE_RESULT_MAX_FRAME + 1));
+        assert!(eve_file_write_result_relay_allowed(
+            Role::Bridge,
+            EVE_FILE_WRITE_RESULT_MAX_FRAME
+        ));
+        assert!(!eve_file_write_result_relay_allowed(
+            Role::Bridge,
+            EVE_FILE_WRITE_RESULT_MAX_FRAME + 1
+        ));
 
         // Resultat > 4 Mio : non relaye tel quel ; l'emettrice suivie recoit
         // une erreur synthetique, le suivi est consomme.
@@ -1693,7 +1798,9 @@ mod tests {
                 assert!(!fanout_visible(&fan, 4, Role::Client));
                 let back: Envelope = serde_json::from_str(&fan.json).unwrap();
                 match back {
-                    Envelope::EveFileWriteResult { id, status, error, .. } => {
+                    Envelope::EveFileWriteResult {
+                        id, status, error, ..
+                    } => {
                         assert_eq!(id, "id-1");
                         assert_eq!(status, "error");
                         assert_eq!(error.as_deref(), Some("resultat trop gros"));
@@ -1708,16 +1815,22 @@ mod tests {
         // Resultat normal : relaye a l'emettrice suivie, suivi consomme.
         let mut pending2: HashMap<String, u64> = HashMap::new();
         pending2.insert("id-1".to_string(), 2);
-        let action2 = eve_file_write_result_action(Role::Bridge, 100, "id-1", "ok", 3, &mut pending2);
-        assert!(matches!(action2, EveFileWriteResultAction::Relay(FanoutTarget::Conn(2))));
+        let action2 =
+            eve_file_write_result_action(Role::Bridge, 100, "id-1", "ok", 3, &mut pending2);
+        assert!(matches!(
+            action2,
+            EveFileWriteResultAction::Relay(FanoutTarget::Conn(2))
+        ));
         assert!(pending2.is_empty());
 
         // Id inconnu ou role client : aucun relais, suivi intact.
         let mut pending3: HashMap<String, u64> = HashMap::new();
         pending3.insert("id-1".to_string(), 2);
-        let action3 = eve_file_write_result_action(Role::Bridge, 100, "inconnu", "ok", 3, &mut pending3);
+        let action3 =
+            eve_file_write_result_action(Role::Bridge, 100, "inconnu", "ok", 3, &mut pending3);
         assert!(matches!(action3, EveFileWriteResultAction::Ignore));
-        let action4 = eve_file_write_result_action(Role::Client, 100, "id-1", "ok", 2, &mut pending3);
+        let action4 =
+            eve_file_write_result_action(Role::Client, 100, "id-1", "ok", 2, &mut pending3);
         assert!(matches!(action4, EveFileWriteResultAction::Ignore));
         assert_eq!(pending3.get("id-1"), Some(&2));
     }
@@ -1728,16 +1841,31 @@ mod tests {
         // resultat final doit encore pouvoir etre relaye).
         let mut pending: HashMap<String, u64> = HashMap::new();
         pending.insert("id-1".to_string(), 2);
-        let action = eve_file_write_result_action(Role::Bridge, 100, "id-1", "pending", 3, &mut pending);
-        assert!(matches!(action, EveFileWriteResultAction::Relay(FanoutTarget::Conn(2))));
-        assert_eq!(pending.get("id-1"), Some(&2), "pending ne consomme pas le suivi");
+        let action =
+            eve_file_write_result_action(Role::Bridge, 100, "id-1", "pending", 3, &mut pending);
+        assert!(matches!(
+            action,
+            EveFileWriteResultAction::Relay(FanoutTarget::Conn(2))
+        ));
+        assert_eq!(
+            pending.get("id-1"),
+            Some(&2),
+            "pending ne consomme pas le suivi"
+        );
         // Un second pending est idempotent.
-        let action = eve_file_write_result_action(Role::Bridge, 100, "id-1", "pending", 3, &mut pending);
-        assert!(matches!(action, EveFileWriteResultAction::Relay(FanoutTarget::Conn(2))));
+        let action =
+            eve_file_write_result_action(Role::Bridge, 100, "id-1", "pending", 3, &mut pending);
+        assert!(matches!(
+            action,
+            EveFileWriteResultAction::Relay(FanoutTarget::Conn(2))
+        ));
         assert_eq!(pending.get("id-1"), Some(&2));
         // ok apres pending : relaye et consomme.
         let action = eve_file_write_result_action(Role::Bridge, 100, "id-1", "ok", 3, &mut pending);
-        assert!(matches!(action, EveFileWriteResultAction::Relay(FanoutTarget::Conn(2))));
+        assert!(matches!(
+            action,
+            EveFileWriteResultAction::Relay(FanoutTarget::Conn(2))
+        ));
         assert!(pending.is_empty(), "ok consomme le suivi");
         // Apres consommation, un nouveau resultat est ignore.
         let action = eve_file_write_result_action(Role::Bridge, 100, "id-1", "ok", 3, &mut pending);
@@ -1745,9 +1873,14 @@ mod tests {
         // conflict apres pending : consomme aussi.
         let mut pending2: HashMap<String, u64> = HashMap::new();
         pending2.insert("id-2".to_string(), 2);
-        let _ = eve_file_write_result_action(Role::Bridge, 100, "id-2", "pending", 3, &mut pending2);
-        let action = eve_file_write_result_action(Role::Bridge, 100, "id-2", "conflict", 3, &mut pending2);
-        assert!(matches!(action, EveFileWriteResultAction::Relay(FanoutTarget::Conn(2))));
+        let _ =
+            eve_file_write_result_action(Role::Bridge, 100, "id-2", "pending", 3, &mut pending2);
+        let action =
+            eve_file_write_result_action(Role::Bridge, 100, "id-2", "conflict", 3, &mut pending2);
+        assert!(matches!(
+            action,
+            EveFileWriteResultAction::Relay(FanoutTarget::Conn(2))
+        ));
         assert!(pending2.is_empty(), "conflict consomme le suivi");
     }
 
@@ -1756,11 +1889,13 @@ mod tests {
         // pending sur un id inconnu : aucun relais, suivi intact.
         let mut pending: HashMap<String, u64> = HashMap::new();
         pending.insert("id-1".to_string(), 2);
-        let action = eve_file_write_result_action(Role::Bridge, 100, "inconnu", "pending", 3, &mut pending);
+        let action =
+            eve_file_write_result_action(Role::Bridge, 100, "inconnu", "pending", 3, &mut pending);
         assert!(matches!(action, EveFileWriteResultAction::Ignore));
         assert_eq!(pending.get("id-1"), Some(&2));
         // pending emis par un client : ignore aussi (bridge seul).
-        let action = eve_file_write_result_action(Role::Client, 100, "id-1", "pending", 2, &mut pending);
+        let action =
+            eve_file_write_result_action(Role::Client, 100, "id-1", "pending", 2, &mut pending);
         assert!(matches!(action, EveFileWriteResultAction::Ignore));
         assert_eq!(pending.get("id-1"), Some(&2));
     }
@@ -1784,7 +1919,9 @@ mod tests {
                 assert_eq!(fan.target, FanoutTarget::Conn(2));
                 let back: Envelope = serde_json::from_str(&fan.json).unwrap();
                 match back {
-                    Envelope::EveFileWriteResult { id, status, error, .. } => {
+                    Envelope::EveFileWriteResult {
+                        id, status, error, ..
+                    } => {
                         assert_eq!(id, "id-1");
                         assert_eq!(status, "error");
                         assert_eq!(error.as_deref(), Some("resultat trop gros"));
@@ -1794,7 +1931,10 @@ mod tests {
             }
             _ => panic!("refus pending trop gros attendu"),
         }
-        assert!(!pending.contains_key("id-1"), "suivi consomme malgre pending");
+        assert!(
+            !pending.contains_key("id-1"),
+            "suivi consomme malgre pending"
+        );
     }
 
     #[test]
@@ -1820,7 +1960,10 @@ mod tests {
             .filter_map(|e| e.ok())
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
-        assert!(restes_tmp.is_empty(), "aucun tmp ne doit rester : {restes_tmp:?}");
+        assert!(
+            restes_tmp.is_empty(),
+            "aucun tmp ne doit rester : {restes_tmp:?}"
+        );
         std::env::remove_var("EVE_CHAT_DIR");
         let _ = std::fs::remove_dir_all(&dir);
 
@@ -1867,7 +2010,10 @@ mod tests {
             .filter_map(|e| e.ok())
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
-        assert!(restes_tmp.is_empty(), "aucun tmp ne doit rester : {restes_tmp:?}");
+        assert!(
+            restes_tmp.is_empty(),
+            "aucun tmp ne doit rester : {restes_tmp:?}"
+        );
         assert!(eve_info_path().ends_with("eve-info.json"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1881,17 +2027,32 @@ mod tests {
             target: FanoutTarget::Role(Role::Bridge),
             json: "{}".to_string(),
         };
-        assert!(fanout_visible(&fan, 3, Role::Bridge), "le bridge doit recevoir");
-        assert!(!fanout_visible(&fan, 4, Role::Client), "un autre client ne recoit pas");
-        assert!(!fanout_visible(&fan, 2, Role::Client), "l'emetteur ne recoit pas son echo");
+        assert!(
+            fanout_visible(&fan, 3, Role::Bridge),
+            "le bridge doit recevoir"
+        );
+        assert!(
+            !fanout_visible(&fan, 4, Role::Client),
+            "un autre client ne recoit pas"
+        );
+        assert!(
+            !fanout_visible(&fan, 2, Role::Client),
+            "l'emetteur ne recoit pas son echo"
+        );
 
         // Garde d'emission : seul un client relaie ; un bridge emetteur
         // est ignore ; une trame > 4 Mio est refusee avant relais.
         assert_eq!(EVE_COMMAND_MAX_FRAME, 4 * 1024 * 1024);
         assert!(eve_command_relay_allowed(Role::Client, 100));
         assert!(!eve_command_relay_allowed(Role::Bridge, 100));
-        assert!(eve_command_relay_allowed(Role::Client, EVE_COMMAND_MAX_FRAME));
-        assert!(!eve_command_relay_allowed(Role::Client, EVE_COMMAND_MAX_FRAME + 1));
+        assert!(eve_command_relay_allowed(
+            Role::Client,
+            EVE_COMMAND_MAX_FRAME
+        ));
+        assert!(!eve_command_relay_allowed(
+            Role::Client,
+            EVE_COMMAND_MAX_FRAME + 1
+        ));
 
         // Resultat : seule la connexion emettrice suivie par id le
         // recoit ; l'autre client ne recoit rien, aucun bridge non plus.
@@ -1910,9 +2071,18 @@ mod tests {
             target: FanoutTarget::Conn(2),
             json: "{}".to_string(),
         };
-        assert!(fanout_visible(&res, 2, Role::Client), "l'emettrice recoit le resultat");
-        assert!(!fanout_visible(&res, 4, Role::Client), "l'autre client ne recoit rien");
-        assert!(!fanout_visible(&res, 5, Role::Bridge), "aucun bridge ne recoit le resultat");
+        assert!(
+            fanout_visible(&res, 2, Role::Client),
+            "l'emettrice recoit le resultat"
+        );
+        assert!(
+            !fanout_visible(&res, 4, Role::Client),
+            "l'autre client ne recoit rien"
+        );
+        assert!(
+            !fanout_visible(&res, 5, Role::Bridge),
+            "aucun bridge ne recoit le resultat"
+        );
     }
 
     #[test]
@@ -1947,18 +2117,39 @@ mod tests {
         assert!(frame.len() > EVE_COMMAND_MAX_FRAME, "trame={}", frame.len());
 
         let mut pending: HashMap<String, PendingCommand> = HashMap::new();
-        let action =
-            eve_command_action(Role::Client, frame.len(), "id-grosse", "echo", 2, &mut pending);
+        let action = eve_command_action(
+            Role::Client,
+            frame.len(),
+            "id-grosse",
+            "echo",
+            2,
+            &mut pending,
+        );
         match action {
             EveCommandAction::Error(fan) => {
                 assert_eq!(fan.sender, 0, "emettrice serveur, pas l'echo client");
                 assert_eq!(fan.target, FanoutTarget::Conn(2));
-                assert!(fanout_visible(&fan, 2, Role::Client), "l'emettrice recoit l'erreur");
-                assert!(!fanout_visible(&fan, 4, Role::Client), "un autre client ne recoit pas");
-                assert!(!fanout_visible(&fan, 3, Role::Bridge), "aucun bridge ne recoit");
+                assert!(
+                    fanout_visible(&fan, 2, Role::Client),
+                    "l'emettrice recoit l'erreur"
+                );
+                assert!(
+                    !fanout_visible(&fan, 4, Role::Client),
+                    "un autre client ne recoit pas"
+                );
+                assert!(
+                    !fanout_visible(&fan, 3, Role::Bridge),
+                    "aucun bridge ne recoit"
+                );
                 let back: Envelope = serde_json::from_str(&fan.json).unwrap();
                 match back {
-                    Envelope::EveCommandResult { id, exit, stderr, error, .. } => {
+                    Envelope::EveCommandResult {
+                        id,
+                        exit,
+                        stderr,
+                        error,
+                        ..
+                    } => {
                         assert_eq!(id, "id-grosse");
                         assert_eq!(exit, Some(-1));
                         assert_eq!(error.as_deref(), Some("trame trop grosse"));
@@ -1973,16 +2164,34 @@ mod tests {
 
         // Un bridge emetteur d'une eve_command trop grosse reste ignore.
         let mut pending2: HashMap<String, PendingCommand> = HashMap::new();
-        let action2 =
-            eve_command_action(Role::Bridge, frame.len(), "id-grosse", "echo", 3, &mut pending2);
+        let action2 = eve_command_action(
+            Role::Bridge,
+            frame.len(),
+            "id-grosse",
+            "echo",
+            3,
+            &mut pending2,
+        );
         assert!(matches!(action2, EveCommandAction::Ignore));
 
         // Extraction d'id pour le chemin trame illisible en enveloppe.
-        assert_eq!(extract_eve_command_id(&frame), Some("id-grosse".to_string()));
+        assert_eq!(
+            extract_eve_command_id(&frame),
+            Some("id-grosse".to_string())
+        );
         assert_eq!(extract_eve_command_id("{pas du json"), None);
-        assert_eq!(extract_eve_command_id("{\"type\":\"eve_command\",\"cmd\":\"x\"}"), None);
-        assert_eq!(extract_eve_command_id("{\"type\":\"msg\",\"id\":\"x\"}"), None);
-        assert_eq!(extract_eve_command_id("{\"type\":\"eve_command\",\"id\":\"\"}"), None);
+        assert_eq!(
+            extract_eve_command_id("{\"type\":\"eve_command\",\"cmd\":\"x\"}"),
+            None
+        );
+        assert_eq!(
+            extract_eve_command_id("{\"type\":\"msg\",\"id\":\"x\"}"),
+            None
+        );
+        assert_eq!(
+            extract_eve_command_id("{\"type\":\"eve_command\",\"id\":\"\"}"),
+            None
+        );
         assert_eq!(
             extract_eve_command_result_id("{\"type\":\"eve_command_result\",\"id\":\"r1\"}"),
             Some("r1".to_string())
@@ -1999,14 +2208,18 @@ mod tests {
         for i in 0..EVE_COMMAND_MAX_PENDING {
             pending.insert(
                 format!("id-{i}"),
-                PendingCommand { conn: 9, cmd: "echo".to_string() },
+                PendingCommand {
+                    conn: 9,
+                    cmd: "echo".to_string(),
+                },
             );
         }
         assert_eq!(
             register_pending_command(&mut pending, "id-nouveau", 2, "echo ok"),
             PendingCommandOutcome::Full
         );
-        let action = eve_command_action(Role::Client, 100, "id-nouveau", "echo ok", 2, &mut pending);
+        let action =
+            eve_command_action(Role::Client, 100, "id-nouveau", "echo ok", 2, &mut pending);
         match action {
             EveCommandAction::Error(fan) => {
                 assert_eq!(fan.target, FanoutTarget::Conn(2));
@@ -2014,7 +2227,9 @@ mod tests {
                 assert!(!fanout_visible(&fan, 4, Role::Client));
                 let back: Envelope = serde_json::from_str(&fan.json).unwrap();
                 match back {
-                    Envelope::EveCommandResult { id, exit, error, .. } => {
+                    Envelope::EveCommandResult {
+                        id, exit, error, ..
+                    } => {
                         assert_eq!(id, "id-nouveau");
                         assert_eq!(exit, Some(-1));
                         assert_eq!(error.as_deref(), Some("trop de demandes en attente"));
@@ -2032,16 +2247,24 @@ mod tests {
         let mut pending2: HashMap<String, PendingCommand> = HashMap::new();
         pending2.insert(
             "id-1".to_string(),
-            PendingCommand { conn: 2, cmd: "echo premier".to_string() },
+            PendingCommand {
+                conn: 2,
+                cmd: "echo premier".to_string(),
+            },
         );
         assert_eq!(
             register_pending_command(&mut pending2, "id-1", 4, "echo second"),
             PendingCommandOutcome::Duplicate
         );
-        let action2 = eve_command_action(Role::Client, 100, "id-1", "echo second", 4, &mut pending2);
+        let action2 =
+            eve_command_action(Role::Client, 100, "id-1", "echo second", 4, &mut pending2);
         match action2 {
             EveCommandAction::Error(fan) => {
-                assert_eq!(fan.target, FanoutTarget::Conn(4), "la seconde emettrice recoit l'erreur");
+                assert_eq!(
+                    fan.target,
+                    FanoutTarget::Conn(4),
+                    "la seconde emettrice recoit l'erreur"
+                );
                 let back: Envelope = serde_json::from_str(&fan.json).unwrap();
                 match back {
                     Envelope::EveCommandResult { exit, error, .. } => {
@@ -2053,7 +2276,11 @@ mod tests {
             }
             _ => panic!("refus explicite attendu"),
         }
-        assert_eq!(pending2.get("id-1").map(|p| p.conn), Some(2), "emettrice suivie non ecrasee");
+        assert_eq!(
+            pending2.get("id-1").map(|p| p.conn),
+            Some(2),
+            "emettrice suivie non ecrasee"
+        );
         assert_eq!(
             pending2.get("id-1").map(|p| p.cmd.as_str()),
             Some("echo premier"),
@@ -2067,7 +2294,10 @@ mod tests {
             PendingCommandOutcome::Tracked
         );
         assert_eq!(pending3.get("id-ok").map(|p| p.conn), Some(2));
-        assert_eq!(pending3.get("id-ok").map(|p| p.cmd.as_str()), Some("echo ok"));
+        assert_eq!(
+            pending3.get("id-ok").map(|p| p.cmd.as_str()),
+            Some("echo ok")
+        );
         let action3 = eve_command_action(Role::Client, 100, "id-ok2", "echo ok", 2, &mut pending3);
         assert!(matches!(action3, EveCommandAction::Relay));
     }
@@ -2077,8 +2307,14 @@ mod tests {
         assert_eq!(EVE_COMMAND_RESULT_MAX_FRAME, 4 * 1024 * 1024);
         assert!(eve_command_result_relay_allowed(Role::Bridge, 100));
         assert!(!eve_command_result_relay_allowed(Role::Client, 100));
-        assert!(eve_command_result_relay_allowed(Role::Bridge, EVE_COMMAND_RESULT_MAX_FRAME));
-        assert!(!eve_command_result_relay_allowed(Role::Bridge, EVE_COMMAND_RESULT_MAX_FRAME + 1));
+        assert!(eve_command_result_relay_allowed(
+            Role::Bridge,
+            EVE_COMMAND_RESULT_MAX_FRAME
+        ));
+        assert!(!eve_command_result_relay_allowed(
+            Role::Bridge,
+            EVE_COMMAND_RESULT_MAX_FRAME + 1
+        ));
 
         // Resultat > 4 Mio : non relaye tel quel ; l'emettrice suivie
         // recoit une erreur synthetique, le suivi est consomme.
@@ -2099,7 +2335,9 @@ mod tests {
                 assert!(!fanout_visible(&fan, 4, Role::Client));
                 let back: Envelope = serde_json::from_str(&fan.json).unwrap();
                 match back {
-                    Envelope::EveCommandResult { id, exit, error, .. } => {
+                    Envelope::EveCommandResult {
+                        id, exit, error, ..
+                    } => {
                         assert_eq!(id, "id-1");
                         assert_eq!(exit, Some(-1));
                         assert_eq!(error.as_deref(), Some("resultat trop gros"));
@@ -2379,7 +2617,10 @@ mod tests {
         assert_eq!(token, "ancien-token");
         assert_eq!(source, legacy.join("token.txt"));
         assert!(!created);
-        assert!(!data.join("token.txt").exists(), "aucun token ne doit être créé");
+        assert!(
+            !data.join("token.txt").exists(),
+            "aucun token ne doit être créé"
+        );
 
         // Aucun candidat : création dans le dossier de données.
         std::fs::remove_file(legacy.join("token.txt")).unwrap();
@@ -2394,7 +2635,6 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&base);
     }
-
 
     #[test]
     fn attribution_expediteurs_par_role() {

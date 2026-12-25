@@ -39,8 +39,8 @@ pub fn recent_commands(dir: &Path) -> Vec<serde_json::Value> {
         let exit = std::fs::read_to_string(dir.join(format!("results/{id}.exit")))
             .ok()
             .and_then(|s| s.trim().parse::<i64>().ok());
-        let output = std::fs::read_to_string(dir.join(format!("results/{id}.txt")))
-            .unwrap_or_default();
+        let output =
+            std::fs::read_to_string(dir.join(format!("results/{id}.txt"))).unwrap_or_default();
         out.push(serde_json::json!({
             "id": id,
             "ts": v["ts"].as_str().unwrap_or_default(),
@@ -115,11 +115,7 @@ pub fn load_snapshot(status_path: &Path) -> (Option<serde_json::Value>, bool) {
 /// sinon ProgramData si le fichier y existe, sinon historique —
 /// même règle que le token, pas de demi-migration) ; `runtime_dir`
 /// porte le canal exécuteur non migrant (commands.jsonl, results/).
-pub fn build_status(
-    status_path: &Path,
-    chat_path: &Path,
-    runtime_dir: &Path,
-) -> serde_json::Value {
+pub fn build_status(status_path: &Path, chat_path: &Path, runtime_dir: &Path) -> serde_json::Value {
     let (snapshot, stale) = load_snapshot(status_path);
     let agents = snapshot
         .as_ref()
@@ -285,7 +281,10 @@ mod tests {
         assert_eq!(roles, ["system", "user", "agent", "user"]);
         // La page colore sur le role fourni, pas sur un nom code en dur.
         assert!(PAGE_HTML.contains("m.role==='user'"), "page: role");
-        assert!(!PAGE_HTML.contains("m.from==='user'"), "page: pas de nom en dur");
+        assert!(
+            !PAGE_HTML.contains("m.from==='user'"),
+            "page: pas de nom en dur"
+        );
     }
 
     #[test]

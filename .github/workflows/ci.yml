@@ -21,8 +21,8 @@ jobs:
       dashboard: ${{ steps.filter.outputs.dashboard }}
       pty: ${{ steps.filter.outputs.pty }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dorny/paths-filter@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: filter
         with:
           filters: |
@@ -63,36 +63,48 @@ jobs:
     if: needs.changes.outputs.console == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
       - name: Fuseau Europe/Paris (tests horodatage)
         run: Set-TimeZone -Id "Romance Standard Time"
+      - run: cargo fmt --manifest-path eve-console-app/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path eve-console-app/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path eve-console-app/Cargo.toml
   eve-chat:
     needs: changes
     if: needs.changes.outputs.chat == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
       - name: Fuseau Europe/Paris (tests horodatage)
         run: Set-TimeZone -Id "Romance Standard Time"
+      - run: cargo fmt --manifest-path eve-chat/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path eve-chat/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path eve-chat/Cargo.toml -- --skip bench_frame_cost # bench perf preexistant (4,1-4,5 ms > budget 4 ms, flaky CI) ; arbitre = PC
   python:
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
       - run: uvx ruff check .
   eve-bridge:
     needs: changes
     if: needs.changes.outputs.bridge == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --manifest-path eve-bridge/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path eve-bridge/Cargo.toml --all-targets -- -D warnings
       - name: Tests bridge (Linux)
         run: cargo test --manifest-path eve-bridge/Cargo.toml
   vm-scripts:
@@ -100,7 +112,7 @@ jobs:
     if: needs.changes.outputs.vm-scripts == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: ShellCheck + suites mockees
         run: |
           shellcheck scripts/vm/*.sh scripts/dev/*.sh scripts/vm/tests/*.sh
@@ -122,7 +134,7 @@ jobs:
     if: needs.changes.outputs.windows-scripts == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Parsing AST de tous les scripts, puis execution de la
       # suite de tests dediee (temporaire/WhatIf uniquement,
       # exit non nul en echec) : aucun script d'installation
@@ -148,8 +160,8 @@ jobs:
     if: needs.changes.outputs.core == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
       - name: Fuseau Europe/Paris (tests horodatage)
@@ -162,11 +174,11 @@ jobs:
     if: needs.changes.outputs.dashboard == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -185,8 +197,8 @@ jobs:
     if: needs.changes.outputs.pty == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
       - run: cargo fmt --manifest-path eve-pty/Cargo.toml -- --check
@@ -207,7 +219,7 @@ jobs:
   assainissement:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Scan assainissement (tout le depot)
         run: |
           python3 - <<'PYEOF'
@@ -255,9 +267,9 @@ jobs:
                   "eve-core/scripts/test-service-evecore.ps1:14": "a33e5b65269c3fa467081fd61a0804b5ce8807774c083944a2c1258d791c36cf",
               },
               "win_user_path": {
-                  "eve-console-app/src/data.rs:3302": "8e9621af893d8e8e3896640d33cc6be32363d29290f88eee7a356bb277e60fdf",
-                  "eve-console-app/src/ui_chat.rs:424": "bb898767fe2364169bd0c6e178e0f3041f0ad5045e29d91035ddfbb5ea1531a6",
-                  "eve-console-app/src/ui_logic.rs:3208": "38787c0b35097c4d3a5531c6cb030a64d2f66858f13faff17a774031c946167e",
+                  "eve-console-app/src/data.rs:3305": "8e9621af893d8e8e3896640d33cc6be32363d29290f88eee7a356bb277e60fdf",
+                  "eve-console-app/src/ui_chat.rs:426": "bb898767fe2364169bd0c6e178e0f3041f0ad5045e29d91035ddfbb5ea1531a6",
+                  "eve-console-app/src/ui_logic.rs:3209": "38787c0b35097c4d3a5531c6cb030a64d2f66858f13faff17a774031c946167e",
                   "scripts/vm/tests/tests-eve-ssh-mock.sh:62": "723a235bb1879a316ca7b7fb556789fdd9f7d683aafd5bd5c3b75cb361db89db",
                   "scripts/vm/tests/tests-eve-ssh-mock.sh:185": "da850ba1dd71ecb41c8e4a6baf29880b7d7a9079e91c4e920fe0a807b83c8487",
                   "scripts/vm/tests/tests-eve-ssh-mock.sh:197": "bbc931c5cb4830ed4925e96c91c6321ce5dea221b8b33d9adfd7dfdd08cccc43",
@@ -295,7 +307,7 @@ jobs:
                   "scripts/vm/tests/tests-eve-ssh.sh:162": "48c4984143c533d45a3936e290a3d126409c10e252a22e2138706392fbbf7255",
               },
               "secret_assignment": {
-                  "eve-console-app/src/ui_chat.rs:487": "4e4acedd64fb02bd698b640cbc73dc2133251048f0c728b6a24699228e5ca234",
+                  "eve-console-app/src/ui_chat.rs:489": "4e4acedd64fb02bd698b640cbc73dc2133251048f0c728b6a24699228e5ca234",
               },
           }
           # Identifiants machine/compte connus en empreintes SHA256 des

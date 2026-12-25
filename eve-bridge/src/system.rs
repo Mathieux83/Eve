@@ -39,7 +39,8 @@ impl MemInfo {
     }
     /// utilisé_effectif = total_effectif − MemAvailable (jamais le Balloon).
     pub fn used_effective_kb(&self) -> u64 {
-        self.total_effective_kb().saturating_sub(self.mem_available_kb)
+        self.total_effective_kb()
+            .saturating_sub(self.mem_available_kb)
     }
     pub fn mem_used_effective_pct(&self) -> Option<f64> {
         let total = self.total_effective_kb();
@@ -348,10 +349,7 @@ fn collect_disks() -> Vec<DiskInfo> {
 /// Attend un enfant jusqu'au deadline, draine stdout avant le wait
 /// final, et kill+wait sur toutes les sorties d'erreur (timeout,
 /// échec, try_wait en erreur) : aucun zombie ni process orphelin.
-pub fn collect_child_output(
-    mut child: std::process::Child,
-    timeout: Duration,
-) -> Option<String> {
+pub fn collect_child_output(mut child: std::process::Child, timeout: Duration) -> Option<String> {
     use std::io::Read as _;
     let deadline = std::time::Instant::now() + timeout;
     loop {
@@ -665,7 +663,10 @@ mod tests {
             .unwrap();
         let t0 = std::time::Instant::now();
         assert_eq!(collect_child_output(lent, Duration::from_millis(200)), None);
-        assert!(t0.elapsed() < Duration::from_secs(3), "timeout non respecté");
+        assert!(
+            t0.elapsed() < Duration::from_secs(3),
+            "timeout non respecté"
+        );
     }
 
     const MEM_BASELINE: &str = "MemTotal:        8189768 kB\nMemFree:          154960 kB\nMemAvailable:     234644 kB\nSwapTotal:       1048572 kB\nSwapFree:         554024 kB\nZswap:            132312 kB\nZswapped:         359640 kB\nBalloon:         6304952 kB\n";
@@ -700,7 +701,10 @@ mod tests {
         // available/effectif = 234644/1884816 = 12.45% >= 10% -> pas d'alerte meme PSI eleve
         assert!(!ram_pressure_alert(&m, Some(20.0)));
         // cas pression reelle : available 5% effectif + PSI 6% -> alerte
-        let low = MemInfo { mem_available_kb: 90000, ..m.clone() };
+        let low = MemInfo {
+            mem_available_kb: 90000,
+            ..m.clone()
+        };
         assert!(ram_pressure_alert(&low, Some(6.0)));
         // PSI faible -> pas d'alerte malgre available bas
         assert!(!ram_pressure_alert(&low, Some(0.5)));
@@ -716,14 +720,25 @@ mod tests {
 
     #[test]
     fn parse_loadavg_uptime_processus() {
-        assert_eq!(parse_loadavg("0.42 0.35 0.28 1/456 27167\n"), Some((0.42, 0.35, 0.28)));
+        assert_eq!(
+            parse_loadavg("0.42 0.35 0.28 1/456 27167\n"),
+            Some((0.42, 0.35, 0.28))
+        );
         assert_eq!(parse_uptime_s("4636.02 16629.77\n"), Some(4636));
-        assert_eq!(count_processes_from_names(["1", "42", "self", "123", "cpuinfo"].into_iter()), 3);
+        assert_eq!(
+            count_processes_from_names(["1", "42", "self", "123", "cpuinfo"].into_iter()),
+            3
+        );
     }
 
     #[test]
     fn statvfs_disques_dedup() {
-        let d = |mount: &str| DiskInfo { mount: mount.to_string(), total_bytes: 100, used_bytes: 40, free_bytes: 60 };
+        let d = |mount: &str| DiskInfo {
+            mount: mount.to_string(),
+            total_bytes: 100,
+            used_bytes: 40,
+            free_bytes: 60,
+        };
         let out = dedup_disks(vec![(42, d("/")), (42, d("~"))]);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].mount, "/");

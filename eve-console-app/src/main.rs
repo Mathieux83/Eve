@@ -6520,9 +6520,7 @@ mod tests_t10_hooks {
         // Sans variable de test dans l'environnement du processus,
         // les défauts production s'appliquent (en release : toujours,
         // aucune lecture d'environnement — voir les cfg ci-dessus).
-        if std::env::var("EVE_CONSOLE_EVE_DIR").is_err()
-            && std::env::var("EVE_CHAT_DIR").is_err()
-        {
+        if std::env::var("EVE_CONSOLE_EVE_DIR").is_err() && std::env::var("EVE_CHAT_DIR").is_err() {
             assert_eq!(eve_dir(), PathBuf::from(EVE_DIR));
         }
         if std::env::var("EVE_CONSOLE_WINDOW").is_err() {
@@ -6730,5 +6728,4 @@ mod tests_save_pending {
         assert_eq!(api_host_from(Some("192.0.2.10:9000")), "192.0.2.10:9000");
         assert_eq!(api_host_from(Some("invalide:0")), "127.0.0.1:8766");
     }
-
 }

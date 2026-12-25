@@ -606,6 +606,8 @@ pub enum ExecEvent {
     Status(ExecStatus),
     Note(String),
     InvalidLine(String),
+    // id conserve pour l'affichage par commande (non lu pour l'instant).
+    #[allow(dead_code)]
     Output {
         id: String,
     },

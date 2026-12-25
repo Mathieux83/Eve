@@ -111,7 +111,13 @@ impl StatusWatcher {
 
     #[cfg(test)]
     pub fn with_windows(path: PathBuf, debounce: Duration, max_pending: Duration) -> Self {
-        Self::with_windows_at(path, debounce, max_pending, STATUS_HEARTBEAT, Instant::now())
+        Self::with_windows_at(
+            path,
+            debounce,
+            max_pending,
+            STATUS_HEARTBEAT,
+            Instant::now(),
+        )
     }
 
     pub fn with_windows_at(
@@ -246,7 +252,9 @@ pub struct StatusGate {
 
 impl StatusGate {
     pub fn new() -> Self {
-        Self { watcher_alive: true }
+        Self {
+            watcher_alive: true,
+        }
     }
 
     /// Branche `status_rx.changed()` du select! : active tant que la
@@ -317,10 +325,16 @@ pub async fn run_status_watcher(
         if mode != prev_mode {
             match mode {
                 WatchMode::Watching => {
-                    eprintln!("daemon: status watch recovered on {}, instant push resumed", path.display())
+                    eprintln!(
+                        "daemon: status watch recovered on {}, instant push resumed",
+                        path.display()
+                    )
                 }
                 WatchMode::FallbackTick => {
-                    eprintln!("daemon: status watch failed on {}, fallback to 5 s tick", path.display())
+                    eprintln!(
+                        "daemon: status watch failed on {}, fallback to 5 s tick",
+                        path.display()
+                    )
                 }
             }
             prev_mode = mode;
@@ -404,7 +418,10 @@ mod tests {
     #[test]
     fn repertoire_absent_mode_repli_tick() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("sous-repertoire-absent").join("status-source.json");
+        let path = dir
+            .path()
+            .join("sous-repertoire-absent")
+            .join("status-source.json");
         let mut w = StatusWatcher::new(path);
         assert_eq!(w.mode(), WatchMode::FallbackTick);
         assert_eq!(w.poll_at(Instant::now()), PollOutcome::Fallback);
@@ -432,7 +449,10 @@ mod tests {
         let mut w = StatusWatcher::new(path);
         let t0 = Instant::now();
         assert_eq!(w.poll_at(t0), PollOutcome::Unchanged);
-        assert_eq!(w.poll_at(t0 + Duration::from_secs(2)), PollOutcome::Unchanged);
+        assert_eq!(
+            w.poll_at(t0 + Duration::from_secs(2)),
+            PollOutcome::Unchanged
+        );
         assert!(!w.flush_due(t0 + Duration::from_secs(10)));
         assert!(!w.take_flush());
     }
@@ -512,7 +532,11 @@ mod tests {
             .await
             .expect("push reçu sous 1 s")
             .unwrap();
-        assert!(t0.elapsed() < Duration::from_secs(1), "délai {:?}", t0.elapsed());
+        assert!(
+            t0.elapsed() < Duration::from_secs(1),
+            "délai {:?}",
+            t0.elapsed()
+        );
         assert_eq!(*rx.borrow_and_update(), 1);
         task.abort();
     }
@@ -555,13 +579,22 @@ mod tests {
         task.abort();
         let _ = task.await;
         // Le canal fermé doit être détecté comme une mort du watcher…
-        assert!(rx.changed().await.is_err(), "canal fermé après mort de la tâche");
+        assert!(
+            rx.changed().await.is_err(),
+            "canal fermé après mort de la tâche"
+        );
         gate.on_watcher_channel_closed(&healthy);
         // …healthy retombe à false (pas figé à true)…
-        assert!(!healthy.load(Ordering::Relaxed), "healthy=false après mort du watcher");
+        assert!(
+            !healthy.load(Ordering::Relaxed),
+            "healthy=false après mort du watcher"
+        );
         // …la branche status est désactivée et le tick reprend les push.
         assert!(!gate.branch_enabled());
-        assert!(gate.tick_should_push(&healthy), "le tick 5 s reprend le relais");
+        assert!(
+            gate.tick_should_push(&healthy),
+            "le tick 5 s reprend le relais"
+        );
         // Mini-boucle mimant le select! du daemon : le tick pousse, la
         // boucle ne casse pas (pas de break/reconnexion).
         let mut tick = tokio::time::interval(Duration::from_millis(50));
@@ -584,7 +617,10 @@ mod tests {
         })
         .await;
         assert!(boucle.is_err(), "la boucle survit (timeout, pas de break)");
-        assert!(pushes_tick >= 2, "push émis par le chemin tick : {pushes_tick}");
+        assert!(
+            pushes_tick >= 2,
+            "push émis par le chemin tick : {pushes_tick}"
+        );
     }
 
     #[test]
@@ -608,7 +644,10 @@ mod tests {
         assert!(w.heartbeat_due(t0 + STATUS_HEARTBEAT));
         assert!(w.take_heartbeat(t0 + STATUS_HEARTBEAT), "un push heartbeat");
         assert!(!w.take_heartbeat(t0 + STATUS_HEARTBEAT + Duration::from_millis(100)));
-        assert!(w.take_heartbeat(t0 + STATUS_HEARTBEAT * 2), "réarmé : nouveau heartbeat à +20 s");
+        assert!(
+            w.take_heartbeat(t0 + STATUS_HEARTBEAT * 2),
+            "réarmé : nouveau heartbeat à +20 s"
+        );
     }
 
     #[test]
@@ -666,7 +705,10 @@ mod tests {
         // un heartbeat serait dû.
         let t_late = t0 + STATUS_HEARTBEAT * 2 + Duration::from_secs(5);
         assert_eq!(w.poll_at(t_late), PollOutcome::Changed);
-        assert!(!w.heartbeat_due(t_late), "flush en attente : heartbeat différé");
+        assert!(
+            !w.heartbeat_due(t_late),
+            "flush en attente : heartbeat différé"
+        );
         assert!(w.flush_due(t_late + DEBOUNCE_WINDOW));
         assert!(w.take_flush());
         w.note_push(t_late + DEBOUNCE_WINDOW);
@@ -681,7 +723,10 @@ mod tests {
         let mut w = StatusWatcher::new(path.clone());
         let t0 = Instant::now();
         write_atomic(&path, "v1-plus-long");
-        assert_eq!(w.poll_at(t0 + Duration::from_secs(10)), PollOutcome::Changed);
+        assert_eq!(
+            w.poll_at(t0 + Duration::from_secs(10)),
+            PollOutcome::Changed
+        );
         // Horloge injectée en recul : saturating, pas de panic, pas de push.
         assert!(!w.flush_due(t0));
     }
@@ -711,7 +756,11 @@ mod tests {
             .await
             .expect("push reçu sous 1 s aux constantes de production")
             .unwrap();
-        assert!(t0.elapsed() < Duration::from_secs(1), "délai {:?}", t0.elapsed());
+        assert!(
+            t0.elapsed() < Duration::from_secs(1),
+            "délai {:?}",
+            t0.elapsed()
+        );
         task.abort();
     }
 }

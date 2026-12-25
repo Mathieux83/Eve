@@ -1,12 +1,12 @@
-﻿//! eve-chat — client TUI Eve Chat v2 (ratatui), à lancer dans un
+//! eve-chat — client TUI Eve Chat v2 (ratatui), à lancer dans un
 //! terminal. Se connecte au serveur WebSocket (EVE_CHAT_WS, défaut
 //! local 127.0.0.1:8765)
 //! (rôle client), affiche la conversation en couleur, reconnexion auto.
 
 use crossterm::event::{
-    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event, EventStream, KeyCode, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags,
-    MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+    EventStream, KeyCode, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags, MouseEventKind,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use eve_chat_common::{
     agent_name, display_name, hhmm, is_agent_sender, read_token, user_name, Envelope, Msg,
@@ -149,7 +149,10 @@ impl App {
                     if eve {
                         self.push_system(&format!("{} est en ligne", display_name(&agent_name())));
                     } else {
-                        self.push_system(&format!("{} est hors ligne", display_name(&agent_name())));
+                        self.push_system(&format!(
+                            "{} est hors ligne",
+                            display_name(&agent_name())
+                        ));
                     }
                 }
                 self.eve_online = eve;
@@ -188,42 +191,42 @@ async fn net_task(net_tx: mpsc::Sender<NetEvent>, mut out_rx: mpsc::Receiver<Str
                 let (mut write, mut read) = ws.split();
                 loop {
                     tokio::select! {
-                        frame = read.next() => {
-                            match frame {
-                                Some(Ok(Message::Text(t))) => {
-                                    if let Ok(env) = serde_json::from_str::<Envelope>(&t) {
-                                        let ev = match env {
-                                            Envelope::History { messages } => Some(NetEvent::History(messages)),
-                                            Envelope::Msg(b) => Some(NetEvent::Msg(b.into())),
-                                            Envelope::Typing { from } => Some(NetEvent::Typing(from)),
-                                            Envelope::Presence { eve, .. } => Some(NetEvent::Presence { eve }),
-                Envelope::Status { .. } => None,
-                                            Envelope::EveSystem { .. } => None,
-                                            Envelope::EveInfo { .. } => None,
-                                            Envelope::EveFileWrite { .. } => None,
-                                            Envelope::EveFileWriteResult { .. } => None,
-                                            Envelope::EveCommand { .. } => None,
-                                            Envelope::EveCommandResult { .. } => None,
-                                            Envelope::EveCommandCancel { .. } => None,
-                                        };
-                                        if let Some(ev) = ev {
-                                            if net_tx.send(ev).await.is_err() { return; }
+                            frame = read.next() => {
+                                match frame {
+                                    Some(Ok(Message::Text(t))) => {
+                                        if let Ok(env) = serde_json::from_str::<Envelope>(&t) {
+                                            let ev = match env {
+                                                Envelope::History { messages } => Some(NetEvent::History(messages)),
+                                                Envelope::Msg(b) => Some(NetEvent::Msg(b.into())),
+                                                Envelope::Typing { from } => Some(NetEvent::Typing(from)),
+                                                Envelope::Presence { eve, .. } => Some(NetEvent::Presence { eve }),
+                    Envelope::Status { .. } => None,
+                                                Envelope::EveSystem { .. } => None,
+                                                Envelope::EveInfo { .. } => None,
+                                                Envelope::EveFileWrite { .. } => None,
+                                                Envelope::EveFileWriteResult { .. } => None,
+                                                Envelope::EveCommand { .. } => None,
+                                                Envelope::EveCommandResult { .. } => None,
+                                                Envelope::EveCommandCancel { .. } => None,
+                                            };
+                                            if let Some(ev) = ev {
+                                                if net_tx.send(ev).await.is_err() { return; }
+                                            }
                                         }
                                     }
+                                    Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {}
+                                    _ => break,
                                 }
-                                Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {}
-                                _ => break,
+                            }
+                            out = out_rx.recv() => {
+                                match out {
+                                    Some(json) => {
+                                        if write.send(Message::Text(json.into())).await.is_err() { break; }
+                                    }
+                                    None => return,
+                                }
                             }
                         }
-                        out = out_rx.recv() => {
-                            match out {
-                                Some(json) => {
-                                    if write.send(Message::Text(json.into())).await.is_err() { break; }
-                                }
-                                None => return,
-                            }
-                        }
-                    }
                 }
                 let _ = net_tx.send(NetEvent::Disconnected).await;
             }
@@ -277,7 +280,9 @@ fn msg_lines(m: &DisplayMsg, width: usize) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
     let gray = Style::default().fg(Color::DarkGray);
     if m.from == "system" {
-        let style = Style::default().fg(Color::Gray).add_modifier(Modifier::ITALIC);
+        let style = Style::default()
+            .fg(Color::Gray)
+            .add_modifier(Modifier::ITALIC);
         for chunk in wrap_text(&m.text, width.saturating_sub(2)) {
             lines.push(Line::from(Span::styled(format!("  {chunk}"), style)));
         }
@@ -318,7 +323,10 @@ fn msg_lines(m: &DisplayMsg, width: usize) -> Vec<Line<'static>> {
 }
 
 fn build_lines(app: &App, width: usize) -> Vec<Line<'static>> {
-    app.messages.iter().flat_map(|m| msg_lines(m, width)).collect()
+    app.messages
+        .iter()
+        .flat_map(|m| msg_lines(m, width))
+        .collect()
 }
 
 /// Met le cache de lignes à jour : reconstruction complète seulement si
@@ -445,14 +453,22 @@ fn draw(frame: &mut Frame, app: &mut App) {
         .unwrap_or(false);
     let mut spans = Vec::new();
     if app.eve_online {
-        spans.push(Span::styled(format!(" {} en ligne ", display_name(&agent_name())), Style::default().fg(Color::Green)));
+        spans.push(Span::styled(
+            format!(" {} en ligne ", display_name(&agent_name())),
+            Style::default().fg(Color::Green),
+        ));
     } else {
-        spans.push(Span::styled(format!(" {} absent ", display_name(&agent_name())), Style::default().fg(Color::Red)));
+        spans.push(Span::styled(
+            format!(" {} absent ", display_name(&agent_name())),
+            Style::default().fg(Color::Red),
+        ));
     }
     if typing {
         spans.push(Span::styled(
             format!("· {} écrit… ", display_name(&agent_name())),
-            Style::default().fg(Color::Green).add_modifier(Modifier::ITALIC),
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::ITALIC),
         ));
     }
     if app.scroll_up > 0 {
@@ -478,7 +494,11 @@ fn base64_encode(data: &[u8]) -> String {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in data.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         out.push(TABLE[(b[0] >> 2) as usize] as char);
         out.push(TABLE[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
         out.push(if chunk.len() > 1 {
@@ -504,24 +524,23 @@ fn maybe_send_typing(app: &mut App, out_tx: &mpsc::Sender<String>) {
         .map(|t| t.elapsed() >= Duration::from_secs(2))
         .unwrap_or(true);
     if due {
-        send_envelope(
-            out_tx,
-            &Envelope::Typing {
-                from: user_name(),
-            },
-        );
+        send_envelope(out_tx, &Envelope::Typing { from: user_name() });
         app.last_typing_sent = Some(Instant::now());
     }
 }
 
-fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, out_tx: &mpsc::Sender<String>) {
+fn handle_key(
+    app: &mut App,
+    code: KeyCode,
+    modifiers: KeyModifiers,
+    out_tx: &mpsc::Sender<String>,
+) {
     let ctrl = modifiers.contains(KeyModifiers::CONTROL);
     match code {
         KeyCode::Esc => app.should_quit = true,
         KeyCode::Char('c') if ctrl => app.should_quit = true,
         KeyCode::Enter
-            if modifiers.contains(KeyModifiers::SHIFT)
-                || modifiers.contains(KeyModifiers::ALT) =>
+            if modifiers.contains(KeyModifiers::SHIFT) || modifiers.contains(KeyModifiers::ALT) =>
         {
             // Maj+Entrée (ou Alt+Entrée) : retour à la ligne dans le message.
             let idx = app
@@ -598,11 +617,7 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, out_tx: &mp
             }
         }
         KeyCode::Delete => {
-            let idx = app
-                .input
-                .char_indices()
-                .nth(app.cursor)
-                .map(|(i, _)| i);
+            let idx = app.input.char_indices().nth(app.cursor).map(|(i, _)| i);
             if let Some(i) = idx {
                 app.input.remove(i);
             }
@@ -631,111 +646,6 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, out_tx: &mp
             maybe_send_typing(app, out_tx);
         }
         _ => {}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn bench_app(n: usize) -> App {
-        let mut app = App::new();
-        app.connected = true;
-        for i in 0..n {
-            let from = if i % 2 == 0 { "agent" } else { "user" };
-            // Message réaliste : ~600 caractères, quelques lignes, un long
-            // token (chemin/URL collé) tous les 10 messages.
-            let mut text = format!(
-                "Message {i} : voici un résumé assez long de la situation avec plusieurs phrases qui doivent être enroulées proprement dans le terminal, plus une deuxième ligne explicite.\nDeuxième ligne du message {i} avec encore du texte à enrouler pour charger le wrap."
-            );
-            if i % 10 == 0 {
-                text.push_str(&"x".repeat(2000));
-            }
-            app.messages.push(DisplayMsg {
-                ts: "2026-12-20T22:00:00+01:00".to_string(),
-                from: from.to_string(),
-                text,
-            });
-        }
-        app
-    }
-
-    #[test]
-    fn cache_matches_reference_after_append_and_resize() {
-        let mut app = bench_app(20);
-        ensure_lines(&mut app, 160);
-        assert_eq!(app.lines_cache.len(), build_lines(&app, 160).len());
-        // Ajout incrémental
-        app.messages.push(DisplayMsg {
-            ts: "2026-12-20T22:01:00+01:00".to_string(),
-            from: "agent".to_string(),
-            text: "nouveau message assez long pour être enroulé sur plusieurs lignes dans le terminal".to_string(),
-        });
-        ensure_lines(&mut app, 160);
-        assert_eq!(app.lines_cache.len(), build_lines(&app, 160).len());
-        // Resize : reconstruction complète à la nouvelle largeur
-        ensure_lines(&mut app, 80);
-        assert_eq!(app.lines_cache.len(), build_lines(&app, 80).len());
-    }
-
-    #[test]
-    fn bench_frame_cost() {
-        for n in [124usize, 500, 2000] {
-            let mut app = bench_app(n);
-            let backend = ratatui::backend::TestBackend::new(160, 45);
-            let mut terminal = ratatui::Terminal::new(backend).unwrap();
-            // Chauffe
-            terminal.draw(|f| draw(f, &mut app)).unwrap();
-            let iters = 50;
-            let t0 = Instant::now();
-            for _ in 0..iters {
-                terminal.draw(|f| draw(f, &mut app)).unwrap();
-            }
-            let per_frame = t0.elapsed() / iters;
-            let t1 = Instant::now();
-            for _ in 0..iters {
-                let lines = build_lines(&app, 160);
-                std::hint::black_box(lines.len());
-            }
-            let per_build = t1.elapsed() / iters;
-            eprintln!("[BENCH] n={n} frame={per_frame:?} build_lines={per_build:?}");
-            assert!(
-                per_frame < Duration::from_millis(4),
-                "frame trop lente pour n={n}: {per_frame:?}"
-            );
-        }
-    }
-
-
-    #[test]
-    fn ws_url_defaut_local_et_env() {
-        assert_eq!(
-            ws_url_from(None, "tok"),
-            "ws://127.0.0.1:8765/?token=tok&role=client"
-        );
-        assert_eq!(ws_url_from(Some("  "), "tok"), ws_url_from(None, "tok"));
-        assert_eq!(
-            ws_url_from(Some("ws://192.0.2.10:8765/?token=x&role=client"), "tok"),
-            "ws://192.0.2.10:8765/?token=x&role=client"
-        );
-        assert_eq!(
-            ws_url_from(Some("ws://192.0.2.10:8765/"), "tok"),
-            "ws://192.0.2.10:8765/?token=tok&role=client"
-        );
-    }
-
-    #[test]
-    fn wrap_respects_width() {
-        let lines = wrap_text("bonjour tout le monde comment allez vous", 10);
-        assert!(lines.iter().all(|l| l.chars().count() <= 10));
-        assert_eq!(lines.join(" "), "bonjour tout le monde comment allez vous");
-    }
-
-    #[test]
-    fn wrap_splits_long_words() {
-        let lines = wrap_text("anticonstitutionnellement", 8);
-        assert!(lines.iter().all(|l| l.chars().count() <= 8));
-        assert_eq!(lines.concat(), "anticonstitutionnellement");
     }
 }
 
@@ -880,4 +790,110 @@ async fn main() -> std::io::Result<()> {
     )?;
     ratatui::restore();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bench_app(n: usize) -> App {
+        let mut app = App::new();
+        app.connected = true;
+        for i in 0..n {
+            let from = if i % 2 == 0 { "agent" } else { "user" };
+            // Message réaliste : ~600 caractères, quelques lignes, un long
+            // token (chemin/URL collé) tous les 10 messages.
+            let mut text = format!(
+                "Message {i} : voici un résumé assez long de la situation avec plusieurs phrases qui doivent être enroulées proprement dans le terminal, plus une deuxième ligne explicite.\nDeuxième ligne du message {i} avec encore du texte à enrouler pour charger le wrap."
+            );
+            if i % 10 == 0 {
+                text.push_str(&"x".repeat(2000));
+            }
+            app.messages.push(DisplayMsg {
+                ts: "2026-12-20T22:00:00+01:00".to_string(),
+                from: from.to_string(),
+                text,
+            });
+        }
+        app
+    }
+
+    #[test]
+    fn cache_matches_reference_after_append_and_resize() {
+        let mut app = bench_app(20);
+        ensure_lines(&mut app, 160);
+        assert_eq!(app.lines_cache.len(), build_lines(&app, 160).len());
+        // Ajout incrémental
+        app.messages.push(DisplayMsg {
+            ts: "2026-12-20T22:01:00+01:00".to_string(),
+            from: "agent".to_string(),
+            text:
+                "nouveau message assez long pour être enroulé sur plusieurs lignes dans le terminal"
+                    .to_string(),
+        });
+        ensure_lines(&mut app, 160);
+        assert_eq!(app.lines_cache.len(), build_lines(&app, 160).len());
+        // Resize : reconstruction complète à la nouvelle largeur
+        ensure_lines(&mut app, 80);
+        assert_eq!(app.lines_cache.len(), build_lines(&app, 80).len());
+    }
+
+    #[test]
+    fn bench_frame_cost() {
+        for n in [124usize, 500, 2000] {
+            let mut app = bench_app(n);
+            let backend = ratatui::backend::TestBackend::new(160, 45);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            // Chauffe
+            terminal.draw(|f| draw(f, &mut app)).unwrap();
+            let iters = 50;
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                terminal.draw(|f| draw(f, &mut app)).unwrap();
+            }
+            let per_frame = t0.elapsed() / iters;
+            let t1 = Instant::now();
+            for _ in 0..iters {
+                let lines = build_lines(&app, 160);
+                std::hint::black_box(lines.len());
+            }
+            let per_build = t1.elapsed() / iters;
+            eprintln!("[BENCH] n={n} frame={per_frame:?} build_lines={per_build:?}");
+            assert!(
+                per_frame < Duration::from_millis(4),
+                "frame trop lente pour n={n}: {per_frame:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ws_url_defaut_local_et_env() {
+        assert_eq!(
+            ws_url_from(None, "tok"),
+            "ws://127.0.0.1:8765/?token=tok&role=client"
+        );
+        assert_eq!(ws_url_from(Some("  "), "tok"), ws_url_from(None, "tok"));
+        assert_eq!(
+            ws_url_from(Some("ws://192.0.2.10:8765/?token=x&role=client"), "tok"),
+            "ws://192.0.2.10:8765/?token=x&role=client"
+        );
+        assert_eq!(
+            ws_url_from(Some("ws://192.0.2.10:8765/"), "tok"),
+            "ws://192.0.2.10:8765/?token=tok&role=client"
+        );
+    }
+
+    #[test]
+    fn wrap_respects_width() {
+        let lines = wrap_text("bonjour tout le monde comment allez vous", 10);
+        assert!(lines.iter().all(|l| l.chars().count() <= 10));
+        assert_eq!(lines.join(" "), "bonjour tout le monde comment allez vous");
+    }
+
+    #[test]
+    fn wrap_splits_long_words() {
+        let lines = wrap_text("anticonstitutionnellement", 8);
+        assert!(lines.iter().all(|l| l.chars().count() <= 8));
+        assert_eq!(lines.concat(), "anticonstitutionnellement");
+    }
 }
