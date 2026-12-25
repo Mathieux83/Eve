@@ -1405,7 +1405,7 @@ fn fetch_api_snapshot() -> Result<Snapshot, String> {
     )
     .map_err(|e| format!("connexion refusée : {e}"))?;
     let req = format!(
-        "GET /api/status?token={token} HTTP/1.1\r\nHost: {api_host}\r\nConnection: close\r\n\r\n"
+        "GET /api/status HTTP/1.1\r\nHost: {api_host}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
     );
     stream
         .write_all(req.as_bytes())

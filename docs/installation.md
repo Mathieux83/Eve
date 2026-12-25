@@ -105,7 +105,7 @@ lui, n'écoute que sur son IP tailnet (ou sur `127.0.0.1` en usage local).
 | Port | Écoute sur | Qui se connecte | Protocole |
 |---|---|---|---|
 | 8765 | PC (IP tailnet ou `127.0.0.1`) | bridge (VM), app bureau, client TUI | WebSocket `ws://<ip>:8765/?token=<token>&role=client\|bridge` |
-| 8766 | PC (IP tailnet ou `127.0.0.1`) | navigateur ou app (API statut) | HTTP GET, token en paramètre de requête |
+| 8766 | PC (IP tailnet ou `127.0.0.1`) | navigateur ou app (API statut) | HTTP GET, page ouverte en `#token=<token>` (fragment), API en header `Authorization: Bearer` |
 | 22 | PC (toutes interfaces par défaut : voir ci-dessous) | scripts VM (`eve-ssh.sh`, `send-command.sh`) | SSH, clé publique de l'agent |
 | 3130 (`EVE_PROXY_PORT`) | VM (proxy tunnel local de Muse) | bridge et `connect-proxy.py` | HTTP `CONNECT` vers le PC, puis WebSocket ou SSH dans le tunnel |
 
@@ -473,8 +473,10 @@ $env:EVE_CONSOLE_BIND = '127.0.0.1:8766'
 ```
 
 Puis, dans un navigateur, ouvrez
-`http://127.0.0.1:8766/?token=<token>` avec le token du dossier isolé.
-Sans token valide, la réponse est `403 forbidden` ; c'est le
+`http://127.0.0.1:8766/#token=<token>` avec le token du dossier isolé
+(le fragment n'est jamais envoyé au serveur ; la page l'échange contre
+un header `Authorization: Bearer` pour l'API). Sans token valide,
+`/api/status` répond `403 forbidden` ; c'est le
 comportement attendu, pas une panne.
 
 Arrêtez chaque processus avec `Ctrl+C`. Supprimez le dossier de test
@@ -1332,20 +1334,24 @@ ne le dépasse donc pas, à la seconde de grâce près (`--kill-after=1`).
 
 ### Console web (8766)
 
-HTTP en lecture seule, GET uniquement, token en paramètre de requête :
+HTTP en lecture seule, GET uniquement. La page s'ouvre avec le token
+en fragment d'URL (`/#token=<token>`, jamais envoyé au serveur ni en
+query string) ; l'API exige le header `Authorization: Bearer <token>`
+(comparaison en temps constant) :
 
 | Route | Réponse |
 |---|---|
-| `GET /?token=<token>` | `200`, page de statut HTML |
-| `GET /api/status?token=<token>` | `200`, JSON : snapshot de statut + fraîcheur, derniers messages, commandes récentes |
-| token absent ou faux | `403 forbidden` |
-| route inconnue (token valide) | `404` |
+| `GET /` | `200`, page de statut HTML (shell statique, sans données) |
+| `GET /api/status` + header Bearer valide | `200`, JSON : snapshot de statut + fraîcheur, derniers messages, commandes récentes |
+| token absent, faux ou en query string | `403 forbidden` |
+| route inconnue | `404` |
 | méthode autre que GET | `405` |
 
 La console web lit `status.json` et `chat.jsonl` par résolution par
 fichier (section 4.3) et le canal exécuteur dans le dossier
 historique. Elle refuse de démarrer sans token (code de sortie 2).
-Rappel : l'URL contient le token, ne la partagez pas (section 2).
+Rappel : le lien en `#token=` contient le token, ne le partagez pas
+(section 2) ; la page le retire de la barre d'adresse dès lecture.
 
 ## 9. Vérification bout-en-bout
 
@@ -1359,7 +1365,7 @@ de continuer, les suivantes dépendent d'elle.
 | 2 | PC : `Get-Service EveChatServer, EveConsoleWeb, Tailscale, sshd` | Tous `Running` (après le délai du démarrage différé si vous venez de rebooter). |
 | 3 | PC : `Get-NetTCPConnection -State Listen -LocalPort 8765, 8766, 22` | Écoute sur l'IP tailnet du PC pour 8765/8766 (rien sur `0.0.0.0`) ; `sshd` écoute par défaut sur toutes les interfaces (22), c'est la règle de pare-feu limitée à l'interface Tailscale qui restreint l'accès (section 6.2) — vérifiez-la. |
 | 4 | PC : `Get-Content C:\ProgramData\Eve\logs\server.log -Tail 20` | Ligne d'écoute `ws://<ip-tailnet-pc>:8765`, aucune erreur de bind en boucle. |
-| 5 | PC : navigateur sur `http://<ip-tailnet-pc>:8766/` sans token, puis avec `?token=<token>` | `403 forbidden` sans token ; page de statut `200` avec token. |
+| 5 | PC : navigateur sur `http://<ip-tailnet-pc>:8766/#token=<token>` | Page de statut `200` et données chargées ; sans fragment, la page s'affiche mais l'API répond `403 forbidden` (console injoignable). |
 | 6 | PC : `eve-console` puis `eve` | App et TUI connectés, historique affiché, votre présence visible. |
 | 7 | VM : daemon du bridge lancé | Présence de l'agent visible dans l'app et le TUI ; le daemon journalise la connexion. |
 | 8 | Aller-retour chat PC → VM → PC | Votre message réveille le watcher ; la réponse de l'agent (`eve-bridge send`) s'affiche sur le PC sous `<nom-agent>`. |

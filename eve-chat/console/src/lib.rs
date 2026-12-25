@@ -142,7 +142,49 @@ pub fn build_status(
     })
 }
 
+/// Comparaison en temps constant (la longueur fuit, pas le contenu),
+/// même forme que eve-pty/src/protocol.rs.
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = (a.len() ^ b.len()) as u32;
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).copied().unwrap_or(0) as u32;
+        let y = b.get(i).copied().unwrap_or(0) as u32;
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Token présenté en `Authorization: Bearer <token>` (nom et schéma
+/// insensibles à la casse). Jamais en query string : historique du
+/// navigateur et logs de proxy. Premier header Authorization seul
+/// compte ; malformé = None (refus).
+fn bearer_token(request: &str) -> Option<&str> {
+    for line in request.lines().skip(1) {
+        if line.is_empty() {
+            break;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("authorization") {
+            continue;
+        }
+        let mut parts = value.split_whitespace();
+        return match (parts.next(), parts.next(), parts.next()) {
+            (Some(scheme), Some(token), None) if scheme.eq_ignore_ascii_case("bearer") => {
+                Some(token)
+            }
+            _ => None,
+        };
+    }
+    None
+}
+
 /// Handler HTTP pur : requête brute → (code, content-type, corps).
+/// Le shell `/` est statique et sans données : servi sans auth, la
+/// page lit le token dans le fragment (#token=...), jamais envoyé au
+/// serveur, puis appelle `/api/status` en header Bearer (ct_eq).
+/// Token configuré vide = fermé.
 pub fn handle_request(
     request: &str,
     token: &str,
@@ -155,25 +197,30 @@ pub fn handle_request(
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or_default();
     if method != "GET" {
-        return (405, "text/plain; charset=utf-8", "method not allowed".into());
+        return (
+            405,
+            "text/plain; charset=utf-8",
+            "method not allowed".into(),
+        );
     }
-    let (path, query) = match target.split_once('?') {
-        Some((p, q)) => (p, q),
-        None => (target, ""),
-    };
-    let token_ok = query
-        .split('&')
-        .any(|pair| pair.split_once('=').map(|(k, v)| k == "token" && v == token).unwrap_or(false));
-    if !token_ok {
-        return (403, "text/plain; charset=utf-8", "forbidden".into());
-    }
+    // La query string ne porte plus aucun secret : ignorée.
+    let path = target.split('?').next().unwrap_or_default();
     match path {
         "/" => (200, "text/html; charset=utf-8", PAGE_HTML.to_string()),
-        "/api/status" => (
-            200,
-            "application/json; charset=utf-8",
-            build_status(status_path, chat_path, runtime_dir).to_string(),
-        ),
+        "/api/status" => {
+            let token_ok = !token.is_empty()
+                && bearer_token(request)
+                    .map(|t| ct_eq(t.as_bytes(), token.as_bytes()))
+                    .unwrap_or(false);
+            if !token_ok {
+                return (403, "text/plain; charset=utf-8", "forbidden".into());
+            }
+            (
+                200,
+                "application/json; charset=utf-8",
+                build_status(status_path, chat_path, runtime_dir).to_string(),
+            )
+        }
         _ => (404, "text/plain; charset=utf-8", "not found".into()),
     }
 }
@@ -309,21 +356,81 @@ mod tests {
     }
 
     #[test]
-    fn http_requires_token_and_serves_routes() {
+    fn http_shell_public_status_requires_bearer_header() {
         let dir = fixture_dir();
-        let (code, _, _) = handle_request("GET / HTTP/1.1\r\n\r\n", "tok", &dir.join("status.json"), &dir.join("chat.jsonl"), &dir);
-        assert_eq!(code, 403);
-        let (code, ct, body) = handle_request("GET /?token=tok HTTP/1.1\r\n\r\n", "tok", &dir.join("status.json"), &dir.join("chat.jsonl"), &dir);
+        let status = dir.join("status.json");
+        let chat = dir.join("chat.jsonl");
+        // Shell statique sans données : servi sans auth, le token
+        // arrive par le fragment (#token=...) que le serveur ne voit pas.
+        let (code, ct, body) =
+            handle_request("GET / HTTP/1.1\r\n\r\n", "tok", &status, &chat, &dir);
         assert_eq!(code, 200);
         assert!(ct.contains("text/html"));
         assert!(body.contains("Eve Console"));
-        let (code, ct, body) =
-            handle_request("GET /api/status?token=tok HTTP/1.1\r\n\r\n", "tok", &dir.join("status.json"), &dir.join("chat.jsonl"), &dir);
+        // Page : token depuis le fragment, envoyé en header, jamais en query.
+        assert!(PAGE_HTML.contains("location.hash"), "page: fragment");
+        assert!(PAGE_HTML.contains("Authorization"), "page: header");
+        assert!(!PAGE_HTML.contains("location.search"), "page: pas de query");
+        assert!(
+            !PAGE_HTML.contains("?token="),
+            "page: pas de token en query"
+        );
+        // Données : header Bearer valide (casse libre sur nom et schéma).
+        let (code, ct, body) = handle_request(
+            "GET /api/status HTTP/1.1\r\nauthorization: bearer tok\r\n\r\n",
+            "tok",
+            &status,
+            &chat,
+            &dir,
+        );
         assert_eq!(code, 200);
         assert!(ct.contains("application/json"));
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["commands"].as_array().unwrap().len(), 2);
-        let (code, _, _) = handle_request("GET /nope?token=tok HTTP/1.1\r\n\r\n", "tok", &dir.join("status.json"), &dir.join("chat.jsonl"), &dir);
+        let (code, _, _) = handle_request(
+            "GET /nope HTTP/1.1\r\nAuthorization: Bearer tok\r\n\r\n",
+            "tok",
+            &status,
+            &chat,
+            &dir,
+        );
         assert_eq!(code, 404);
+    }
+
+    #[test]
+    fn http_status_refuse_query_absent_ou_faux_token() {
+        let dir = fixture_dir();
+        let status = dir.join("status.json");
+        let chat = dir.join("chat.jsonl");
+        for req in [
+            "GET /api/status HTTP/1.1\r\n\r\n",
+            // Bon token mais en query string : refusé (historique/logs).
+            "GET /api/status?token=tok HTTP/1.1\r\n\r\n",
+            "GET /api/status HTTP/1.1\r\nAuthorization: Bearer faux\r\n\r\n",
+            "GET /api/status HTTP/1.1\r\nAuthorization: Bearer tok2\r\n\r\n",
+            "GET /api/status HTTP/1.1\r\nAuthorization: Bearer\r\n\r\n",
+            "GET /api/status HTTP/1.1\r\nAuthorization: Basic tok\r\n\r\n",
+            "GET /api/status HTTP/1.1\r\nX-Token: tok\r\n\r\n",
+        ] {
+            let (code, _, _) = handle_request(req, "tok", &status, &chat, &dir);
+            assert_eq!(code, 403, "requête: {req:?}");
+        }
+        // Token configuré vide : fermé, même avec un header présent.
+        for req in [
+            "GET /api/status HTTP/1.1\r\nAuthorization: Bearer \r\n\r\n",
+            "GET /api/status HTTP/1.1\r\nAuthorization: Bearer tok\r\n\r\n",
+        ] {
+            let (code, _, _) = handle_request(req, "", &status, &chat, &dir);
+            assert_eq!(code, 403, "token vide, requête: {req:?}");
+        }
+    }
+
+    #[test]
+    fn ct_eq_compare_tout() {
+        assert!(ct_eq(b"tok", b"tok"));
+        assert!(!ct_eq(b"tok", b"toK"));
+        assert!(!ct_eq(b"tok", b"tok2"));
+        assert!(!ct_eq(b"", b"tok"));
+        assert!(ct_eq(b"", b""));
     }
 }
