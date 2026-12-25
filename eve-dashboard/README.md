@@ -203,3 +203,38 @@ Branchements restants, un par un, derrière le seam `eve-client.ts` :
 - Validation : tests TS (reducer snapshot/événements/output, raisons,
   pyramide, API submit/cancel mockée), build, exe réel minimisé profil
   vierge CDP (submit echo shadow + delta live sans refresh).
+
+## PTY Eve Core shadow (étape 8 UI, 25 déc. 2026, Jade ID19)
+
+- Onglet « Shell PTY Core (shadow) » dans Console VM (Monitoring) :
+  canal WSS `pty` ajouté à la connexion monitor existante
+  (snapshot sessions/agent, delta opened/exited/detached/agent_online,
+  sortie unicast contrôleur écrite directement dans xterm hors état
+  React), commandes pty.open/input/resize/close, FitAddon +
+  ResizeObserver (cols 20-300, rows 5-100), touches tactiles partagées
+  avec le terminal relay. Aucune connexion en plus, aucun polling
+  (snapshot API `GET /api/v1/pty` à l'activation de l'onglet),
+  jeton en mémoire seulement.
+- Rattachement : session_id conservé localement, reconnecter rouvre
+  le même shell (même pid, rejeu scrollback, contrôleur unique,
+  conflit typé single_controller) ; liste des sessions vivantes avec
+  bouton Rattacher. Déconnecter = pty.close (shell terminé) ;
+  fermeture app/coupure WSS = détachement seul, session conservée
+  côté agent (idle borné). État agent hors ligne honnête (snapshot +
+  erreur typée pty_agent_offline), bannières Core/scope absent.
+- Shadow étiqueté partout : relay 8767/8768 conservé en fallback
+  (onglet « Shell PTY relay (fallback) » inchangé), v5 intacte et
+  jamais fermée, iPhone aucun accès PTY, aucune bascule/retrait v5,
+  aucun service Windows, aucune rotation de jeton.
+- Persistance agent VM (Linux) : unité systemd system
+  `eve-vm-agent.service` réactivée (enabled, Restart=always,
+  EnvironmentFile `~/.config/eve/agent-vm.env`, binaire
+  `~/.local/bin/eve-vm-agent`), processus détaché remplacé ;
+  preuve kill -9 -> redémarrage automatique + reconnexion Core.
+  Le reboot VM du 25/12 06:16 ne laissera plus l'agent absent.
+- Validation : tests TS (reducer snapshot/delta/erreurs, output hors
+  reducer, commandes/base64/dims/id, API liste), build, exe réel
+  minimisé CDP DOM (agent en ligne, connexion, commande VM
+  `hostname` -> htch-runtime, resize stty 20 89 -> 9 47,
+  rattachement après reload même pid + scrollback rejoué,
+  déconnexion propre, v5 eve-console et relay pids inchangés).

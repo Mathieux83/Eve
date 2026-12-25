@@ -1,7 +1,7 @@
 /**
  * Client push Eve Core monitoring (étape 3, point 3.3) : canal WSS
  * "monitor" (events monitor.pc_snapshot / monitor.vm_snapshot), abonnement
- * sys + agents + monitor + plans + chat + panel + run en une connexion, reducer pur testé, zéro polling.
+ * sys + agents + monitor + plans + chat + panel + run + pty en une connexion, reducer pur testé, zéro polling.
  * Les cartes agents sont déléguées au reducer registre existant : la Vue
  * d'ensemble et le Monitoring lisent la même source que Sous-Agents.
  * Payloads normalisés de façon tolérante (variantes de noms de champs des
@@ -41,6 +41,14 @@ import {
   registerCoreRunTransport,
   type CoreRunState,
 } from './eve-core-run.ts';
+import {
+  buildPtyCommand,
+  initialCorePtyState,
+  publishPtyOutput,
+  reduceCorePty,
+  registerCorePtyTransport,
+  type CorePtyState,
+} from './eve-core-pty.ts';
 
 
 export interface MonitorDisk {
@@ -101,6 +109,7 @@ export interface CoreMonitorState {
   chat: CoreChatState;
   panel: CorePanelState;
   run: CoreRunState;
+  pty: CorePtyState;
   lastError: string | null;
 }
 
@@ -114,6 +123,7 @@ export const initialCoreMonitorState: CoreMonitorState = {
   chat: initialCoreChatState,
   panel: initialCorePanelState,
   run: initialCoreRunState,
+  pty: initialCorePtyState,
   lastError: null,
 };
 
@@ -302,6 +312,7 @@ export function reduceCoreMonitor(state: CoreMonitorState, env: CoreEnvelope): C
   const chat = reduceCoreChat(state.chat, env);
   const panel = reduceCorePanel(state.panel, env);
   const run = reduceCoreRun(state.run, env);
+  const pty = reduceCorePty(state.pty, env);
   switch (env.type) {
     case 'sys.welcome':
       return {
@@ -311,18 +322,19 @@ export function reduceCoreMonitor(state: CoreMonitorState, env: CoreEnvelope): C
         chat,
         panel,
         run,
+        pty,
         connected: true,
         seqHead: typeof env.payload.seq_head === 'number' ? env.payload.seq_head : seq,
         lastError: null,
       };
     case 'monitor.pc_snapshot':
-      return { ...state, agents, plans, chat, panel, run, seqHead: seq, pc: parsePc(env) };
+      return { ...state, agents, plans, chat, panel, run, pty, seqHead: seq, pc: parsePc(env) };
     case 'monitor.vm_snapshot':
-      return { ...state, agents, plans, chat, panel, run, seqHead: seq, vm: parseVm(env) };
+      return { ...state, agents, plans, chat, panel, run, pty, seqHead: seq, vm: parseVm(env) };
     case 'sys.resync_required':
-      return { ...state, agents, plans, chat, panel, run, lastError: 'resync_required : snapshot demandé à Core' };
+      return { ...state, agents, plans, chat, panel, run, pty, lastError: 'resync_required : snapshot demandé à Core' };
     case 'sys.slow_consumer':
-      return { ...state, agents, plans, chat, panel, run, connected: false, lastError: 'slow_consumer : reconnexion + resync' };
+      return { ...state, agents, plans, chat, panel, run, pty, connected: false, lastError: 'slow_consumer : reconnexion + resync' };
     case 'sys.error': {
       const code = typeof env.payload.code === 'string' ? env.payload.code : 'internal';
       const details = env.payload.details as Record<string, unknown> | undefined;
@@ -330,13 +342,14 @@ export function reduceCoreMonitor(state: CoreMonitorState, env: CoreEnvelope): C
       if (required === 'plans:read' || required === 'plans:write'
         || required === 'chat:read' || required === 'chat:write'
         || required === 'panel:read' || required === 'panel:write'
-        || required === 'run:read' || required === 'run:write') {
-        return { ...state, agents, plans, chat, panel, run };
+        || required === 'run:read' || required === 'run:write'
+        || required === 'pty:read' || required === 'pty:write') {
+        return { ...state, agents, plans, chat, panel, run, pty };
       }
-      return { ...state, agents, plans, chat, panel, run, lastError: code };
+      return { ...state, agents, plans, chat, panel, run, pty, lastError: code };
     }
     default:
-      return { ...state, agents, plans, chat, panel, run, seqHead: seq };
+      return { ...state, agents, plans, chat, panel, run, pty, seqHead: seq };
   }
 }
 
@@ -355,7 +368,7 @@ export function buildMonitorHello(clientId: string, token: string, lastSeq: numb
       client_kind: 'dashboard-pc',
       last_seq: lastSeq,
       token,
-      channels: ['sys', 'agents', 'monitor', 'plans', 'chat', 'panel', 'run'],
+      channels: ['sys', 'agents', 'monitor', 'plans', 'chat', 'panel', 'run', 'pty'],
     },
   };
 }
@@ -394,6 +407,19 @@ export function connectCoreMonitor(
     apiBase: apiBaseFromWsUrl(url),
     token,
   });
+  // Transport PTY Core shadow (étape 8) : commandes sur ce même WSS
+  // (connexion contrôleur, sortie unicast reçue ici), jeton en mémoire
+  // seulement, relay 8767/8768 fallback jamais touché.
+  const unregisterPtyTransport = registerCorePtyTransport({
+    clientId,
+    apiBase: apiBaseFromWsUrl(url),
+    token,
+    sendCommand: (type, payload, commandId) => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+      ws.send(JSON.stringify(buildPtyCommand(clientId, type, payload, commandId)));
+      return true;
+    },
+  });
   const unregisterChatTransport = registerCoreChatTransport({
     clientId,
     apiBase: apiBaseFromWsUrl(url),
@@ -421,6 +447,7 @@ export function connectCoreMonitor(
     send('sys.resync', { channel: 'chat', since_seq: 0 });
     send('sys.resync', { channel: 'panel', since_seq: 0 });
     send('sys.resync', { channel: 'run', since_seq: 0 });
+    send('sys.resync', { channel: 'pty', since_seq: 0 });
   };
 
   const connect = () => {
@@ -433,6 +460,12 @@ export function connectCoreMonitor(
     ws.onmessage = (event) => {
       try {
         const env = JSON.parse(String(event.data)) as CoreEnvelope;
+        // Sortie PTY unicast : canal latéral direct vers xterm, aucun
+        // passage par l'état React (flood sans re-render).
+        if (env.type === 'pty.output') {
+          publishPtyOutput(env);
+          return;
+        }
         state = reduceCoreMonitor(state, env);
         if (env.type === 'sys.heartbeat') send('sys.heartbeat', {});
         if (env.type === 'sys.resync_required') resync();
@@ -451,6 +484,7 @@ export function connectCoreMonitor(
         chat: { ...state.chat, connected: false },
         panel: { ...state.panel, connected: false },
         run: { ...state.run, connected: false },
+        pty: { ...state.pty, connected: false },
       };
       onState(state);
       if (!closed) {
@@ -471,6 +505,7 @@ export function connectCoreMonitor(
       unregisterChatTransport();
       unregisterPanelTransport();
       unregisterRunTransport();
+      unregisterPtyTransport();
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       ws?.close();
     },

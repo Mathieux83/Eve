@@ -32,6 +32,7 @@ import { publishCorePlansState } from "./lib/eve-core-plans";
 import { publishCoreChatState } from "./lib/eve-core-chat";
 import { publishCorePanelState } from "./lib/eve-core-panel";
 import { publishCoreRunState, runCounts } from "./lib/eve-core-run";
+import { publishCorePtyState } from "./lib/eve-core-pty";
 import { eveClient, formatPickup, isTauri, type EveRunHistoryEntry } from "./lib/eve-client";
 import { requestNavTarget } from "./lib/nav-target";
 
@@ -77,6 +78,11 @@ function useCoreMonitor(): {
 	useEffect(() => {
 		publishCoreRunState(state.run);
 	}, [state.run]);
+	// PTY Core shadow (étape 8) : même connexion, état sessions/agent
+	// publié pour l'onglet Shell PTY Core. Zéro polling, relay fallback.
+	useEffect(() => {
+		publishCorePtyState(state.pty);
+	}, [state.pty]);
 	// Horloge d'affichage de la fraîcheur uniquement (aucune requête réseau).
 	useEffect(() => {
 		const timer = window.setInterval(() => setNow(Date.now()), 5000);

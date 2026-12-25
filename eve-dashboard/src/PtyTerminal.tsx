@@ -55,7 +55,7 @@ const stateMeta: Record<PtyState, { label: string; tone: Tone }> = {
 };
 
 /** Palettes alignées sur les tokens --term-bg/--term-text de styles.css (Look inchangé). */
-const termThemes: Record<PtyTheme, ITheme> = {
+export const ptyTermThemes: Record<PtyTheme, ITheme> = {
   dark: {
     background: '#0A0D11', foreground: '#D6E4F0', cursor: '#6EA8FE', cursorAccent: '#0A0D11',
     selectionBackground: '#2A3A4D',
@@ -74,7 +74,7 @@ const termThemes: Record<PtyTheme, ITheme> = {
   },
 };
 
-const touchKeys: { label: string; aria: string; seq: string }[] = [
+export const ptyTouchKeys: { label: string; aria: string; seq: string }[] = [
   { label: 'Ctrl+C', aria: 'Envoyer Ctrl+C (interrompre)', seq: '\x03' },
   { label: 'Ctrl+L', aria: 'Envoyer Ctrl+L (effacer l’écran)', seq: '\x0c' },
   { label: 'Tab', aria: 'Envoyer Tab (complétion)', seq: '\t' },
@@ -139,7 +139,7 @@ export function PtyTerminal({ theme, active }: { theme: PtyTheme; active: boolea
       fontSize: 13,
       lineHeight: 1.25,
       scrollback: 5000,
-      theme: termThemes[theme],
+      theme: ptyTermThemes[theme],
       allowProposedApi: true,
     });
     const fit = new FitAddon();
@@ -170,7 +170,7 @@ export function PtyTerminal({ theme, active }: { theme: PtyTheme; active: boolea
 
   /* Thème sombre/clair synchronisé avec le dashboard, sans recréer le terminal. */
   useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = termThemes[theme];
+    if (termRef.current) termRef.current.options.theme = ptyTermThemes[theme];
   }, [theme]);
 
   /* Onglet ré-affiché : recalculer cols/rows (le fit vaut 0 quand masqué). */
@@ -283,7 +283,7 @@ export function PtyTerminal({ theme, active }: { theme: PtyTheme; active: boolea
       onClick={() => termRef.current?.focus()}
     />
     <div className="pty-keys" role="group" aria-label="Touches tactiles du terminal">
-      {touchKeys.map(k => (
+      {ptyTouchKeys.map(k => (
         <button
           key={k.label}
           type="button"

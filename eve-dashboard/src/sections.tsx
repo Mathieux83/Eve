@@ -44,6 +44,7 @@ import {
 } from "./components";
 import type { Tone } from "./components";
 import { PtyTerminal } from "./PtyTerminal";
+import { CorePty } from "./CorePty";
 import { CoreAgents } from "./CoreAgents";
 import { CorePanel } from "./CorePanel";
 import { CoreRun } from "./CoreRun";
@@ -1612,13 +1613,14 @@ function VmSimulation() {
 	);
 }
 
-type VmTab = "commandes" | "pty";
+type VmTab = "commandes" | "pty" | "pty-core";
 const VM_TABS: { id: VmTab; label: string }[] = [
 	{ id: "commandes", label: "Commandes (simulation)" },
-	{ id: "pty", label: "Shell PTY (réel)" },
+	{ id: "pty", label: "Shell PTY relay (fallback)" },
+	{ id: "pty-core", label: "Shell PTY Core (shadow)" },
 ];
 
-/** Carte Monitoring VM : simulation existante et shell PTY réel, en onglets. Les deux restent montés (historique et session préservés). */
+/** Carte Monitoring VM : simulation, shell PTY relay (fallback prod) et shell PTY Eve Core shadow (étape 8), en onglets. Tous restent montés (historique et sessions préservés). */
 export function VmConsole({ theme }: { theme: "dark" | "light" }) {
 	const [tab, setTab] = useState<VmTab>("commandes");
 	const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -1646,8 +1648,10 @@ export function VmConsole({ theme }: { theme: "dark" | "light" }) {
 		<Panel
 			title='Console VM'
 			action={
-				tab === "pty" ? (
-					<ToneBadge tone='success'>Shell réel</ToneBadge>
+				tab === "pty-core" ? (
+					<ToneBadge tone='info'>Core shadow</ToneBadge>
+				) : tab === "pty" ? (
+					<ToneBadge tone='success'>Relay fallback</ToneBadge>
 				) : (
 					<ToneBadge tone='warning'>Simulation du template</ToneBadge>
 				)
@@ -1693,6 +1697,14 @@ export function VmConsole({ theme }: { theme: "dark" | "light" }) {
 				hidden={tab !== "pty"}
 			>
 				<PtyTerminal theme={theme} active={tab === "pty"} />
+			</div>
+			<div
+				role='tabpanel'
+				id='vm-panel-pty-core'
+				aria-labelledby='vm-tab-pty-core'
+				hidden={tab !== "pty-core"}
+			>
+				<CorePty theme={theme} active={tab === "pty-core"} />
 			</div>
 		</Panel>
 	);
