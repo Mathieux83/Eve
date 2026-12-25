@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   fallbackPlanNodes,
+  fetchPlanSourceFile,
+  fetchPlanSourceFiles,
+  matchPlanSourceFile,
+  writePlanSourceFile,
   getCorePlansState,
   initialCorePlansState,
   isDoneUnproven,
@@ -17,6 +21,7 @@ import {
   type CorePlanNode,
 } from '../src/lib/eve-core-plans.ts';
 import type { CoreEnvelope } from '../src/lib/eve-core-shadow.ts';
+import { PanelApiError, registerCorePanelTransport } from '../src/lib/eve-core-panel.ts';
 
 function node(partial: Partial<CorePlanNode>): CorePlanNode {
   return {
@@ -250,4 +255,43 @@ test('store plans : publication et abonnement pour recherche globale et sidebar'
   unsubscribe();
   publishCorePlansState(initialCorePlansState);
   assert.deepEqual(seen, [3]);
+});
+
+test('source plans 4.2 : liste/lecture/ecriture CAS via transport panneau, conflit 409 type', async () => {
+  const off = registerCorePanelTransport({ apiBase: 'https://core.test:2027', token: 'jeton-test' });
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const meta = { source_key: 'abc123', file_name: 'plan-audit.md', display_path: 'C:/plans/plan-audit.md',
+    project_id: 'eve-core', exists: true, size: 12, sha256: 'a'.repeat(64), error: null };
+  const fetchFn = async (url: string, init?: RequestInit) => {
+    calls.push({ url, init });
+    const body = init?.method === 'PUT'
+      ? { ok: true, result: { source_key: 'abc123', file_name: 'plan-audit.md', base_sha256: 'a'.repeat(64),
+          new_sha256: 'b'.repeat(64), backup_name: 'plan-audit.md.bak-20261225-140000', size: 20, replayed: false } }
+      : url.endsWith('/source-files')
+        ? { ok: true, result: { files: [meta] } }
+        : { ok: true, result: { ...meta, content: '# Plan\n' } };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const files = await fetchPlanSourceFiles(fetchFn);
+    assert.equal(files[0].file_name, 'plan-audit.md');
+    const read = await fetchPlanSourceFile('abc123', fetchFn);
+    assert.equal(read.content, '# Plan\n');
+    const written = await writePlanSourceFile('abc123', '# Plan v2\n', 'a'.repeat(64), 'srccmd-1', fetchFn);
+    assert.match(written.backup_name ?? '', /\.bak-/);
+    const put = calls.find((c) => c.init?.method === 'PUT');
+    assert.equal(put?.url, 'https://core.test:2027/api/v1/plans/source-files/abc123');
+    assert.equal((put?.init?.headers as Record<string, string>)['if-match'], 'a'.repeat(64));
+    assert.equal((put?.init?.headers as Record<string, string>).authorization, 'Bearer jeton-test');
+    const conflict = async () => new Response(JSON.stringify(
+      { code: 'conflict', message: 'CAS', details: { current_sha256: 'c'.repeat(64) } }), { status: 409 });
+    await assert.rejects(() => writePlanSourceFile('abc123', '# x\n', 'a'.repeat(64), 'srccmd-2', conflict),
+      (e: unknown) => e instanceof PanelApiError && e.status === 409 && e.code === 'conflict');
+    // Matching noeud -> fichier declare : unique seulement, ambiguite refusee.
+    assert.equal(matchPlanSourceFile(files, { source: 'plan-audit.md', project_id: 'eve-core' })?.source_key, 'abc123');
+    assert.equal(matchPlanSourceFile(files, { source: 'autre.md', project_id: null }), null);
+    const dup = [...files, { ...files[0], source_key: 'def456', project_id: 'autre' }];
+    assert.equal(matchPlanSourceFile(dup, { source: 'plan-audit.md', project_id: null }), null);
+    assert.equal(matchPlanSourceFile(dup, { source: 'plan-audit.md', project_id: 'autre' })?.source_key, 'def456');
+  } finally { off(); }
 });

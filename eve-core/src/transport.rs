@@ -46,6 +46,8 @@ pub struct AppState {
     pub monitor_vm: crate::monitor_vm::VmMonitor,
     /// Plans live étape 4, persistés en projection `plans`.
     pub plans: RwLock<Plans>,
+    /// Fichiers source declares des plans (point 4.2, allowlist config).
+    pub plan_sources: crate::plans_source::PlanSourceFiles,
     /// Chat Core shadow étape 5, persisté en projection `chat`.
     pub chat: RwLock<Chat>,
     /// Présence chat éphémère : client_id -> {author, kind, since}.
@@ -209,6 +211,10 @@ impl AppState {
             crate::run_executor::lanes_from_env(),
             hub.store().clone(),
         );
+        let plan_sources = crate::plans_source::PlanSourceFiles::new(
+            cfg.plans_files.clone(),
+            cfg.data_dir.join("plans-source-writes.jsonl"),
+        );
         let state = Arc::new(Self {
             cfg,
             auth,
@@ -224,6 +230,7 @@ impl AppState {
             })),
             monitor_vm: crate::monitor_vm::VmMonitor::new(),
             plans: RwLock::new(plans),
+            plan_sources,
             chat: RwLock::new(chat),
             chat_presence: Mutex::new(HashMap::new()),
             chat_v5_meta: Mutex::new(chat_v5_meta),
@@ -581,6 +588,59 @@ impl AppState {
         }
         response["seq_head"] = json!(self.hub.head_seq());
         Ok(response)
+    }
+    /// Fichiers source des plans (point 4.2) : gate panneau reutilisee,
+    /// allowlist EVE_CORE_PLANS_FILES, reimport markdown apres ecriture.
+    pub fn plan_source_list(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+    ) -> Result<Value, ApiError> {
+        crate::panel::requester_gate(principal, peer, self.cfg.tls_cert.is_some(), false)?;
+        Ok(json!({ "ok": true, "type": "plans.source_list",
+            "result": self.plan_sources.list(), "shadow": true,
+            "seq_head": self.hub.head_seq() }))
+    }
+    pub fn plan_source_read(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        key: &str,
+    ) -> Result<Value, ApiError> {
+        crate::panel::requester_gate(principal, peer, self.cfg.tls_cert.is_some(), false)?;
+        Ok(json!({ "ok": true, "type": "plans.source_read",
+            "result": self.plan_sources.read(key)?, "shadow": true,
+            "seq_head": self.hub.head_seq() }))
+    }
+    pub fn plan_source_write(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        key: &str,
+        content: &str,
+        base_sha256: &str,
+        command_id: &str,
+    ) -> Result<Value, ApiError> {
+        crate::panel::requester_gate(principal, peer, self.cfg.tls_cert.is_some(), true)?;
+        let mut result =
+            self.plan_sources
+                .write(key, content, base_sha256, command_id, &principal.client_id)?;
+        if result["replayed"] != json!(true) {
+            let payload = json!({ "source": result["file_name"], "format": "markdown",
+                "content": content, "project_id": result["project_id"] });
+            match self.apply_plan_import_inner(&payload, "") {
+                Ok(report) => {
+                    result["import"] = report;
+                }
+                Err(e) => {
+                    result["import_error"] = json!(e.code);
+                }
+            }
+        }
+        Ok(
+            json!({ "ok": true, "type": "plans.source_write", "result": result,
+            "shadow": true, "seq_head": self.hub.head_seq() }),
+        )
     }
     /// Rétention 30 jours des plans finis ; publie plans.purged si purge.
     pub fn purge_finished_plans(&self, now: &str) -> Vec<String> {
@@ -1649,7 +1709,8 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<RequestHead> 
 }
 
 fn is_cors_path(path: &str) -> bool {
-    path.starts_with("/api/v1/chat/")
+    path.starts_with("/api/v1/plans/source-files")
+        || path.starts_with("/api/v1/chat/")
         || path.starts_with("/api/v1/panel/")
         || path.starts_with("/api/v1/run")
         || path.starts_with("/api/v1/pty")
@@ -1906,7 +1967,12 @@ async fn handle_http<S: AsyncWrite + Unpin>(
     if head.method == "PUT" {
         // Panneau étape 6 : PUT /api/v1/panel/files/{key} ou
         // PUT /api/v1/files?path={key}, If-Match: base_sha256 (plan §5.3).
-        let key = if let Some(k) = path.strip_prefix("/api/v1/panel/files/") {
+        let source_key = path
+            .strip_prefix("/api/v1/plans/source-files/")
+            .map(|k| k.to_string());
+        let key = if let Some(k) = &source_key {
+            k.clone()
+        } else if let Some(k) = path.strip_prefix("/api/v1/panel/files/") {
             k.to_string()
         } else if path == "/api/v1/files" {
             query_param(&head.path, "path")
@@ -1956,10 +2022,25 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             "base_sha256": if_match.or(base_body).unwrap_or_default(),
         });
         let command_id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        match state
-            .panel_request(&principal, peer, "panel.write", &payload, command_id)
-            .await
-        {
+        let put_result = if source_key.is_some() {
+            // Point 4.2 : meme contrat CAS que le panneau, executant Core PC.
+            match body.get("content").and_then(|v| v.as_str()) {
+                Some(content) => state.plan_source_write(
+                    &principal,
+                    peer,
+                    &key,
+                    content,
+                    payload["base_sha256"].as_str().unwrap_or(""),
+                    command_id,
+                ),
+                None => Err(ApiError::new("validation_failed", "content requis (UTF-8)")),
+            }
+        } else {
+            state
+                .panel_request(&principal, peer, "panel.write", &payload, command_id)
+                .await
+        };
+        match put_result {
             Ok(body) => write_json_h(stream, 200, &body, &cors).await,
             Err(e) => {
                 log(&format!(
@@ -2250,6 +2331,22 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                     Err(ApiError::new("not_found", "Endpoint inconnu"))
                 }
             }
+        };
+        match result {
+            Ok(body) => write_json_h(stream, 200, &body, &cors).await,
+            Err(e) => write_error_h(stream, &e, &cors).await,
+        }
+        return;
+    }
+    if path == "/api/v1/plans/source-files" || path.starts_with("/api/v1/plans/source-files/") {
+        // Point 4.2 : liste/lecture des fichiers source declares.
+        let result = if path == "/api/v1/plans/source-files" {
+            state.plan_source_list(&principal, peer)
+        } else {
+            let key = path
+                .strip_prefix("/api/v1/plans/source-files/")
+                .unwrap_or("");
+            state.plan_source_read(&principal, peer, key)
         };
         match result {
             Ok(body) => write_json_h(stream, 200, &body, &cors).await,

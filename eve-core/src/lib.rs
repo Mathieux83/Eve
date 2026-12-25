@@ -15,6 +15,7 @@ pub mod monitor_pc;
 pub mod monitor_vm;
 pub mod panel;
 pub mod plans;
+pub mod plans_source;
 pub mod protocol;
 pub mod pty;
 #[cfg(unix)]

@@ -396,6 +396,17 @@ API HTTPS (même port/TLS) :
 - `POST /api/v1/plans/commands` `{type, id, payload}` : `plans.upsert_node`,
   `plans.set_status`, `plans.link`, `plans.import` (idempotence par `id`)
 - `POST /api/v1/plans/import` `{source, format: json|markdown, nodes[]|content, project_id?}`
+- Fichiers source déclarés (point 4.2) : `GET /api/v1/plans/source-files`,
+  `GET|PUT /api/v1/plans/source-files/{source_key}` — allowlist exacte
+  `EVE_CORE_PLANS_FILES`, clé opaque (hash du chemin déclaré, aucun chemin
+  libre, traversal/hors allowlist = 422 `hors_allowlist`), gate Panneau
+  réutilisée (`dashboard-pc` `panel:read`/`panel:write`, iPhone aucun accès
+  même si le scope fuit, loopback seul sans TLS), CAS `base_sha256` +
+  `If-Match` (409 conflit, rien écrit), `.bak` daté avant écriture, journal
+  `plans-source-writes.jsonl` sous data dir, UTF-8 vérifié octet par octet,
+  symlink refusé, plafond 512 Kio, idempotence par `id`, réimport markdown
+  après écriture (arbre live à jour). Exécutant = Core PC (fichiers locaux),
+  pas l'agent VM.
 
 WSS canal `plans` (alias `plans:<project_id>` normalisé, filtrage projet
 côté client), scope `plans:read` : `plans.snapshot` à l'abonnement et en

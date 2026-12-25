@@ -11,6 +11,7 @@
  */
 import type { CoreEnvelope } from './eve-core-shadow';
 import { normalizeCoreSearch } from './eve-core-agents.ts';
+import { PanelApiError, getCorePanelTransport, validatePanelContent } from './eve-core-panel.ts';
 
 export type CorePlanKind = 'plan' | 'etape' | 'point';
 
@@ -409,4 +410,135 @@ export function getCorePlansState(): CorePlansState {
 export function subscribeCorePlans(cb: (s: CorePlansState) => void): () => void {
   plansListeners.add(cb);
   return () => plansListeners.delete(cb);
+}
+
+/**
+ * Fichiers source déclarés des plans (point 4.2) : allowlist backend
+ * EVE_CORE_PLANS_FILES, clé opaque, CAS base_sha256, .bak daté +
+ * journal cote Core PC, reimport après écriture. Meme transport et
+ * mêmes erreurs typées que le Panneau Eve ; aucune écriture sans
+ * diff + confirmation cote UI (CorePlans).
+ */
+export interface PlanSourceFile {
+  source_key: string;
+  file_name: string;
+  display_path: string;
+  project_id: string | null;
+  exists: boolean | null;
+  size: number | null;
+  sha256: string | null;
+  error: string | null;
+}
+export interface PlanSourceContent extends PlanSourceFile { content: string }
+export interface PlanSourceWriteResult {
+  source_key: string;
+  file_name: string | null;
+  base_sha256: string | null;
+  new_sha256: string | null;
+  backup_name: string | null;
+  size: number | null;
+  replayed: boolean;
+}
+
+type SourceFetchFn = (url: string, init?: RequestInit) => Promise<Response>;
+type Obj = Record<string, unknown>;
+const objOf = (v: unknown): Obj => (v && typeof v === 'object' ? (v as Obj) : {});
+const strOf = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+const numOf = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? v : null;
+
+function parsePlanSourceFile(raw: unknown): PlanSourceFile | null {
+  const o = objOf(raw);
+  const key = strOf(o.source_key);
+  const name = strOf(o.file_name);
+  if (!key || !name) return null;
+  return {
+    source_key: key, file_name: name,
+    display_path: strOf(o.display_path) ?? name,
+    project_id: strOf(o.project_id),
+    exists: typeof o.exists === 'boolean' ? o.exists : null,
+    size: numOf(o.size), sha256: strOf(o.sha256), error: strOf(o.error),
+  };
+}
+
+async function planSourceApi(path: string, init: RequestInit, fetchFn?: SourceFetchFn): Promise<Obj> {
+  const transport = getCorePanelTransport();
+  if (!transport) {
+    throw new PanelApiError(0, 'transport_indisponible',
+      'Transport Core indisponible (connexion non provisionnée) : source plans hors ligne.', null);
+  }
+  let response: Response;
+  try {
+    response = await (fetchFn ?? fetch)(`${transport.apiBase}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${transport.token}`, ...(init.headers ?? {}) },
+    });
+  } catch (e) {
+    throw new PanelApiError(0, 'core_injoignable',
+      `Eve Core injoignable : ${e instanceof Error ? e.message : 'erreur réseau'}`, null);
+  }
+  const body = objOf(await response.json().catch(() => null));
+  if (!response.ok) {
+    throw new PanelApiError(response.status, strOf(body.code) ?? `http_${response.status}`,
+      strOf(body.message) ?? `HTTP ${response.status}`, body.details ?? null);
+  }
+  return objOf(body.result);
+}
+
+export async function fetchPlanSourceFiles(fetchFn?: SourceFetchFn): Promise<PlanSourceFile[]> {
+  const result = await planSourceApi('/api/v1/plans/source-files', { method: 'GET' }, fetchFn);
+  return Array.isArray(result.files)
+    ? result.files.map(parsePlanSourceFile).filter((f): f is PlanSourceFile => f !== null)
+    : [];
+}
+
+export async function fetchPlanSourceFile(key: string, fetchFn?: SourceFetchFn): Promise<PlanSourceContent> {
+  const result = await planSourceApi(
+    `/api/v1/plans/source-files/${encodeURIComponent(key)}`, { method: 'GET' }, fetchFn);
+  const meta = parsePlanSourceFile(result);
+  if (!meta || typeof result.content !== 'string') {
+    throw new PanelApiError(0, 'reponse_invalide', 'Lecture source plans illisible (contenu absent).', null);
+  }
+  return { ...meta, content: result.content };
+}
+
+/** Écriture CAS : PUT {id, content, base_sha256} + If-Match, 409 = conflit. */
+export async function writePlanSourceFile(
+  key: string, content: string, baseSha256: string, commandId: string,
+  fetchFn?: SourceFetchFn,
+): Promise<PlanSourceWriteResult> {
+  const invalid = validatePanelContent(content);
+  if (invalid) throw new PanelApiError(422, 'validation_failed', invalid, null);
+  const result = await planSourceApi(`/api/v1/plans/source-files/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', 'if-match': baseSha256 },
+    body: JSON.stringify({ id: commandId, content, base_sha256: baseSha256 }),
+  }, fetchFn);
+  return {
+    source_key: strOf(result.source_key) ?? key,
+    file_name: strOf(result.file_name),
+    base_sha256: strOf(result.base_sha256),
+    new_sha256: strOf(result.new_sha256) ?? strOf(result.sha256),
+    backup_name: strOf(result.backup_name),
+    size: numOf(result.size),
+    replayed: result.replayed === true,
+  };
+}
+
+/**
+ * Nœud → fichier source déclaré : correspondance unique par nom de
+ * fichier (source importee) et projet si connu. Ambiguïté (même nom,
+ * projets différents, projet du nœud inconnu) = null, jamais un choix
+ * deviné : l'utilisateur ouvre alors depuis la liste déclarée.
+ */
+export function matchPlanSourceFile(
+  files: PlanSourceFile[],
+  node: { source?: string | null; project_id?: string | null },
+): PlanSourceFile | null {
+  if (!node.source) return null;
+  const byName = files.filter((f) => f.file_name === node.source);
+  if (byName.length <= 1) return byName[0] ?? null;
+  const byProject = node.project_id
+    ? byName.filter((f) => f.project_id === node.project_id) : [];
+  return byProject.length === 1 ? byProject[0] : null;
 }

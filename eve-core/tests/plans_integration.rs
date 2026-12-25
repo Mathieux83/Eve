@@ -22,6 +22,9 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    fixture_inner(false).await
+}
+async fn fixture_inner(with_source: bool) -> Fixture {
     let dir = std::env::temp_dir().join(format!(
         "eve-core-plans-{}-{}",
         std::process::id(),
@@ -38,6 +41,13 @@ async fn fixture() -> Fixture {
     .unwrap();
     std::fs::write(dir.join("chat.jsonl"), "").unwrap();
     std::fs::write(dir.join("commands.jsonl"), "").unwrap();
+    if with_source {
+        std::fs::write(
+            dir.join("plan-source.md"),
+            "# Plan source caf\u{e9}\n\n## \u{c9}tape 1\n\n- Point 1.1 : socle\n",
+        )
+        .unwrap();
+    }
     let cfg = Config {
         port: 0,
         binds: vec!["127.0.0.1".parse().unwrap()],
@@ -55,7 +65,11 @@ async fn fixture() -> Fixture {
         registry_seed: None,
         v5_export_shadow: dir.join("status-source.core-shadow.json"),
         plans_snapshot: None,
-        plans_files: vec![],
+        plans_files: if with_source {
+            vec![(dir.join("plan-source.md"), Some("eve-core".into()))]
+        } else {
+            vec![]
+        },
     };
     let rec = |id: &str, kind: &str, tok: &str, scopes: &[&str]| ClientRecord {
         client_id: id.into(),
@@ -75,14 +89,14 @@ async fn fixture() -> Fixture {
             "dashboard-pc",
             "dashboard-pc",
             "tok-dash",
-            &["plans:read", "agents:read"],
+            &["plans:read", "agents:read", "panel:read", "panel:write"],
         ),
         // plans:write volontaire sur iPhone : le kind reste lecture seule.
         rec(
             "iphone",
             "iphone",
             "tok-iphone",
-            &["plans:read", "plans:write"],
+            &["plans:read", "plans:write", "panel:read", "panel:write"],
         ),
         rec("sans-scope", "dashboard-pc", "tok-none", &[]),
     ]);
@@ -501,5 +515,146 @@ async fn plans_wss_snapshot_delta_resync_et_scope_canal() {
     let err = next_typ(&mut none, "sys.error").await;
     assert_eq!(err.payload["code"], "forbidden_scope");
     assert_eq!(err.payload["details"]["required_scope"], "plans:read");
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[tokio::test]
+async fn plans_source_files_allowlist_cas_bak_reimport() {
+    let f = fixture_inner(true).await;
+    let (s, _, b) = http(
+        &f,
+        "GET",
+        "/api/v1/plans/source-files",
+        Some("tok-dash"),
+        None,
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    let files = b["result"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{b}");
+    assert_eq!(files[0]["file_name"], "plan-source.md");
+    assert_eq!(files[0]["project_id"], "eve-core");
+    let key = files[0]["source_key"].as_str().unwrap().to_string();
+    assert!(
+        !key.contains('/') && !key.contains('\\') && !key.contains(".."),
+        "{key}"
+    );
+    assert_eq!(
+        http(
+            &f,
+            "GET",
+            "/api/v1/plans/source-files",
+            Some("tok-iphone"),
+            None
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        http(
+            &f,
+            "GET",
+            "/api/v1/plans/source-files",
+            Some("tok-none"),
+            None
+        )
+        .await
+        .0,
+        403
+    );
+    let (s, _, b) = http(
+        &f,
+        "GET",
+        &format!("/api/v1/plans/source-files/{key}"),
+        Some("tok-dash"),
+        None,
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    let base = b["result"]["sha256"].as_str().unwrap().to_string();
+    assert!(b["result"]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Point 1.1"));
+    for bad in [
+        "..%2F..%2Fsecret.md",
+        "autre.md",
+        "C%3A%5CWindows%5Cwin.ini",
+    ] {
+        let (s, _, b) = http(
+            &f,
+            "GET",
+            &format!("/api/v1/plans/source-files/{bad}"),
+            Some("tok-dash"),
+            None,
+        )
+        .await;
+        assert_eq!(s, 422, "{bad} {b}");
+        assert_eq!(b["details"]["reason"], "hors_allowlist", "{b}");
+    }
+    let before = std::fs::read(f.dir.join("plan-source.md")).unwrap();
+    let (s, _, b) = http(
+        &f,
+        "PUT",
+        &format!("/api/v1/plans/source-files/{key}"),
+        Some("tok-dash"),
+        Some(json!({"id":"src-cmd-conflit","content":"# ecrase\n","base_sha256":"0".repeat(64)})),
+    )
+    .await;
+    assert_eq!(s, 409, "{b}");
+    assert_eq!(std::fs::read(f.dir.join("plan-source.md")).unwrap(), before);
+    let nouveau = "# Plan source caf\u{e9}\n\n## \u{c9}tape 1\n\n- Point 1.1 : socle\n- Point 1.2 : ajout \u{e9}dit\u{e9}\n";
+    let (s, _, b) = http(
+        &f,
+        "PUT",
+        &format!("/api/v1/plans/source-files/{key}"),
+        Some("tok-dash"),
+        Some(json!({"id":"src-cmd-1","content":nouveau,"base_sha256":base})),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    let bak = b["result"]["backup_name"].as_str().unwrap().to_string();
+    assert!(bak.starts_with("plan-source.md.bak-"), "{bak}");
+    assert_eq!(std::fs::read(f.dir.join(&bak)).unwrap(), before);
+    assert_eq!(
+        std::fs::read(f.dir.join("plan-source.md")).unwrap(),
+        nouveau.as_bytes()
+    );
+    assert!(f.dir.join("plans-source-writes.jsonl").exists());
+    let (s, _, b) = http(&f, "GET", "/api/v1/plans?q=ajout", Some("tok-dash"), None).await;
+    assert_eq!(s, 200);
+    assert!(
+        b["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["title"].as_str().unwrap_or("").contains("ajout")),
+        "{b}"
+    );
+    let count_bak = |f: &Fixture| {
+        std::fs::read_dir(&f.dir)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".bak-")
+            })
+            .count()
+    };
+    let nb_bak = count_bak(&f);
+    let (s, _, b) = http(
+        &f,
+        "PUT",
+        &format!("/api/v1/plans/source-files/{key}"),
+        Some("tok-dash"),
+        Some(json!({"id":"src-cmd-1","content":nouveau,"base_sha256":base})),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(b["result"]["replayed"], true, "{b}");
+    assert_eq!(count_bak(&f), nb_bak);
     let _ = std::fs::remove_dir_all(&f.dir);
 }

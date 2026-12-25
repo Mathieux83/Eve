@@ -7,13 +7,14 @@
  * du 24 décembre 2026, étiqueté non-live. Progression officielle Core
  * (points prouvés) affichée telle quelle, estimation déclarée séparée.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Search } from "lucide-react";
 import { EmptyState, Kpi, Panel, ProgressBar, ToneBadge } from "./components";
 import type { Tone } from "./components";
 import { plans as fallbackSnapshot } from "./data";
 import {
 	fallbackPlanNodes,
+	matchPlanSourceFile,
 	getCorePlansState,
 	isDoneUnproven,
 	planAncestors,
@@ -25,8 +26,10 @@ import {
 	subscribeCorePlans,
 	type CorePlanNode,
 	type CorePlansState,
+	type PlanSourceFile,
 	type PrunedPlanNode,
 } from "./lib/eve-core-plans";
+import { PlanSourcePanel } from "./CorePlanSource";
 import {
 	getCoreRegistryCards,
 	subscribeCoreRegistry,
@@ -95,6 +98,8 @@ function PlanTreeNode({
 	toggleDetail,
 	cards,
 	byId,
+	sourceFiles,
+	onOpenSource,
 }: {
 	item: PrunedPlanNode;
 	expanded: Set<string>;
@@ -103,6 +108,8 @@ function PlanTreeNode({
 	toggleDetail: (id: string) => void;
 	cards: CoreAgentCard[];
 	byId: Map<string, CorePlanNode>;
+	sourceFiles: PlanSourceFile[];
+	onOpenSource: (file: PlanSourceFile) => void;
 }) {
 	const { node, children } = item;
 	const isOpen = expanded.has(node.id);
@@ -231,6 +238,19 @@ function PlanTreeNode({
 									</div>
 								))}
 							</dl>
+							{node.source && (() => {
+								const file = matchPlanSourceFile(sourceFiles, node);
+								return file ? (
+									<button type="button" className="btn btn-ghost panel-action"
+										data-testid={`plan-node-source-${node.id}`} onClick={() => onOpenSource(file)}>
+										Voir / modifier le fichier source déclaré ({file.file_name})
+									</button>
+								) : (
+									<p className="muted small">Source « {node.source} » non déclarée dans
+										EVE_CORE_PLANS_FILES (ou ambiguë) : pas d'édition directe, voir la
+										liste des fichiers source déclarés ci-dessous.</p>
+								);
+							})()}
 						</div>
 					)}
 				</div>
@@ -257,6 +277,8 @@ function PlanTreeNode({
 							toggleDetail={toggleDetail}
 							cards={cards}
 							byId={byId}
+							sourceFiles={sourceFiles}
+							onOpenSource={onOpenSource}
 						/>
 					))}
 				</ul>
@@ -273,6 +295,11 @@ export function Plans() {
 	const [status, setStatus] = useState("all");
 	const [expanded, setExpanded] = useState<Set<string>>(new Set());
 	const [detailOpen, setDetailOpen] = useState<Set<string>>(new Set());
+	const [sourceFiles, setSourceFiles] = useState<PlanSourceFile[]>([]);
+	const [sourceOpen, setSourceOpen] = useState<{ key: string | null; nonce: number }>({ key: null, nonce: 0 });
+	const onSourceFiles = useCallback((files: PlanSourceFile[]) => setSourceFiles(files), []);
+	const onOpenSource = useCallback((file: PlanSourceFile) =>
+		setSourceOpen((prev) => ({ key: file.source_key, nonce: prev.nonce + 1 })), []);
 	const navHandled = useRef<string | null>(null);
 	const [navTick, setNavTick] = useState(0);
 
@@ -364,7 +391,7 @@ export function Plans() {
 				<p className="alert alert-info" role="status">
 					<span>
 						<strong>Plans live Eve Core</strong> — push WSS, aucun polling,
-						lecture seule. {state.counts.nodes} nœuds · {state.counts.plans}{" "}
+						source déclarée éditable ci-dessous. {state.counts.nodes} nœuds · {state.counts.plans}{" "}
 						racines · seq {state.seqHead}
 						{fmtDate(state.generatedAt)
 							? ` · snapshot ${fmtDate(state.generatedAt)}`
@@ -524,6 +551,8 @@ export function Plans() {
 								toggleDetail={(id) => setDetailOpen((s) => toggleIn(s, id))}
 								cards={cards}
 								byId={byId}
+								sourceFiles={sourceFiles}
+								onOpenSource={onOpenSource}
 							/>
 						))}
 					</ul>
@@ -535,6 +564,8 @@ export function Plans() {
 					/>
 				)}
 			</Panel>
+			<PlanSourcePanel openKey={sourceOpen.key} openNonce={sourceOpen.nonce}
+				onFiles={onSourceFiles} />
 		</div>
 	);
 }
