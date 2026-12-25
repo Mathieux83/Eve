@@ -23,6 +23,7 @@ pub mod pty;
 #[cfg(unix)]
 pub mod pty_agent;
 pub mod registry;
+pub mod run_client;
 pub mod run_executor;
 pub mod service;
 pub mod session_bridge;

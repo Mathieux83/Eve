@@ -173,3 +173,38 @@ Restants inchanges : 9.2 prouvee d abord, puis 5.2 observation
 mesuree, 5.3 appairage, 6.3 panel reel repete + retrait,
 8.1 PTY Core prod observe avant suppression relay, 7.3 client
 Core + retour v5 en fenetre supervisee, 8.2 ConPTY dedie.
+## Reprise Adam ID 11 - 25/12/2026 18:24 (sous Bob ID 1)
+
+Contexte recu : 9.2 UAC coexistence code 0, service arrete restaure,
+shadow 2027/v5 intacts, HEAD mix 98fad4f. Puis priorite absolue
+iPhone unauthorized (fix Sara/Jade) : bascules prod/shadow touchant
+Core 2027 SUSPENDUES, aucun redeploiement Core, aucun changement
+token/scope. Preparation isolee seulement, ordre manifeste respecte,
+7.3 dernier, aucune prod, 9.3 non touche.
+
+- 5.2 partiel inchange : aucun nouveau geste (suspension 2027).
+  Reste : fenetre observation double ecriture mesuree puis bascule
+  source, rollback pret, apres fix iPhone + service stable.
+- 6.3 partiel inchange : aucun nouveau geste. Reste : panel reel
+  repete + retrait write-queue + rollback bridge, apres 5.2/5.3.
+- 8.1 partiel inchange : relay prod conserve, aucun nouveau geste.
+  Reste : PTY Core prod observe avant suppression relay, apres 6.3.
+- 7.3 STOP prod maintenu, dernier, mais client isole PROUVE :
+  `src/run_client.rs` + CLI `eve-core run-client --isolated`.
+  Defaut route v5, Core loopback HTTP port explicite hors 2027
+  seulement (2027/non-loopback/https refuses), rollback_to_v5
+  idempotent, champs v5 null omis, delai borne timeout_s+60.
+  Preuves PC Eve Run lane Adam : rouge E0432 d abord, puis
+  run_client_integration 1/1 (Core ephemere port 0 jamais 2027,
+  echo finished exit 0, aucune commande v5 pendant phase Core,
+  rollback x2, retour v5 file temp 1 commande exit 0), unit
+  run_client 2/2, bascule 7/7, clippy --all-targets -D warnings
+  exit 0, fmt --check exit 0, CLI sans --isolated exit 2 et base
+  127.0.0.1:2027 exit 2 sans connexion.
+  Revues Adam 3 lentilles (profondeur 2, pas de workers) :
+  Standards PASS apres fix champs null/delai, Spec PASS isole
+  (prod volontairement non cablee), Ponytail PASS (reutilise
+  cli::request_with_token, aucun nouveau transport).
+  Reste 7.3 prod : cablage send-command reel + retour v5 en
+  fenetre supervisee apres 8.1, fallback prod NON prouve,
+  porte bascule reste fermee, aucun forcage du canal PC unique.

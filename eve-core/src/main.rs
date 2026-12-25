@@ -109,6 +109,20 @@ async fn main() {
         }
         return;
     }
+    if args.first().map(|s| s.as_str()) == Some("run-client") {
+        // Client 7.3 isole seulement (--isolated, loopback hors 2027) :
+        // aucun cablage send-command prod, retour v5 apres usage.
+        match eve_core::run_client::run_client_cli(&args[1..]) {
+            Ok(outcome) => {
+                print!("{}", outcome.output);
+                std::process::exit(outcome.exit_code);
+            }
+            Err(e) => {
+                eprintln!("run-client refuse: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
     if args.first().map(|s| s.as_str()) == Some("bascule") {
         // Porte bascule 5.2/5.3 6.3 7.3 8.1/8.2 : check = manifeste JSON,
         // apply refuse (geste operationnel supervise, jamais un flag).
