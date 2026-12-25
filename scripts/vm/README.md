@@ -60,6 +60,7 @@ optionnel, non requis pour installer ni exploiter Eve) vit dans
 | `EVE_STATUS_SOURCE` | `$EVE_STATE_DIR/status-source.json` | Snapshot de statut |
 | `EVE_SSH_KEY` | `$HOME/.ssh/id_ed25519` | Clé privée SSH |
 | `EVE_CONNECT_PROXY` | `connect-proxy.py` voisin | Shim `ProxyCommand` ; valeur vide explicite = SSH direct |
+| `EVE_ENV_FILE` | `$HOME/.config/eve/eve.env` | Fichier de config chargé par `eve-ssh.sh`/`send-command.sh` seulement si les variables obligatoires sont absentes ; valeur vide = chargeur désactivé |
 | `EVE_PROXY_PORT` | `3130` | Port du proxy tunnel (`connect-proxy.py`, bridge) ; repli : `EVE_CONNECT_PROXY_PORT` |
 | `EVE_WORKER_NAME` | — | Sous-agent parent affiché pour la session SSH |
 | `EVE_SSH_WORKTREE` / `EVE_SSH_BRANCH` | extrait du `cd` / — | Puces d'affichage de la session |

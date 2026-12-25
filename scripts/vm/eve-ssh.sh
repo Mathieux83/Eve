@@ -20,13 +20,17 @@
 #   EVE_SSH_BRANCH    branche affichée (optionnel)
 #   EVE_SSH_MACHINE   machine cible affichée (défaut : hôte de la cible,
 #                     ou « pc-cible » si l'hôte est une adresse IP)
-#   EVE_SSH_TARGET    cible SSH utilisateur@hôte (OBLIGATOIRE, aucun défaut)
+#   EVE_SSH_TARGET    cible SSH utilisateur@hôte (obligatoire, ou via
+#                     EVE_ENV_FILE ci-dessous ; aucun défaut personnel)
 #   EVE_STATE_DIR     dossier d'état (défaut : $HOME/.local/state/eve)
 #   EVE_STATUS_SOURCE chemin de status-source.json
 #                     (défaut : $EVE_STATE_DIR/status-source.json)
 #   EVE_SSH_KEY       clé privée SSH (défaut : $HOME/.ssh/id_ed25519)
 #   EVE_CONNECT_PROXY shim ProxyCommand (défaut : connect-proxy.py voisin ;
 #                     valeur vide explicite = connexion SSH directe)
+#   EVE_ENV_FILE      fichier de config chargé seulement si EVE_SSH_TARGET
+#                     est absent (défaut : $HOME/.config/eve/eve.env ;
+#                     valeur vide = chargeur désactivé)
 #
 # Garanties : écritures atomiques sous flock (tmp + mv), rétention des 20
 # dernières sessions SSH terminées par heure de départ (les running ne sont
@@ -38,6 +42,26 @@
 # son code ; erreur terminante : 1 ; sinon 0 si la dernière opération
 # réussit, sinon code du dernier natif exécuté en échec ou 1),
 # interruption (INT/TERM) clôturée en failed 130.
+# Chargeur de config : les appelants lancent souvent ce script sans
+# sourcer la config et sans variable ; dans ce cas seulement, charger
+# ~/.config/eve/eve.env (EVE_ENV_FILE pour surcharger le chemin,
+# valeur vide = chargeur désactivé). Une configuration partielle
+# explicite de l'appelant est respectée telle quelle (refus si
+# incomplète, aucun remplissage silencieux) et aucune variable déjà
+# posée n'est écrasée (snapshot/restauration, valeur vide explicite
+# comprise).
+_eve_env_file="${EVE_ENV_FILE-$HOME/.config/eve/eve.env}"
+if [[ -n "$_eve_env_file" && -f "$_eve_env_file" ]] && \
+   { [[ -z "${EVE_SSH_TARGET:-}" ]]; }; then
+  _eve_saved="$(export -p | grep -E '^declare -x EVE_' || true)"
+  set -a
+  # shellcheck disable=SC1090
+  . "$_eve_env_file"
+  set +a
+  [[ -n "$_eve_saved" ]] && eval "$_eve_saved"
+  unset _eve_saved
+fi
+unset _eve_env_file
 set -uo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -57,7 +81,7 @@ fi
 SSH_KEY="${EVE_SSH_KEY:-$HOME/.ssh/id_ed25519}"
 CONNECT_PROXY="${EVE_CONNECT_PROXY-$SCRIPT_DIR/connect-proxy.py}"
 SSH=(ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes
-     -o ConnectTimeout=30)
+     -o "UserKnownHostsFile=$HOME/.ssh/known_hosts" -o ConnectTimeout=30)
 [[ -n "$CONNECT_PROXY" ]] && SSH+=(-o "ProxyCommand=\"$CONNECT_PROXY\" %h %p")
 SSH+=("$TARGET")
 
