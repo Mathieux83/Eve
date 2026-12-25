@@ -318,6 +318,7 @@ mod win {
     }
 
     fn last_err(what: &str) -> String {
+        // SAFETY: aucun pointeur, lu juste apres l'appel Win32 en echec.
         format!("{what} echoue (GetLastError={})", unsafe { GetLastError() })
     }
     fn wide(s: &str) -> Vec<u16> {
@@ -332,8 +333,9 @@ mod win {
         job: Handle,
         reader: Option<std::thread::JoinHandle<()>>,
     }
-    // Handles Win32 possedes par cette session seule, acces serialise
-    // par &mut (ecriture/resize/close) ; le lecteur possede son tuyau.
+    // SAFETY: handles Win32 possedes par cette session seule, acces
+    // serialise par &mut (ecriture/resize/close), jamais partages en
+    // &Inner entre threads (pas de Sync) ; le lecteur possede son tuyau.
     unsafe impl Send for Inner {}
 
     pub struct Spawned {
@@ -343,6 +345,12 @@ mod win {
     }
 
     pub fn spawn(cols: u16, rows: u16) -> Result<Spawned, String> {
+        // SAFETY: chaque handle cree est verifie et ferme exactement une
+        // fois sur chaque chemin d'erreur (cleanup) ou transfere a Inner /
+        // au thread lecteur (output_read) ; structs repr(C) zero-init avec
+        // cb/taille exacts, cmd wide NUL-termine mutable (CreateProcessW
+        // peut y ecrire), liste d'attributs a la taille retournee par
+        // l'API (0 refuse), dims bornees par parse_dims (i16 sans wrap).
         unsafe {
             let (mut input_read, mut input_write): (Handle, Handle) =
                 (std::ptr::null_mut(), std::ptr::null_mut());
@@ -385,6 +393,10 @@ mod win {
                 CloseHandle(output_read);
                 ClosePseudoConsole(pseudo);
             };
+            if attr_size == 0 {
+                cleanup(input_write, output_read, pseudo);
+                return Err(last_err("InitializeProcThreadAttributeList taille"));
+            }
             if InitializeProcThreadAttributeList(attr_list, 1, 0, &mut attr_size) == 0 {
                 cleanup(input_write, output_read, pseudo);
                 return Err(last_err("InitializeProcThreadAttributeList"));
@@ -511,6 +523,9 @@ mod win {
 
     impl Inner {
         pub fn write(&mut self, data: &[u8]) -> Result<(), String> {
+            // SAFETY: input_write possede par la session ; data slice
+            // valide pendant l'appel, longueur bornee en amont
+            // (MAX_INPUT_BYTES), written pointeur local valide.
             unsafe {
                 let mut offset = 0;
                 while offset < data.len() {
@@ -531,6 +546,8 @@ mod win {
             }
         }
         pub fn resize(&mut self, cols: u16, rows: u16) -> Result<(), String> {
+            // SAFETY: pseudo possede ; dims bornees par parse_dims
+            // (cols 20-300, rows 5-100), cast i16 sans wrap.
             let hr = unsafe {
                 ResizePseudoConsole(
                     self.pseudo,
@@ -546,6 +563,8 @@ mod win {
             Ok(())
         }
         pub fn try_exit(&mut self) -> Option<i32> {
+            // SAFETY: process possede par la session (null apres close :
+            // WaitForSingleObject echoue, retour None) ; code local valide.
             unsafe {
                 if WaitForSingleObject(self.process, 0) != WAIT_OBJECT_0 {
                     return None;
@@ -559,21 +578,50 @@ mod win {
             }
         }
         pub fn close(&mut self) -> Option<i32> {
+            if self.process.is_null() {
+                return None; // deja ferme : aucun double CloseHandle
+            }
+            // SAFETY: handles possedes par cette session, nulles apres
+            // fermeture (close idempotent) ; lecteur joint apres
+            // ClosePseudoConsole, qui termine son ReadFile.
             unsafe {
                 if self.try_exit().is_none() {
                     TerminateProcess(self.process, 1);
                     WaitForSingleObject(self.process, 5000);
                 }
                 let code = self.try_exit();
-                CloseHandle(self.input_write);
-                ClosePseudoConsole(self.pseudo);
-                CloseHandle(self.job);
-                CloseHandle(self.process);
+                CloseHandle(std::mem::replace(
+                    &mut self.input_write,
+                    std::ptr::null_mut(),
+                ));
+                ClosePseudoConsole(std::mem::replace(&mut self.pseudo, std::ptr::null_mut()));
+                CloseHandle(std::mem::replace(&mut self.job, std::ptr::null_mut()));
+                CloseHandle(std::mem::replace(&mut self.process, std::ptr::null_mut()));
                 if let Some(reader) = self.reader.take() {
                     let _ = reader.join();
                 }
                 code
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn close_idempotent_handles_nulles() {
+            let mut inner = Inner {
+                pid: 0,
+                pseudo: std::ptr::null_mut(),
+                input_write: std::ptr::null_mut(),
+                process: std::ptr::null_mut(),
+                job: std::ptr::null_mut(),
+                reader: None,
+            };
+            assert_eq!(inner.close(), None);
+            assert_eq!(inner.close(), None);
+            assert!(inner.process.is_null() && inner.pseudo.is_null());
         }
     }
 }

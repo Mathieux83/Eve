@@ -920,6 +920,7 @@ fn raise_timer_resolution() {
     extern "system" {
         fn timeBeginPeriod(u_period: u32) -> u32;
     }
+    // SAFETY: aucun pointeur, periode constante 1 ms.
     let rc = unsafe { timeBeginPeriod(1) };
     if rc != 0 {
         eprintln!(
