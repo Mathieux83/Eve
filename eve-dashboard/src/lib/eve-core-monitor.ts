@@ -398,7 +398,17 @@ export function buildMonitorHello(clientId: string, token: string, lastSeq: numb
   };
 }
 
-export interface CoreMonitorOptions { kind?: "dashboard-pc" | "iphone"; readOnly?: boolean }
+export interface CoreMonitorOptions { kind?: "dashboard-pc" | "iphone"; readOnly?: boolean; chatWrite?: boolean }
+
+/**
+ * Droit d'ecriture chat, decouple de la lecture seule globale iPhone :
+ * chatWrite deverrouille le seul transport chat (envoi/edition/suppression
+ * douce, scope chat:write cote Core) ; Panneau, Eve Run et PTY restent
+ * refuses en lecture seule, aucun canal panel/pty demande.
+ */
+export function chatTransportReadOnly(options: CoreMonitorOptions): boolean {
+  return Boolean(options.readOnly) && !options.chatWrite;
+}
 export interface CoreMonitorConnection {
   close(): void;
   resync(): void;
@@ -456,7 +466,7 @@ export function connectCoreMonitor(
     clientId,
     apiBase: apiBaseFromWsUrl(url),
     token,
-    readOnly: options.readOnly,
+    readOnly: chatTransportReadOnly(options),
     sendCommand: (type, payload, commandId) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) return false;
       ws.send(JSON.stringify(buildChatCommand(clientId, type, payload, commandId)));

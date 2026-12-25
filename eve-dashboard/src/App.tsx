@@ -362,7 +362,7 @@ export default function App() {
 		return (
 			<main className="iphone-pairing" data-theme={theme}>
 				<h1>Eve Dashboard</h1>
-				<p className="muted">Appairage iPhone : colle le token, ou ouvre le lien QR (token apres le # : jamais envoye au serveur, efface de adresse, garde sur cet iPhone). Lecture seule.</p>
+				<p className="muted">Appairage iPhone : colle le token, ou ouvre le lien QR (token apres le # : jamais envoye au serveur, efface de adresse, garde sur cet iPhone). Chat actionnable, autres sections en lecture seule.</p>
 				{pairingError && <p className="muted" role="alert">{pairingError}</p>}
 				<form onSubmit={(e) => { e.preventDefault(); const token = normalizeIphoneTokenInput(pairingToken); if (!token) return; storeIphoneToken(token); setPairingToken(""); setPairingError(""); setPaired(true); }}>
 					<label htmlFor="iphone-token">Token iPhone</label>
@@ -403,7 +403,7 @@ export default function App() {
 					</span>
 					<span className='brand-text'>
 						<strong>Eve Console</strong>
-						<span className="muted small">{iphone ? "iPhone - lecture seule" : "Eve Core shadow"}</span>
+						<span className="muted small">{iphone ? "iPhone - chat + lecture" : "Eve Core shadow"}</span>
 					</span>
 					<button
 						type='button'
@@ -634,7 +634,7 @@ export default function App() {
 					{section === "run" && <EveRun {...props} />}
 					{section === "monitoring" && <Monitoring {...props} />}
 					{section === "plans" && <Plans />}
-					{section === "chat" && <div className="stack iphone-chat-section"><CoreChat readOnly /></div>}
+					{section === "chat" && <div className="stack iphone-chat-section"><CoreChat iphone /></div>}
 					{section === "panel" && <PanelSection {...props} />}
 				</main>
 			</div>

@@ -2093,6 +2093,18 @@ ul {
 }
 .iphone-pairing .btn { min-height: 52px; justify-content: center; font-size: 16px; }
 .iphone-chat-section .core-chat { min-height: 60dvh; }
+/* Composer chat iPhone 390px : texte 16px anti-zoom Safari, cibles 44px,
+   formulaire colle au-dessus des onglets bas (safe-area incluse). */
+.app[data-iphone] .core-chat-form { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); background: var(--surface); z-index: 5; }
+.app[data-iphone] .core-chat-form textarea,
+.app[data-iphone] .core-chat-edit textarea { font-size: 16px; min-width: 0; }
+.app[data-iphone] .core-chat-form .btn { min-height: 48px; flex: none; }
+.app[data-iphone] .core-chat-actions .btn-small,
+.app[data-iphone] .core-chat-older,
+.app[data-iphone] .core-chat-pending .btn-small { min-height: 44px; padding: 8px 14px; }
+.app[data-iphone] .core-chat-list { padding: 12px; }
+.app[data-iphone] .msg { max-width: 94%; }
+.app[data-iphone] .search input { font-size: 16px; }
 @media (max-width: 640px) {
   .app[data-iphone] .content { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
   .mobile-tabs {

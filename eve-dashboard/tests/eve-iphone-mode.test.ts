@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { IPHONE_CHANNELS, decideIphoneFragment, isIphonePath, normalizeIphoneTokenInput, sameOriginWsUrl, tokenFromFragment } from "../src/lib/iphone-mode.ts";
 import { resolveCoreConfig } from "../src/lib/eve-core-config.ts";
-import { buildMonitorHello, initialCoreMonitorState, monitorSingletonKey, reduceCoreMonitor } from "../src/lib/eve-core-monitor.ts";
+import { buildMonitorHello, chatTransportReadOnly, initialCoreMonitorState, monitorSingletonKey, reduceCoreMonitor } from "../src/lib/eve-core-monitor.ts";
 import { fetchPanelFile, fetchPanelFiles, registerCorePanelTransport, writePanelFile } from "../src/lib/eve-core-panel.ts";
 import { fetchPlanSourceFiles } from "../src/lib/eve-core-plans.ts";
 import { cancelRun, registerCoreRunTransport, submitRun } from "../src/lib/eve-core-run.ts";
-import { registerCoreChatTransport, sendCoreChatCommand, uploadChatAttachment } from "../src/lib/eve-core-chat.ts";
+import { chatErrorLabel, registerCoreChatTransport, sendCoreChatCommand, uploadChatAttachment } from "../src/lib/eve-core-chat.ts";
 const src = (rel: string) => readFileSync(new URL("../src/" + rel, import.meta.url), "utf8");
 test("iphone mode: chemin /iphone seul, fragment token= ou brut, jamais query", () => {
   assert.equal(isIphonePath("/iphone"), true);
@@ -27,7 +27,7 @@ test("iphone mode: WSS meme origine, canaux lecture sans panel ni pty, run accor
   assert.ok(!IPHONE_CHANNELS.includes("pty"));
   assert.ok(IPHONE_CHANNELS.includes("run"));
 });
-test("config iphone: meme origine + client iphone + lecture seule", async () => {
+test("config iphone: meme origine + client iphone + lecture seule sauf chat", async () => {
   const config = await resolveCoreConfig({
     stored: () => "ancien",
     env: { VITE_EVE_CORE_URL: "wss://ailleurs/ws" },
@@ -38,6 +38,7 @@ test("config iphone: meme origine + client iphone + lecture seule", async () => 
   assert.equal(config.token, "tok-iphone");
   assert.equal(config.kind, "iphone");
   assert.equal(config.readOnly, true);
+  assert.equal(config.chatWrite, true);
 });
 test("hello iphone: client_kind iphone, canaux sans panel/pty; dashboard inchange", () => {
   const iphone = buildMonitorHello("iphone", "tok", 7, "iphone");
@@ -82,12 +83,12 @@ test("lecture seule: transports panel/run/chat refusent toute ecriture sans fetc
     offChat(); offRun(); offPanel();
   }
 });
-test("shell iphone: sections completes, chat Core lecture seule, aucun PTY ni action run/panel", () => {
+test("shell iphone: sections completes, chat Core actionnable, aucun PTY ni action run/panel", () => {
   const app = src("App.tsx");
   assert.match(app, /isIphoneMode/);
   assert.match(app, /mobile-tabs/);
   assert.match(app, /section === "chat"/);
-  assert.match(app, /CoreChat readOnly/);
+  assert.match(app, /CoreChat iphone/);
   assert.match(app, /iphone-pairing/);
   const monitoring = src("sections/Monitoring.tsx");
   assert.match(monitoring, /readOnly \? null : <VmConsole/);
@@ -109,7 +110,11 @@ test("shell iphone: sections completes, chat Core lecture seule, aucun PTY ni ac
   const monitor = src("lib/eve-core-monitor.ts");
   assert.match(monitor, /if \(!options\.readOnly\) send\('sys\.resync', \{ channel: 'panel'/);
   const chat = src("CoreChat.tsx");
-  assert.match(chat, /readOnly/);
+  assert.match(chat, /data-testid="core-chat-send"/);
+  assert.match(chat, /data-testid="core-chat-edit"/);
+  assert.match(chat, /data-testid="core-chat-delete"/);
+  assert.match(chat, /!iphone && \(/);
+  assert.doesNotMatch(chat, /Lecture seule iPhone : historique/);
   const css = src("styles.css");
   assert.match(css, /\.mobile-tabs/);
   assert.match(css, /env\(safe-area-inset-bottom\)/);
@@ -144,4 +149,32 @@ test("unauthorized iphone: retry coupe, token oublie, retour appairage, hashchan
   const app = src("App.tsx");
   assert.match(app, /IPHONE_UNAUTHORIZED_EVENT/);
   assert.match(app, /normalizeIphoneTokenInput/);
+});
+
+test("chat iPhone actionnable: transport chat ecrit, panel/run/pty restent lecture seule", () => {
+  assert.equal(chatTransportReadOnly({ readOnly: true, chatWrite: true }), false);
+  assert.equal(chatTransportReadOnly({ readOnly: true }), true);
+  assert.equal(chatTransportReadOnly({ readOnly: false }), false);
+  const sent: string[] = [];
+  const offChat = registerCoreChatTransport({
+    clientId: "iphone", apiBase: "https://x", token: "t",
+    readOnly: chatTransportReadOnly({ readOnly: true, chatWrite: true }),
+    sendCommand: (type) => { sent.push(type); return true; },
+  });
+  try {
+    assert.equal(sendCoreChatCommand("chat.post", { text: "x" }, "chatcmd-1"), true);
+    assert.equal(sendCoreChatCommand("chat.edit", { message_id: "m1", text: "y" }, "chatcmd-2"), true);
+    assert.equal(sendCoreChatCommand("chat.delete", { message_id: "m1" }, "chatcmd-3"), true);
+    assert.deepEqual(sent, ["chat.post", "chat.edit", "chat.delete"]);
+  } finally { offChat(); }
+  const monitor = src("lib/eve-core-monitor.ts");
+  assert.match(monitor, /readOnly: options\.readOnly,\s*\n\s*\}\);\s*\n\s*\/\/ Transport Eve Run/);
+  assert.match(monitor, /options\.readOnly \? \(\) => \{\} : registerCorePtyTransport/);
+});
+test("erreurs chat iPhone: unauthorized et scope refuses en francais actionnable", () => {
+  assert.match(chatErrorLabel("unauthorized"), /unauthorized/);
+  assert.match(chatErrorLabel("unauthorized"), /QR/);
+  assert.match(chatErrorLabel("forbidden_scope (chat:write)"), /chat:write/);
+  assert.match(chatErrorLabel("forbidden_scope (chat:write) (not_author)"), /propres messages/);
+  assert.match(chatErrorLabel("internal"), /internal/);
 });
