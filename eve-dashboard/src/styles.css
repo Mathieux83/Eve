@@ -1085,9 +1085,13 @@ ul {
 	.chat-label {
 		display: none;
 	}
-	.search {
+	/* .topbar : specificite > base .search-wrap definie plus bas (cascade) */
+	.topbar .search-wrap {
 		order: 7;
 		flex: 1 1 120px;
+		max-width: none;
+	}
+	.search {
 		height: 44px;
 	}
 	.search-kbd {

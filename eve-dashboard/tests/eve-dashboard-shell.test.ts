@@ -184,3 +184,14 @@ test('audit Nice Monitoring : xterm seulement terminal ouvert, chunk Monitoring 
   assert.doesNotMatch(shared, /^import \{(?! type)/m);
   assert.match(shared, /import type \{ ITheme \} from "@xterm\/xterm"/);
 });
+
+test('Nice UI Noah : recherche mobile seconde ligne topbar, cible tactile 44px minimum', () => {
+  const css = src('styles.css');
+  const mobile = css.slice(css.indexOf('@media (max-width: 640px)'));
+  // Le conteneur reel dans la topbar est .search-wrap (App.tsx) : sans
+  // order/flex mobile il reste en premiere ligne, ecrase a 43px par le
+  // titre et les boutons 44px (mesure Noah 390x844). Il doit prendre la
+  // seconde ligne prevue (order 7), pleine largeur disponible.
+  assert.match(mobile, /\.search-wrap\s*\{[^}]*order:\s*7;[^}]*flex:\s*1 1 120px;[^}]*max-width:\s*none;/s);
+  assert.match(mobile, /\.search\s*\{[^}]*height:\s*44px;/s);
+});
