@@ -250,6 +250,9 @@ jobs:
                   "scripts/windows/test-install-scripts.ps1:155": "2e4a85a0dfdc3bc1f560fe4614b75d03e04a0b7874e960b21e4e9596a65354b2",
                   "scripts/windows/test-install-scripts.ps1:161": "91ad835ee253a900b55912fd2c6190e9d09263ab4a37714df9806f65b50f1642",
                   "scripts/windows/test-install-scripts.ps1:793": "75cbc2870b526cbd5144688fa65413a87d6f8012b191554bb05a0d07c4b72003",
+                  "eve-core/scripts/test-service-evecore.ps1:12": "5d4ea96821d15c847d01b60fd7f968630fc0961382f36536af577e5622da8263",
+                  "eve-core/scripts/test-service-evecore.ps1:13": "65d18d557ec2cc139a1cacc2fa9e1072bb77e1484c6ddfb5421abc86cb76cd3d",
+                  "eve-core/scripts/test-service-evecore.ps1:14": "a33e5b65269c3fa467081fd61a0804b5ce8807774c083944a2c1258d791c36cf",
               },
               "win_user_path": {
                   "eve-console-app/src/data.rs:3302": "8e9621af893d8e8e3896640d33cc6be32363d29290f88eee7a356bb277e60fdf",
