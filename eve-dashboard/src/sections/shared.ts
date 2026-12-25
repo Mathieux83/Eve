@@ -14,7 +14,7 @@ export type Props = {
 	setDense: (v: boolean) => void;
 	chatPref: boolean;
 	setChatPref: (v: boolean) => void;
-	onSeeBlocked: () => void;
+	onSeeBlocked: (agentId: number) => void;
 	theme: "dark" | "light";
 };
 export const match = (q: string, ...parts: string[]) =>

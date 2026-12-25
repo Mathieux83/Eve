@@ -48,7 +48,6 @@ export function Overview({
 	const blockedAgents = coreAgents.connected
 		? blockedCoreAgents(coreAgents.cards)
 		: [];
-	const blocked = blockedAgents[0];
 	const shownPlans = agentPlans.filter(
 		(p) =>
 			match(query, p.title, p.root.task) ||
@@ -61,20 +60,27 @@ export function Overview({
 	const shownSteps = nextSteps.filter((s) => match(query, s.label, s.detail));
 	return (
 		<div className='stack'>
-			{alerts && blocked && (
-				<div className='alert'>
+			{alerts && blockedAgents.length > 0 && (
+				<div className='alert' role='alert'>
 					<TriangleAlert size={18} aria-hidden='true' />
 					<p>
 						<strong>
 							{blockedAgents.length} agent{blockedAgents.length > 1 ? "s" : ""}{" "}
-							bloqué{blockedAgents.length > 1 ? "s" : ""} :
+							bloqué{blockedAgents.length > 1 ? "s" : ""} (Core, en direct) :
 						</strong>{" "}
-						{blocked.name} (ID {blocked.agent_id}) —{" "}
-						{(blocked.status_reason || blocked.job || "blocage signalé").toLowerCase()}.
+						{blockedAgents.map((b) => (
+							<button
+								key={b.agent_id}
+								type='button'
+								className='btn btn-ghost'
+								onClick={() => onSeeBlocked(b.agent_id)}
+								aria-label={`Voir la carte de ${b.name} (ID ${b.agent_id}) dans Sous-Agents`}
+							>
+								{b.name} (ID {b.agent_id}) —{" "}
+								{(b.status_reason || b.job || "blocage signalé").toLowerCase()}
+							</button>
+						))}
 					</p>
-					<button type='button' className='btn' onClick={onSeeBlocked}>
-						Voir le blocage
-					</button>
 				</div>
 			)}
 			<div className='kpi-grid'>

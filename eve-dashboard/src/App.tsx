@@ -35,10 +35,14 @@ import { Plans } from "./CorePlans";
 import { CoreChat } from "./CoreChat";
 import { SidebarStatus } from "./CoreOverview";
 import {
+	blockedCoreAgents,
+	getCoreAgentsState,
 	getCoreRegistryCards,
 	searchCoreAgents,
+	subscribeCoreAgentsState,
 	subscribeCoreRegistry,
 	type CoreAgentCard,
+	type CoreAgentsState,
 } from "./lib/eve-core-agents";
 import { requestNavTarget } from "./lib/nav-target";
 import { getCoreRunState, runCounts, subscribeCoreRun } from "./lib/eve-core-run";
@@ -147,9 +151,11 @@ export default function App() {
 	const [section, setSection] = useState<SectionId>("overview");
 	const [query, setQuery] = useState("");
 	const [coreCards, setCoreCards] = useState<CoreAgentCard[]>(() => getCoreRegistryCards());
+	const [coreAgents, setCoreAgents] = useState<CoreAgentsState>(() => getCoreAgentsState());
 	const [plansState, setPlansState] = useState<CorePlansState>(() => getCorePlansState());
 	const [searchOpen, setSearchOpen] = useState(false);
 	useEffect(() => subscribeCoreRegistry(setCoreCards), []);
+	useEffect(() => subscribeCoreAgentsState(setCoreAgents), []);
 	useEffect(() => subscribeCorePlans(setPlansState), []);
 	const [runState, setRunState] = useState<CoreRunState>(() => getCoreRunState());
 	useEffect(() => subscribeCoreRun(setRunState), []);
@@ -299,9 +305,11 @@ export default function App() {
 		setSection(s);
 		setNavOpen(false);
 	};
-	const blocked = coreCards.filter((c) => c.status === "blocked" && !c.archived);
-	const goBlocked = () => {
-		if (blocked[0]) requestNavTarget("core-agent", String(blocked[0].agent_id));
+	// Point 1.4 : bloqués Core vivants seulement (connecté, dédupliqués).
+	const blocked = coreAgents.connected ? blockedCoreAgents(coreAgents.cards) : [];
+	const goBlocked = (agentId?: number) => {
+		const target = agentId ?? blocked[0]?.agent_id;
+		if (target !== undefined) requestNavTarget("core-agent", String(target));
 		go("agents");
 	};
 	const title = sections.find((s) => s.id === section)!.label;
@@ -599,7 +607,7 @@ export default function App() {
 							type='button'
 							className='pill pill-btn'
 							aria-label={`Voir les agents bloqués (${blocked.length})`}
-							onClick={goBlocked}
+							onClick={() => goBlocked()}
 						>
 							<span className='dot dot-warning' aria-hidden='true' />{" "}
 							{blocked.length}

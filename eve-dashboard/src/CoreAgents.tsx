@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Panel, ProgressBar, StatusBadge, ToneBadge } from "./components";
-import { consumeNavTarget, peekNavTarget, revealNavTarget } from "./lib/nav-target";
+import { consumeNavTarget, peekNavTarget, revealNavTarget, subscribeNavTarget } from "./lib/nav-target";
 import { loadCoreConfig, type CoreConfig } from "./lib/eve-core-config";
 import { acquireCoreMonitor } from "./lib/eve-core-monitor";
 import {
@@ -246,6 +246,8 @@ export function CoreAgents({
 	const [view, setView] = useState<"pyramid" | "list">("pyramid");
 	const [highlight, setHighlight] = useState<string | null>(null);
 	const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+	const [navTick, setNavTick] = useState(0);
+	useEffect(() => subscribeNavTarget(() => setNavTick((n) => n + 1)), []);
 	const { config, configError } = useCoreConfig();
 
 	// R1 : consommateur du singleton monitor (publieur unique), aucun
@@ -275,6 +277,7 @@ export function CoreAgents({
 		if (!id || !state.cards.length) return;
 		const target = state.cards.find((c) => String(c.agent_id) === id);
 		if (!target) return;
+		if (query.trim() && setQuery) setQuery("");
 		setView("pyramid");
 		const family = target.family?.trim() || target.category?.trim() || target.role;
 		const sub = target.subcategory?.trim() || target.role;
@@ -297,7 +300,7 @@ export function CoreAgents({
 			cancelAnimationFrame(raf2);
 			window.clearTimeout(timer);
 		};
-	}, [state.cards, view, query]);
+	}, [state.cards, view, query, navTick, setQuery]);
 	const active = state.cards.filter((c) => c.status !== "idle" && !c.archived);
 	const archived = state.cards.filter((c) => c.archived).length;
 	const toggle = (key: string) =>

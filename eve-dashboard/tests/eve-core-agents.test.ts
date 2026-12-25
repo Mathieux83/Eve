@@ -182,3 +182,15 @@ test('snapshot assignments/memory + delta unassign : historique sans re-snapshot
   assert.equal(s.assignments[0].outcome, 'done');
   assert.equal(s.memory['1'][0].text, 'Supervision — issue done. preuve');
 });
+
+test('bloqués vivants Core : dédupliqués, archivés exclus, aucun mock', async () => {
+  const { blockedCoreAgents } = await import('../src/lib/eve-core-agents.ts');
+  const cards = [
+    card({ agent_id: 29, name: 'Lola', status: 'blocked' }),
+    card({ agent_id: 29, name: 'Lola', status: 'blocked' }),
+    card({ agent_id: 2, name: 'Kevin', status: 'running' }),
+    card({ agent_id: 99, name: 'Archive', status: 'blocked', archived: true }),
+  ];
+  assert.deepEqual(blockedCoreAgents(cards).map((c) => c.agent_id), [29]);
+  assert.deepEqual(blockedCoreAgents([card({ status: 'running' })]), []);
+});
