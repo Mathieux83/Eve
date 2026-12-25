@@ -27,9 +27,13 @@ fn home_and_user() -> (String, String) {
     if !home.is_empty() && !user.is_empty() {
         return (home, user);
     }
+    // SAFETY: getpwuid retourne un buffer statique ou null (verifie,
+    // champs pw_dir/pw_name null verifies) copie immediatement en
+    // String ; appele depuis le thread manager unique avant fork,
+    // jamais en concurrence avec un autre getpwuid.
     unsafe {
         let pw = libc::getpwuid(libc::getuid());
-        if !pw.is_null() {
+        if !pw.is_null() && !(*pw).pw_dir.is_null() && !(*pw).pw_name.is_null() {
             let h = std::ffi::CStr::from_ptr((*pw).pw_dir)
                 .to_string_lossy()
                 .into_owned();
@@ -86,6 +90,8 @@ impl PtySession {
         let mut master: RawFd = -1;
         let mut slave: RawFd = -1;
         let ws = winsize(cols, rows);
+        // SAFETY: master/slave pointeurs locaux valides, name/termios
+        // null acceptes par openpty, ws pointeur valide ; rc verifie.
         let rc = unsafe {
             libc::openpty(
                 &mut master,
@@ -100,6 +106,7 @@ impl PtySession {
         }
         // FD_CLOEXEC avant fork : ni master ni slave ne fuient dans le shell
         // (dup2 vers 0/1/2 efface le flag sur les descripteurs standards).
+        // SAFETY: master/slave descripteurs valides juste ouverts.
         unsafe {
             libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
             libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
@@ -107,10 +114,14 @@ impl PtySession {
             libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK);
         }
 
+        // SAFETY: getpid sans pointeur ; fork : l'enfant n'utilise que
+        // des CStrings preparees avant fork et _exit si exec echoue
+        // (limite connue : clearenv/setenv non async-signal-safe stricts).
         let parent_pid = unsafe { libc::getpid() };
         let pid = unsafe { libc::fork() };
         if pid < 0 {
             let e = io::Error::last_os_error();
+            // SAFETY: master/slave valides, fermes une fois sur echec fork.
             unsafe {
                 libc::close(master);
                 libc::close(slave);
@@ -118,6 +129,9 @@ impl PtySession {
             return Err(e);
         }
         if pid == 0 {
+            // SAFETY: enfant apres fork, descripteurs valides, CStrings
+            // preparees avant fork, _exit(127) si execv echoue ; limite
+            // clearenv/setenv notee au fork ci-dessus.
             unsafe {
                 libc::close(master);
                 // Zero orphelin : si l'agent meurt (meme SIGKILL), le
@@ -160,6 +174,7 @@ impl PtySession {
                 libc::_exit(127);
             }
         }
+        // SAFETY: slave valide, ferme une fois cote parent apres fork.
         unsafe { libc::close(slave) };
         Ok(Self {
             master,
@@ -174,6 +189,7 @@ impl PtySession {
 
     /// Lit ce qui est disponible. Ok(0) = rien pour l'instant ou EOF.
     pub fn read_available(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // SAFETY: master possede ; buf slice valide, longueur exacte passee.
         let n = unsafe { libc::read(self.master, buf.as_mut_ptr() as *mut _, buf.len()) };
         if n > 0 {
             return Ok(n as usize);
@@ -194,6 +210,7 @@ impl PtySession {
             events: libc::POLLIN,
             revents: 0,
         };
+        // SAFETY: pfd local valide, nfds = 1 exact.
         let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
         rc > 0 && (pfd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
     }
@@ -205,6 +222,7 @@ impl PtySession {
         if data.is_empty() {
             return Ok(0);
         }
+        // SAFETY: master possede ; data slice valide, longueur exacte passee.
         let n = unsafe { libc::write(self.master, data.as_ptr() as *const _, data.len()) };
         if n >= 0 {
             return Ok(n as usize);
@@ -218,6 +236,7 @@ impl PtySession {
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
         let ws = winsize(cols, rows);
+        // SAFETY: master possede ; ws winsize local, pointeur valide.
         unsafe { libc::ioctl(self.master, libc::TIOCSWINSZ, &ws) };
     }
 
@@ -227,6 +246,8 @@ impl PtySession {
             return Some(code);
         }
         let mut status: libc::c_int = 0;
+        // SAFETY: pid enfant possede, status pointeur local ; exit_code
+        // memorise evite tout double reap.
         let rc = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
         if rc == self.pid {
             let code = if libc::WIFEXITED(status) {
@@ -249,6 +270,7 @@ impl PtySession {
     /// foreground du slave sous Linux ; inaccessible = shell seul.
     fn process_groups(&self) -> Vec<libc::pid_t> {
         let mut groups = vec![self.pid];
+        // SAFETY: master possede, aucun pointeur ecrit.
         let fg = unsafe { libc::tcgetpgrp(self.master) };
         if fg > 0 && fg != self.pid {
             groups.push(fg);
@@ -258,12 +280,14 @@ impl PtySession {
 
     fn signal_groups(groups: &[libc::pid_t], sig: libc::c_int) {
         for g in groups {
+            // SAFETY: groupes > 0 verifies (pid fork, foreground > 0).
             unsafe { libc::kill(-*g, sig) };
         }
     }
 
     fn groups_alive(groups: &[libc::pid_t]) -> bool {
         groups.iter().any(|g| {
+            // SAFETY: groupes > 0 verifies, signal 0 = test d'existence.
             let rc = unsafe { libc::kill(-*g, 0) };
             rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
         })
@@ -307,6 +331,7 @@ impl PtySession {
             Some(code) => code,
             None => {
                 let mut status: libc::c_int = 0;
+                // SAFETY: pid enfant possede, status local ; reap apres SIGKILL groupes.
                 let rc = unsafe { libc::waitpid(self.pid, &mut status, 0) };
                 let code = if rc == self.pid && libc::WIFEXITED(status) {
                     libc::WEXITSTATUS(status)
@@ -336,8 +361,10 @@ impl Drop for PtySession {
         Self::signal_groups(&groups, libc::SIGKILL);
         if self.exit_code.is_none() {
             let mut status: libc::c_int = 0;
+            // SAFETY: pid enfant possede non reape (exit_code None), status local.
             unsafe { libc::waitpid(self.pid, &mut status, 0) };
         }
+        // SAFETY: master possede, ferme exactement une fois par Drop.
         unsafe { libc::close(self.master) };
     }
 }

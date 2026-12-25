@@ -304,6 +304,8 @@ pub fn disk_bytes_from_statvfs(
 /// statvfs + stat(st_dev) via libc. None si échec.
 fn statvfs_disk(path: &str, mount: &str) -> Option<(u64, DiskInfo)> {
     let cpath = CString::new(path).ok()?;
+    // SAFETY: cpath CString NUL-termine vivant pendant les appels ;
+    // structs zero-init, champs lus seulement si le retour est 0.
     unsafe {
         let mut st: libc::stat = std::mem::zeroed();
         if libc::stat(cpath.as_ptr(), &mut st) != 0 {

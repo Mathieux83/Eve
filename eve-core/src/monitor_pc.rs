@@ -289,6 +289,7 @@ mod win {
     }
 
     fn disks() -> Vec<Value> {
+        // SAFETY: aucun pointeur, masque de lecteurs en retour.
         let mask = unsafe { GetLogicalDrives() };
         let mut out = Vec::new();
         for i in 0..26u32 {
@@ -298,10 +299,13 @@ mod win {
             let letter = (b'A' + i as u8) as char;
             let root = wide(&format!("{letter}:\\"));
             // DRIVE_FIXED = 3 : disques fixes uniquement (pas USB/réseau/CD).
+            // SAFETY: root wide NUL-termine, vivant pendant l'appel.
             if unsafe { GetDriveTypeW(root.as_ptr()) } != 3 {
                 continue;
             }
             let (mut free_caller, mut total, mut free) = (0u64, 0u64, 0u64);
+            // SAFETY: root NUL-termine ; pointeurs vers des u64 locaux,
+            // lus seulement si le retour est non nul.
             if unsafe {
                 GetDiskFreeSpaceExW(root.as_ptr(), &mut free_caller, &mut total, &mut free)
             } == 0
@@ -327,11 +331,15 @@ mod win {
         for af in [2u32, 23] {
             // AF_INET, AF_INET6 ; table OWNER_PID_ALL = 5.
             let mut size: u32 = 0;
+            // SAFETY: premier appel taille seule (table null documente),
+            // size pointeur valide vers un u32 local.
             let rc = unsafe { GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, af, 5, 0) };
             if rc != 122 || size == 0 {
                 continue; // ERROR_INSUFFICIENT_BUFFER attendu au premier appel
             }
             let mut buf = vec![0u8; size as usize];
+            // SAFETY: buf alloue size octets, size pointeur valide ;
+            // contenu lu seulement si le retour est 0, bornes verifiees.
             if unsafe {
                 GetExtendedTcpTable(buf.as_mut_ptr() as *mut c_void, &mut size, 0, af, 5, 0)
             } != 0
@@ -376,6 +384,7 @@ mod win {
 
     fn processes(c: &mut Collector, cores: usize) -> Vec<Value> {
         let ports = listening_ports();
+        // SAFETY: constantes ; handle verifie null/-1, ferme une fois plus bas.
         let snapshot = unsafe { CreateToolhelp32Snapshot(2, 0) }; // TH32CS_SNAPPROCESS
         if snapshot.is_null() || snapshot as isize == -1 {
             return Vec::new();
@@ -394,6 +403,7 @@ mod win {
             flags: 0,
             exe_file: [0; 260],
         };
+        // SAFETY: snapshot valide ; entry repr(C), size initialise.
         let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
         while ok {
             let len = entry
@@ -406,8 +416,10 @@ mod win {
                 seen.insert(entry.pid);
                 out.push(process_value(c, cores, &name, entry.pid, &ports));
             }
+            // SAFETY: snapshot valide ; entry repr(C), size inchange par l'API.
             ok = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
         }
+        // SAFETY: snapshot valide, ferme exactement une fois.
         unsafe { CloseHandle(snapshot) };
         c.prev_proc.retain(|pid, _| seen.contains(pid));
         out.sort_by_key(|p| p["pid"].as_u64().unwrap_or(0));
@@ -425,12 +437,15 @@ mod win {
         let mut cpu_pct = Value::Null;
         let mut started_at = Value::Null;
         // PROCESS_QUERY_LIMITED_INFORMATION : lecture seule, jamais d'action.
+        // SAFETY: acces lecture seule, pid enumere ; handle null verifie,
+        // ferme une fois plus bas.
         let handle = unsafe { OpenProcess(0x1000, 0, pid) };
         if !handle.is_null() {
             let mut counters = ProcessMemoryCounters {
                 cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
                 ..Default::default()
             };
+            // SAFETY: handle non-null ; counters repr(C), cb = taille exacte.
             if unsafe { K32GetProcessMemoryInfo(handle, &mut counters, counters.cb) } != 0 {
                 memory_bytes = json!(counters.working_set as u64);
             }
@@ -440,6 +455,7 @@ mod win {
                 FileTime::default(),
                 FileTime::default(),
             );
+            // SAFETY: handle non-null ; quatre FILETIME locaux valides.
             if unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) }
                 != 0
             {
@@ -462,6 +478,7 @@ mod win {
                         .to_string());
                 }
             }
+            // SAFETY: handle non-null, ferme exactement une fois.
             unsafe { CloseHandle(handle) };
         }
         json!({
@@ -477,6 +494,7 @@ mod win {
 
     fn services() -> Vec<Value> {
         // SC_MANAGER_CONNECT = 1, SERVICE_QUERY_STATUS = 4 : lecture seule.
+        // SAFETY: machine/base null = locales documentees, acces connect lecture.
         let scm = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), 1) };
         let mut out = Vec::new();
         for name in SERVICES {
@@ -484,14 +502,18 @@ mod win {
             let mut pid = Value::Null;
             if !scm.is_null() {
                 let wide_name = wide(name);
+                // SAFETY: scm non-null verifie ; wide_name NUL-termine vivant.
                 let svc = unsafe { OpenServiceW(scm, wide_name.as_ptr(), 4) };
                 if svc.is_null() {
+                    // SAFETY: aucun pointeur, lu juste apres l'echec OpenServiceW.
                     if unsafe { GetLastError() } == 1060 {
                         status = "not_installed"; // ERROR_SERVICE_DOES_NOT_EXIST
                     }
                 } else {
                     let mut info = ServiceStatusProcess::default();
                     let mut needed: u32 = 0;
+                    // SAFETY: svc non-null ; info repr(C) a la taille exacte
+                    // passee, needed pointeur valide.
                     if unsafe {
                         QueryServiceStatusEx(
                             svc,
@@ -507,12 +529,14 @@ mod win {
                             pid = json!(info.process_id);
                         }
                     }
+                    // SAFETY: svc non-null, ferme exactement une fois.
                     unsafe { CloseServiceHandle(svc) };
                 }
             }
             out.push(json!({ "name": name, "status": status, "pid": pid }));
         }
         if !scm.is_null() {
+            // SAFETY: scm non-null verifie, ferme exactement une fois.
             unsafe { CloseServiceHandle(scm) };
         }
         out
@@ -527,6 +551,7 @@ mod win {
             length: std::mem::size_of::<MemoryStatusEx>() as u32,
             ..Default::default()
         };
+        // SAFETY: mem repr(C), length initialise a sa taille exacte.
         if unsafe { GlobalMemoryStatusEx(&mut mem) } == 0 || mem.total_phys == 0 {
             return Err("GlobalMemoryStatusEx a échoué".into());
         }
@@ -543,6 +568,7 @@ mod win {
             memory_available: mem.avail_phys,
             memory_used_pct,
             disks,
+            // SAFETY: aucun pointeur, compteur monotone en retour.
             uptime_s: unsafe { GetTickCount64() } / 1000,
             processes,
             services,
