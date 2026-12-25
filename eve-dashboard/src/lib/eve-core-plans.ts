@@ -43,6 +43,9 @@ export interface CorePlanNode {
   /** Officielle Core (points prouvés pondérés), null sans point. */
   progress_official_pct: number | null;
   proven_points: number;
+  /** Terminés sans preuve (R4) : hors officielle, libellé distinct. */
+  unproven_points?: number;
+  done_unproven?: boolean;
   total_points: number;
   root_id?: string | null;
   children?: CorePlanNode[];
@@ -100,6 +103,33 @@ export const PLAN_STATUS_LABELS: Record<string, string> = {
 
 export function planStatusLabel(status: string): string {
   return PLAN_STATUS_LABELS[status] ?? status;
+}
+
+/**
+ * « Terminé (non prouvé) » (R4) : terminé sans preuve propre et sans
+ * points tous prouvés. Champ Core `done_unproven` prioritaire ; repli
+ * local même sémantique pour un ancien Core / le repli instantané.
+ */
+export function isDoneUnproven(node: CorePlanNode): boolean {
+  if (typeof node.done_unproven === 'boolean') return node.done_unproven;
+  if (node.status !== 'termine' || node.proof?.trim()) return false;
+  return !(node.total_points > 0 && node.proven_points >= node.total_points);
+}
+
+export function planNodeStatusLabel(node: CorePlanNode): string {
+  return isDoneUnproven(node) ? 'Terminé (non prouvé)' : planStatusLabel(node.status);
+}
+
+/** Explication de l'officielle : jamais un 0 % inexpliqué (R4). */
+export function planProgressExplanation(node: CorePlanNode): string {
+  if (node.progress_official_pct === null) {
+    return 'Progression officielle : — (aucun point compté)';
+  }
+  const unproven = node.unproven_points ?? 0;
+  const base = `Officielle ${node.progress_official_pct} % · ${node.proven_points}/${node.total_points} points prouvés`;
+  return unproven > 0
+    ? `${base} · ${unproven} terminé(s) non prouvé(s) non compté(s) dans l'officielle`
+    : base;
 }
 
 export function planKindLabel(kind: string): string {
@@ -230,6 +260,7 @@ export function planNodeSearchText(node: CorePlanNode): string {
     node.id,
     planKindLabel(node.kind),
     node.kind,
+    planNodeStatusLabel(node),
     planStatusLabel(node.status),
     node.status,
     node.project_id,
@@ -349,6 +380,8 @@ export function fallbackPlanNodes(input: FallbackPlanInput[]): CorePlanNode[] {
     description: n.description ?? null,
     progress_official_pct: null,
     proven_points: 0,
+    unproven_points: 0,
+    done_unproven: n.status === 'termine',
     total_points: 0,
     root_id: null,
     children: (n.children ?? []).map((c) => convert(c, depth + 1, n.id)),

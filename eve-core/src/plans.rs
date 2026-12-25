@@ -187,32 +187,49 @@ impl Plans {
         }
         None
     }
-    /// (points prouvés pondérés, points totaux pondérés) des descendants
+    /// (prouvés, terminés non prouvés, totaux) pondérés des descendants
     /// points ; un point se compte lui-même. Prouvé = terminé + preuve.
-    fn progress_counts(&self, node: &PlanNode) -> (u64, u64) {
+    /// Terminé importé sans preuve (R4) : compté à part, jamais dans
+    /// l'officielle, affiché « Terminé (non prouvé) ».
+    fn progress_counts(&self, node: &PlanNode) -> (u64, u64, u64) {
         if node.kind == "point" {
-            let proven = node.status == "termine"
-                && node.proof.as_deref().is_some_and(|p| !p.trim().is_empty());
             let kids = self.children_of(&node.id);
             if kids.is_empty() {
-                return (
-                    if proven { node.weight as u64 } else { 0 },
-                    node.weight as u64,
-                );
+                let w = node.weight as u64;
+                let has_proof =
+                    node.proof.as_deref().is_some_and(|p| !p.trim().is_empty());
+                return match (node.status.as_str(), has_proof) {
+                    ("termine", true) => (w, 0, w),
+                    ("termine", false) => (0, w, w),
+                    _ => (0, 0, w),
+                };
             }
             // Point parent de sous-points : seuls les sous-points comptent.
-            return kids.iter().fold((0, 0), |(p, t), k| {
-                let (kp, kt) = self.progress_counts(k);
-                (p + kp, t + kt)
+            return kids.iter().fold((0, 0, 0), |(p, u, t), k| {
+                let (kp, ku, kt) = self.progress_counts(k);
+                (p + kp, u + ku, t + kt)
             });
         }
-        self.children_of(&node.id).iter().fold((0, 0), |(p, t), k| {
-            let (kp, kt) = self.progress_counts(k);
-            (p + kp, t + kt)
-        })
+        self.children_of(&node.id)
+            .iter()
+            .fold((0, 0, 0), |(p, u, t), k| {
+                let (kp, ku, kt) = self.progress_counts(k);
+                (p + kp, u + ku, t + kt)
+            })
+    }
+    /// Nœud « terminé » sans preuve propre et sans points tous prouvés :
+    /// distinct visuellement, jamais pastille verte (R4).
+    fn done_unproven(&self, node: &PlanNode) -> bool {
+        if node.status != "termine"
+            || node.proof.as_deref().is_some_and(|p| !p.trim().is_empty())
+        {
+            return false;
+        }
+        let (proven, _, total) = self.progress_counts(node);
+        !(total > 0 && proven >= total)
     }
     fn node_view(&self, node: &PlanNode, tree: bool) -> Value {
-        let (proven, total) = self.progress_counts(node);
+        let (proven, unproven, total) = self.progress_counts(node);
         let pct = if total == 0 {
             Value::Null
         } else if proven >= total {
@@ -224,6 +241,8 @@ impl Plans {
         if let Some(obj) = view.as_object_mut() {
             obj.insert("progress_official_pct".into(), pct);
             obj.insert("proven_points".into(), json!(proven));
+            obj.insert("unproven_points".into(), json!(unproven));
+            obj.insert("done_unproven".into(), json!(self.done_unproven(node)));
             obj.insert("total_points".into(), json!(total));
             obj.insert("root_id".into(), json!(self.root_of(&node.id)));
             if tree {
@@ -744,7 +763,7 @@ impl Plans {
         Some(out)
     }
     fn export_node(&self, node: &PlanNode, depth: usize, out: &mut String) {
-        let (proven, total) = self.progress_counts(node);
+        let (proven, _unproven, total) = self.progress_counts(node);
         let pct = if total == 0 {
             "—".to_string()
         } else if proven >= total {
@@ -946,9 +965,9 @@ pub fn parse_markdown(source: &str, content: &str, project: Option<&str>) -> Vec
                 "status": if done { "termine" } else { "a_faire" },
                 "parent_id": current_etape.clone().unwrap_or_else(|| root_id.clone()),
                 "source": source, "project_id": project, "position": position});
-            if done {
-                node["proof"] = json!(format!("case cochee dans {source}"));
-            }
+            // R4 : une case cochée importée n'est pas une preuve. Le point
+            // reste « terminé (non prouvé) », hors progression officielle,
+            // jusqu'à preuve vérifiable rattachée par commande.
             if let Some(d) = description {
                 node["description"] = json!(d);
             }
@@ -980,7 +999,12 @@ mod tests {
         let tree = plans.tree("p").unwrap();
         assert_eq!(tree["progress_official_pct"], 33);
         assert_eq!(tree["proven_points"], 1);
+        assert_eq!(tree["unproven_points"], 1);
         assert_eq!(tree["total_points"], 3);
+        let etape = &tree["children"][0];
+        assert_eq!(etape["children"][0]["done_unproven"], false);
+        assert_eq!(etape["children"][1]["done_unproven"], true);
+        assert_eq!(etape["done_unproven"], false);
     }
     #[test]
     fn import_idempotent_et_double_lecture_sans_perte() {
@@ -1017,7 +1041,25 @@ mod tests {
             .unwrap();
         assert_eq!(report["added"], 4);
         let tree = plans.tree("plan-x").unwrap();
-        assert_eq!(tree["progress_official_pct"], 50);
+        // Case cochée importée != preuve : terminé non prouvé, officielle 0 %.
+        assert_eq!(tree["progress_official_pct"], 0);
+        assert_eq!(tree["proven_points"], 0);
+        assert_eq!(tree["unproven_points"], 1);
+        assert_eq!(tree["total_points"], 2);
+        let point = &tree["children"][0]["children"][1];
+        assert_eq!(point["status"], "termine");
+        assert_eq!(point["done_unproven"], true);
+        assert!(point.get("proof").is_none());
+        // Re-import du même fichier : idempotent, aucun compteur ne bouge.
+        let replay = plans
+            .import_markdown("plan-x.md", md, Some("eve-core"))
+            .unwrap();
+        assert_eq!(replay["replayed"], true);
+        assert_eq!(replay["added"], 0);
+        let tree2 = plans.tree("plan-x").unwrap();
+        assert_eq!(tree2["progress_official_pct"], 0);
+        assert_eq!(tree2["unproven_points"], 1);
+        assert_eq!(plans.snapshot()["counts"]["nodes"], 4);
         assert!(plans
             .export_markdown("plan-x")
             .unwrap()

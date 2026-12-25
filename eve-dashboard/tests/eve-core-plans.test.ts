@@ -4,7 +4,10 @@ import {
   fallbackPlanNodes,
   getCorePlansState,
   initialCorePlansState,
+  isDoneUnproven,
   planAncestors,
+  planNodeStatusLabel,
+  planProgressExplanation,
   planStatusLabel,
   prunePlanTree,
   publishCorePlansState,
@@ -210,6 +213,31 @@ test('repli instantané : conversion étiquetée, aucune progression officielle 
   assert.equal(fallback[0].children?.[0].parent_id, 'plan-audit');
   assert.equal(fallback[0].children?.[0].progress_note, 'Must fermé');
   assert.equal(fallback[0].children?.[0].progress_official_pct, null);
+});
+
+test('terminé importé sans preuve : libellé distinct, officielle expliquée, jamais vert implicite', () => {
+  const unproven = node({
+    id: 'point-importe', kind: 'point', status: 'termine', proof: null,
+    progress_official_pct: 0, proven_points: 0, unproven_points: 1, total_points: 1,
+    done_unproven: true,
+  });
+  assert.equal(isDoneUnproven(unproven), true);
+  assert.equal(planNodeStatusLabel(unproven), 'Terminé (non prouvé)');
+  assert.match(planProgressExplanation(unproven), /Officielle 0 %/);
+  assert.match(planProgressExplanation(unproven), /0\/1 points prouvés/);
+  assert.match(planProgressExplanation(unproven), /1 terminé\(s\) non prouvé\(s\) non compté\(s\)/);
+  const proven = { ...unproven, proof: 'cargo test vert', progress_official_pct: 100, proven_points: 1, unproven_points: 0, done_unproven: false };
+  assert.equal(isDoneUnproven(proven), false);
+  assert.equal(planNodeStatusLabel(proven), 'Terminé');
+  assert.doesNotMatch(planProgressExplanation(proven), /non prouvé/);
+  // Ancien Core sans champs : repli local même sémantique.
+  const legacy = node({ kind: 'point', status: 'termine', proof: null, proven_points: 0, total_points: 1 });
+  assert.equal(isDoneUnproven(legacy), true);
+  assert.equal(planNodeStatusLabel(legacy), 'Terminé (non prouvé)');
+  // Étape terminée dont tous les points sont prouvés : pas non prouvée.
+  const etapeProuvee = node({ kind: 'etape', status: 'termine', proof: null, proven_points: 2, total_points: 2 });
+  assert.equal(isDoneUnproven(etapeProuvee), false);
+  assert.deepEqual(searchPlanNodes([unproven], 'non prouvé').map((n) => n.id), ['point-importe']);
 });
 
 test('store plans : publication et abonnement pour recherche globale et sidebar', () => {

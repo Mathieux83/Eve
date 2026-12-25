@@ -15,8 +15,11 @@ import { plans as fallbackSnapshot } from "./data";
 import {
 	fallbackPlanNodes,
 	getCorePlansState,
+	isDoneUnproven,
 	planAncestors,
 	planKindLabel,
+	planNodeStatusLabel,
+	planProgressExplanation,
 	planStatusLabel,
 	prunePlanTree,
 	subscribeCorePlans,
@@ -121,7 +124,10 @@ function PlanTreeNode({
 	].filter(Boolean);
 	const detailRows: Array<[string, string]> = [
 		["Type", planKindLabel(node.kind)],
-		["Statut", planStatusLabel(node.status)],
+		["Statut", planNodeStatusLabel(node)],
+		...(isDoneUnproven(node)
+			? [["Preuve", "aucune — terminé importé/déclaré, non compté dans la progression officielle"] as [string, string]]
+			: []),
 		...(node.project_id ? [["Projet", node.project_id] as [string, string]] : []),
 		...(agent
 			? [[
@@ -181,8 +187,10 @@ function PlanTreeNode({
 				<div className="plan-main">
 					<p className="plan-title">
 						<strong>{node.title}</strong>
-						<ToneBadge tone={statusTone[node.status] ?? "neutral"}>
-							{planStatusLabel(node.status)}
+						<ToneBadge
+							tone={isDoneUnproven(node) ? "warning" : (statusTone[node.status] ?? "neutral")}
+						>
+							{planNodeStatusLabel(node)}
 						</ToneBadge>
 					</p>
 					<p className="muted small plan-meta">{metaParts.join(" · ")}</p>
@@ -190,11 +198,10 @@ function PlanTreeNode({
 						<div className="plan-progress">
 							<ProgressBar
 								value={node.progress_official_pct}
-								label={`Progression officielle de ${node.title} : ${node.progress_official_pct} pour cent, ${node.proven_points} points prouvés sur ${node.total_points}`}
+								label={`Progression officielle de ${node.title} : ${planProgressExplanation(node)}`}
 							/>
 							<span className="muted small num">
-								Officielle {node.progress_official_pct} % · {node.proven_points}/
-								{node.total_points} points prouvés
+								{planProgressExplanation(node)}
 								{node.declared_progress_pct !== null &&
 								node.declared_progress_pct !== undefined
 									? ` · estimation déclarée ${node.declared_progress_pct} % (séparée)`
@@ -203,7 +210,7 @@ function PlanTreeNode({
 						</div>
 					) : (
 						<p className="muted small plan-meta">
-							Progression officielle : — (aucun point prouvé compté)
+							{planProgressExplanation(node)}
 							{node.declared_progress_pct !== null &&
 							node.declared_progress_pct !== undefined
 								? ` · estimation déclarée ${node.declared_progress_pct} % (séparée)`
