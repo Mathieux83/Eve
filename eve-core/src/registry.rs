@@ -146,8 +146,8 @@ pub struct Registry {
 pub fn role_range(role: &str) -> Option<(i64, i64, &'static str)> {
     match role {
         "coordinatrice générale" | "direction" => Some((0, 0, "direction")),
-        "superviseur" | "superviseure" => Some((1, 10, "superviseurs")),
-        "coordinateur" | "coordinatrice" => Some((11, 15, "coordinateurs")),
+        "coordinateur" | "coordinatrice" => Some((1, 5, "coordinateurs")),
+        "superviseur" | "superviseuse" | "superviseure" => Some((6, 15, "superviseurs")),
         "worker" => Some((16, 40, "workers")),
         "reviewer" => Some((41, 50, "reviewers")),
         "testeur" | "testeuse" => Some((51, 60, "testeurs")),
@@ -1313,7 +1313,7 @@ mod tests {
         let mut r = Registry::default();
         let seed = json!({"identities": [
             {"id": 0, "name": "Eve", "role": "coordinatrice générale", "category": "direction", "directory": "direction/id-000-eve"},
-            {"id": 1, "name": "Bob", "role": "superviseur", "category": "superviseurs", "directory": "superviseurs/id-001-bob"},
+            {"id": 1, "name": "Bob", "role": "coordinateur", "category": "coordinateurs", "directory": "coordinateurs/id-001-bob"},
             {"id": 28, "name": "Théo", "role": "worker", "category": "workers", "directory": "workers/id-028-theo"}
         ]});
         assert_eq!(r.import_seed(&seed).unwrap(), 3);
@@ -1331,9 +1331,31 @@ mod tests {
         .unwrap();
     }
     #[test]
+    fn role_range_hierarchie_corrigee_et_seed_61() {
+        // Hierarchie corrigee Mathieux 25/12 : 1-5 coordinateurs, 6-15 superviseurs.
+        assert_eq!(role_range("coordinateur"), Some((1, 5, "coordinateurs")));
+        assert_eq!(role_range("coordinatrice"), Some((1, 5, "coordinateurs")));
+        assert_eq!(role_range("superviseur"), Some((6, 15, "superviseurs")));
+        assert_eq!(role_range("superviseuse"), Some((6, 15, "superviseurs")));
+        assert_eq!(role_range("superviseure"), Some((6, 15, "superviseurs")));
+        let seed: Value = serde_json::from_str(include_str!("../registry-seed.json")).unwrap();
+        let mut r = Registry::default();
+        assert_eq!(r.import_seed(&seed).unwrap(), 61);
+        assert_eq!(r.identity(1).unwrap().role, "coordinateur");
+        assert_eq!(r.identity(1).unwrap().family, "coordinateurs");
+        assert_eq!(r.identity(5).unwrap().role, "coordinateur");
+        assert_eq!(r.identity(6).unwrap().role, "superviseur");
+        assert_eq!(r.identity(7).unwrap().name, "Phil");
+        assert_eq!(r.identity(11).unwrap().role, "superviseur");
+        assert_eq!(r.identity(11).unwrap().family, "superviseurs");
+        assert_eq!(r.identity(15).unwrap().role, "superviseur");
+        assert_eq!(r.import_seed(&seed).unwrap(), 0, "double import idempotent");
+        assert!(r.divergences.is_empty(), "{:?}", r.divergences);
+    }
+    #[test]
     fn seed_idempotent_et_divergence_signalee() {
         let mut r = seeded();
-        let seed = json!({"identities": [{"id": 1, "name": "Robert", "role": "superviseur"}]});
+        let seed = json!({"identities": [{"id": 1, "name": "Robert", "role": "coordinateur"}]});
         assert_eq!(r.import_seed(&seed).unwrap(), 0);
         assert_eq!(r.identity(1).unwrap().name, "Bob");
         assert_eq!(r.divergences.len(), 1);
@@ -1479,7 +1501,7 @@ mod tests {
         assert_eq!(
             r.apply(
                 "agents.create",
-                &json!({"agent_id": 1, "name": "Nouveau", "role": "superviseur"})
+                &json!({"agent_id": 1, "name": "Nouveau", "role": "coordinateur"})
             )
             .unwrap_err()
             .code,
@@ -1488,7 +1510,7 @@ mod tests {
         assert_eq!(
             r.apply(
                 "agents.create",
-                &json!({"agent_id": 2, "name": "Bob", "role": "superviseur"})
+                &json!({"agent_id": 2, "name": "Bob", "role": "coordinateur"})
             )
             .unwrap_err()
             .code,

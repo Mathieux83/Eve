@@ -226,7 +226,7 @@ export function buildCoreTree(cards: CoreAgentCard[]): CoreTreeNode[] {
 }
 
 /** Ordre pyramidal des familles du registre final (inconnues ensuite, alpha). */
-const CORE_FAMILY_ORDER = ['direction', 'superviseurs', 'coordinateurs', 'workers', 'reviewers', 'testeurs'];
+const CORE_FAMILY_ORDER = ['direction', 'coordinateurs', 'superviseurs', 'workers', 'reviewers', 'testeurs'];
 
 export interface CoreRegistrySubgroup {
   key: string;

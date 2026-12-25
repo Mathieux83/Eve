@@ -40,13 +40,13 @@ async fn fixture() -> Fixture {
     // Seed 61 identités généré comme le registre VM (plages D5).
     let mut identities = vec![
         json!({"id":0,"name":"Eve","role":"coordinatrice générale","category":"direction","directory":"direction/id-000-eve"}),
-        json!({"id":1,"name":"Bob","role":"superviseur","category":"superviseurs","directory":"superviseurs/id-001-bob"}),
+        json!({"id":1,"name":"Bob","role":"coordinateur","category":"coordinateurs","directory":"coordinateurs/id-001-bob"}),
     ];
-    for id in 2..=10 {
-        identities.push(json!({"id":id,"name":format!("Sup{id}"),"role":"superviseur","category":"superviseurs","directory":format!("superviseurs/id-{id:03}")}));
-    }
-    for id in 11..=15 {
+    for id in 2..=5 {
         identities.push(json!({"id":id,"name":format!("Coord{id}"),"role":"coordinateur","category":"coordinateurs","directory":format!("coordinateurs/id-{id:03}")}));
+    }
+    for id in 6..=15 {
+        identities.push(json!({"id":id,"name":format!("Sup{id}"),"role":"superviseur","category":"superviseurs","directory":format!("superviseurs/id-{id:03}")}));
     }
     for id in 16..=40 {
         let name = if id == 28 {

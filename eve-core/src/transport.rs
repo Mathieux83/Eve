@@ -3677,7 +3677,7 @@ mod tests {
             &principal,
             peer,
             "agents.create",
-            &json!({"agent_id": 1, "name": "Bob", "role": "superviseur"}),
+            &json!({"agent_id": 1, "name": "Bob", "role": "coordinateur"}),
             "cmd-persist-1",
         )
     }

@@ -12,7 +12,7 @@ import type { CoreEnvelope } from '../src/lib/eve-core-shadow.ts';
 
 function card(partial: Partial<CoreAgentCard>): CoreAgentCard {
   return {
-    agent_id: 1, name: 'Bob', role: 'superviseur', category: 'superviseurs',
+    agent_id: 1, name: 'Bob', role: 'coordinateur', category: 'coordinateurs',
     archived: false, parent: { agent_id: 0, name: 'Eve', kind: 'direction' },
     job: 'Supervision', task: 'Supervision', task_id: 't1', status: 'running',
     status_reason: '', progress_official_pct: 60, progress_own_pct: 60,
@@ -35,7 +35,7 @@ test('snapshot + delta carte complète, même source Liste/Pyramide', () => {
   const bob = card({});
   const theo = card({
     agent_id: 28, name: 'Théo', role: 'worker', category: 'workers',
-    parent: { agent_id: 1, name: 'Bob', kind: 'superviseurs' },
+    parent: { agent_id: 1, name: 'Bob', kind: 'coordinateurs' },
     progress_official_pct: 99, progress_estimate_pct: null,
   });
   const idle = card({ agent_id: 2, name: 'Kevin', status: 'idle', job: null, progress_official_pct: null });
@@ -78,7 +78,7 @@ test('carte 61 : rôle · famille/sous-catégorie, spécialité, tags, skills r�
   assert.match(line, /jobs, intégrations, files/);
   assert.match(line, /skills 2 model · 1 manuel/);
   // Carte héritée sans métadonnées 61 : rôle seul, aucun crash.
-  assert.equal(coreAgentMetaLine(card({})), 'superviseur');
+  assert.equal(coreAgentMetaLine(card({})), 'coordinateur');
 });
 
 test('pyramide registre : 61 identités libres affichées par famille/sous-catégorie, affectation active conservée', async () => {
