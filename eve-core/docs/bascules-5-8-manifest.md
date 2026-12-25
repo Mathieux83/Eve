@@ -85,3 +85,40 @@ Disjoint : service etape 9 = Otto, agents = Kevin, non touches ici.
 6. 7.3 en dernier, verrou exclusif, send-command client Core avec
    retour v5 prouve avant, fenetre supervisee.
 7. 8.2 chantier ConPTY dedie, independant.
+
+## Avance Adam ID 11 - 25/12/2026 (sous Bob ID 1)
+
+Aucune bascule prod appliquee. Ordre dependances respecte :
+5.2 -> 6.3 -> 8.1 -> 7.3 (dernier, canal PC unique) -> 8.2
+(independant, bloque). 5.3 iPhone hors perimetre (Jorge ID 9).
+Etape 9 service (Otto ID 10) encore en cours : dependance amont
+non stable, donc aucun geste irreversible.
+
+Preuves PC via Eve Run lane Adam, fenetre minimisée, 25/12 :
+- Tests : bascule 7/7, chat_integration 2/2, panel 1/1,
+  pty 4/4, run 1/1 (15/15, exit 0).
+- Rollback shadow rejoue : bascules-manifest -RehearseRollback
+  et run-bascule-prep -RehearseRollback, exit 0/0, v5 pid 8684
+  inchange, Core pid 21172, relay pid 28848, ports
+  2027/8765/8766/8767/8768 en ecoute, bridge_online True.
+- 5.2 lecture seule : chat source ProgramData 697 lignes
+  sha256[0:12]=549CF0440E5E, ancien Public 310 lignes
+  sha256[0:12]=729FF03862E1. Double ecriture mesuree en prod
+  et bascule source : NON faites, restent a observer.
+- 6.3 restauration fichier rejouee en temp : copie datee,
+  suppression, restauration, hash egal True, temp nettoye.
+  Retrait write-queue prod et relance bridge : NON faits.
+- 8.1 relay vivant pid 28848, 8767/8768 True, Core 2027 True.
+  Relance relay apres arret et suppression : NON prouvees,
+  relay conserve comme filet.
+- 7.3 STOP maintenu : send-command client Core + retour v5
+  bout-en-bout NON prouves. v5 reste executor prod unique.
+- 8.2 bloque : ConPTY non branche, target pc = not_implemented
+  (test negatifs pty vert), chantier dedie requis.
+
+Restants par point : 5.2 fenetre observation double ecriture
+mesuree puis bascule source ; 6.3 preuve panel reelle repetee
++ retrait write-queue + rollback bridge ; 8.1 PTY Core prod
+observe + relance relay prouvee avant suppression ; 7.3 client
+Core send-command + retour v5 prouve en fenetre supervisee ;
+8.2 implementation ConPTY pont session.
