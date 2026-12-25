@@ -8,6 +8,7 @@
 //! étape 7, pont session utilisateur, v5 prod intacte).
 pub mod auth;
 pub mod chat;
+pub mod chat_inbox;
 pub mod cli;
 pub mod config;
 pub mod hub;

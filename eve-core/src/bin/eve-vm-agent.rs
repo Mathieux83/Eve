@@ -45,6 +45,8 @@ use eve_core::protocol::{Envelope, Kind};
 #[cfg(unix)]
 use eve_core::pty_agent::{spawn_manager, PtyEvent, PtyManagerConfig, PtyManagerHandle};
 #[cfg(unix)]
+use eve_core::chat_inbox::{default_state_dir, ChatInbox, ChatOutbox};
+#[cfg(unix)]
 use eve_core::status_publish::{desired_from_status_source, Coalescer, Publisher};
 #[cfg(unix)]
 use eve_core::vm_agent::{backoff_delay, connect_ws, parse_agent_url};
@@ -169,7 +171,28 @@ async fn main() {
         format!("{home}/workspace/eve-chat-v2/status-source.json")
     });
     eprintln!("eve-vm-agent: status-source publie depuis {status_source_path}");
-    let mut seen_chat: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Point 12 : inbox durable + outbox réponses Eve dans le dossier
+    // dédié agent (~/.local/share/eve-vm-agent/state). Un échec d'ouverture
+    // est fatal explicite : sans inbox, Eve ne serait jamais réveillée.
+    let state_dir = default_state_dir();
+    let mut chat_inbox = match ChatInbox::open(&state_dir) {
+        Ok(inbox) => inbox,
+        Err(e) => {
+            eprintln!("eve-vm-agent: inbox chat impossible ({}): {e}", state_dir.display());
+            std::process::exit(2);
+        }
+    };
+    let mut chat_outbox = match ChatOutbox::open(&state_dir) {
+        Ok(outbox) => outbox,
+        Err(e) => {
+            eprintln!("eve-vm-agent: outbox chat impossible ({}): {e}", state_dir.display());
+            std::process::exit(2);
+        }
+    };
+    eprintln!(
+        "eve-vm-agent: inbox chat durable {} (réveil hook eve-chat-inbox, réponses outbox)",
+        chat_inbox.inbox_path().display()
+    );
     loop {
         let mut healthy = false;
         match run_session(
@@ -182,7 +205,8 @@ async fn main() {
             &mut collector,
             &mut healthy,
             &mut last_seq,
-            &mut seen_chat,
+            &mut chat_inbox,
+            &mut chat_outbox,
             &panel,
             &pty_handle,
             &mut pty_events,
@@ -212,7 +236,8 @@ async fn run_session(
     collector: &mut VmCollector,
     healthy: &mut bool,
     last_seq: &mut u64,
-    seen_chat: &mut std::collections::HashSet<String>,
+    chat_inbox: &mut ChatInbox,
+    chat_outbox: &mut ChatOutbox,
     panel: &std::sync::Arc<PanelExecutor>,
     pty: &PtyManagerHandle,
     pty_events: &mut mpsc::Receiver<PtyEvent>,
@@ -310,6 +335,9 @@ async fn run_session(
     // Point 1.1 : watch status-source (poll 500 ms, coalescing 1 s stable).
     let mut status_coalescer = Coalescer::default();
     let mut status_tick = tokio::time::interval(Duration::from_millis(500));
+    // Point 12 : réponses Eve déposées dans l'outbox par l'agent réveillé,
+    // relues toutes les 500 ms et envoyées à Core (auteur eve).
+    let mut outbox_tick = tokio::time::interval(Duration::from_millis(500));
     let mut status_seeded = false;
     let result: Result<(), String> = loop {
         tokio::select! {
@@ -329,6 +357,36 @@ async fn run_session(
                         publish_status_source(status_publisher, &bytes, client_id, &high_tx);
                         status_coalescer.mark_published(hash);
                     }
+                }
+            }
+            _ = outbox_tick.tick() => {
+                match chat_outbox.poll() {
+                    Ok((commands, end_offset, invalid)) => {
+                        if invalid > 0 {
+                            eprintln!("eve-vm-agent: outbox chat {invalid} ligne(s) invalide(s) ignoree(s)");
+                        }
+                        let mut queued = true;
+                        for cmd in &commands {
+                            let mut env = Envelope::new(
+                                Kind::Command, &cmd.typ, "chat", client_id, cmd.payload.clone());
+                            // Id stable : dédup commande + message côté Core.
+                            env.id = cmd.id.clone();
+                            if high_tx.try_send(env_text(&env)).is_err() {
+                                queued = false;
+                                eprintln!("eve-vm-agent: file haute pleine, reponse chat {} reportee", cmd.id);
+                                break;
+                            }
+                        }
+                        if queued && !commands.is_empty() {
+                            eprintln!("eve-vm-agent: outbox chat {} commande(s) envoyee(s) a Core", commands.len());
+                        }
+                        if queued {
+                            if let Err(e) = chat_outbox.commit(end_offset) {
+                                eprintln!("eve-vm-agent: offset outbox non persiste: {e}");
+                            }
+                        }
+                    }
+                    Err(e) => eprintln!("eve-vm-agent: lecture outbox chat impossible: {e}"),
                 }
             }
             _ = tick.tick() => {
@@ -506,23 +564,42 @@ async fn run_session(
                                 }
                             }
                             if env.typ.starts_with("chat.") {
-                                let msg = env.payload.get("message");
-                                let id = msg.and_then(|m| m.get("id"))
-                                    .and_then(|v| v.as_str()).unwrap_or("");
-                                let author = msg.and_then(|m| m.get("author"))
-                                    .and_then(|v| v.as_str()).unwrap_or("?");
-                                if env.typ == "chat.snapshot" {
-                                    let n = env.payload.get("messages")
-                                        .and_then(|v| v.as_array()).map(|a| a.len())
-                                        .unwrap_or(0);
-                                    eprintln!("eve-vm-agent: chat.snapshot {n} message(s) shadow");
-                                } else if !id.is_empty() && !seen_chat.insert(id.to_string()) {
-                                    eprintln!("eve-vm-agent: {} doublon ignore id={id}", env.typ);
-                                } else {
-                                    eprintln!("eve-vm-agent: {} auteur={author} id={id}", env.typ);
-                                }
-                                if seen_chat.len() > 5000 {
-                                    seen_chat.clear();
+                                // Point 12 : dépôt durable inbox (dédup
+                                // id+edited_at+deleted_at, édition =
+                                // correction relue, suppression signalée),
+                                // signal de réveil pour le hook Eve.
+                                // Aucun contenu de message journalisé.
+                                match chat_inbox.handle_event(&env.typ, &env.payload, env.seq) {
+                                    Ok(deposited) if deposited > 0 => {
+                                        eprintln!(
+                                            "eve-vm-agent: {} depose en inbox chat ({deposited})",
+                                            env.typ
+                                        );
+                                        // Présence/typing cohérents : Eve a
+                                        // reçu et va répondre (le hook la
+                                        // réveille) ; typing éphémère borné
+                                        // côté dashboard si le réveil échoue.
+                                        if env.typ != "chat.snapshot" {
+                                            let typing = Envelope::new(
+                                                Kind::Command, "chat.typing", "chat", client_id,
+                                                json!({ "channel": "main", "typing": true }));
+                                            let _ = high_tx.try_send(env_text(&typing));
+                                            if let Some(mid) = env.payload.get("message")
+                                                .and_then(|m| m.get("id"))
+                                                .and_then(|v| v.as_str())
+                                            {
+                                                let read = Envelope::new(
+                                                    Kind::Command, "chat.read", "chat", client_id,
+                                                    json!({ "channel": "main", "up_to_message_id": mid }));
+                                                let _ = high_tx.try_send(env_text(&read));
+                                            }
+                                        }
+                                    }
+                                    Ok(_) => {}
+                                    Err(e) => eprintln!(
+                                        "eve-vm-agent: depot inbox chat impossible ({}): {e}",
+                                        env.typ
+                                    ),
                                 }
                             }
                         }
