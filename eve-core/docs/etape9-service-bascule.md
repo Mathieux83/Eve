@@ -207,3 +207,52 @@ snapshot, etat final = initial ; echec = rollback `finally`
 (arret + restauration) exit 5. Data alternatif conserve pour
 analyse. Restent a prouver apres UAC : demarrage reel, ACL data par
 le service lui-meme, logs, arret propre, rollback final.
+
+## Bascule prod preparee, UAC gare (25/12/2026, Otto ID10)
+
+Statut : **preparee, non executee**. Attente : feu Bob, preuves Adam
+(manifeste migration data) et Tim (ConPTY 8.2 integre), go Mathieux
+nomme + clic UAC (Mathieux absent, aucun contournement). Service
+`EveCore` toujours Stopped/Manual, shadow 2027 et v5 8765-8768 intacts.
+
+- `scripts/bascule-prod-evecore.ps1` : `-Plan` texte, `-Check` lecture
+  seule, `-Execute -ConfirmGoMathieux` eleve uniquement (sans go
+  exit 2, sans elevation exit 3, preflight exit 4, echec exit 5).
+  Parametres obligatoires sans valeur reelle en dur : TailnetIp, Allow,
+  SourceBin, DataSource, SeedFile, PlansSnapshot, PlansFiles,
+  SupervisorScript.
+- Ecarts constates au Check du 25/12 : binaire Program Files perime
+  (sha256 729F0B84..., 5937664 octets) vs shadow courant
+  (0C98E3A0..., 6903296 octets) = copie du binaire final integre
+  obligatoire ; env NSSM incomplet (BIND/PORT/ALLOW/DATA_DIR seuls,
+  TLS/clients/seed/plans/snapshot absents) ; data prod vide hors logs,
+  ACL refusee en session utilisateur (moindre privilege prouve) ;
+  ALLOW service sans 127.0.0.1 (shadow l'a) ; SDDL service sans RP/WP
+  pour IU/SU = start/stop/config exigent admin, UAC incontournable.
+- Execute (jour du go) : snapshot registre + binaire + data prod +
+  data shadow sous `C:\ProgramData\Eve\core-bascule-backup-<date>`,
+  `supervisor.stop` + arret eve-core shadow verifie nom/session,
+  port 2027 libre prouve, copie binaire final vers Program Files,
+  copie data complete (events/chat/plans/registry/clients.json/tls/
+  run, hors logs/pid/stop/QR), seed+snapshot+plans sous
+  `data\reference`, ACL cle TLS (EveCore R seul), ACL data heritage
+  coupe, env complet, `start= delayed-auto`, recovery reaffirmee,
+  demarrage, porte sante HTTPS sans jeton 401 fail-closed 60 s.
+- Rollback auto si echec : stop, start=demand, registre restaure
+  depuis snapshot, binaire restaure, supervisor.stop retire,
+  superviseur shadow relance. Rollback manuel post-bascule : meme
+  sequence elevee ; divergence events post-bascule a arbitrer (Adam),
+  rollback final apres bascule reelle toujours non teste (9.2 partiel).
+- Ouverts avant Execute : mode plans (copies reference = divergence
+  vs plan racine repo, ou grant RX compte service sur fichiers repo),
+  relance bridge session apres arret superviseur, binaire final
+  post-Adam/Tim, duree coexistence 9.2 non fixee.
+- Rotation secrets 9.1 : inventaire sans affichage (clients.json
+  hashes, fichiers .token clients dashboard/agent-vm/iPhone, cle TLS,
+  token eve-chat v5) ; rotation = courte liste, invalide les
+  appairages existants (re-scan QR iPhone, re-emission clients),
+  a faire avec Mathieux present, non faite, aucun secret affiche.
+- Preuves 25/12 : -Plan exit 0, -Check exit 0 (service Stopped/
+  Manual, recovery 5/30/60 reset 86400, pare-feu actif /32,
+  env manquants listes, shadow pid 20136), refus sans go exit 2,
+  refus sans elevation exit 3, aucun geste, v5 intacte.
