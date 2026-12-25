@@ -750,16 +750,6 @@ ul {
 .vm-note {
 	margin-bottom: 12px;
 }
-.vm-presets {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-	margin-bottom: 12px;
-}
-.vm-preset {
-	min-height: 44px;
-}
-.vm-preset:disabled,
 .vm-btn:disabled {
 	opacity: 0.55;
 	cursor: not-allowed;

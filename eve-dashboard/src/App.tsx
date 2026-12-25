@@ -132,7 +132,7 @@ export default function App() {
 	const [navOpen, setNavOpen] = useState(false);
 	const [alerts, setAlerts] = useState(true);
 	const [dense, setDense] = useState(false);
-	const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
+	const [messages, setMessages] = useState<ChatMessage[]>(isTauri() ? [] : initialMessages);
 	const [chatDetail, setChatDetail] = useState(isTauri() ? 'connexion au serveur Eve Chat…' : 'données fictives');
 	const [chatPresence, setChatPresence] = useState<{ eve: boolean; client: boolean } | null>(null);
 	const [eveTyping, setEveTyping] = useState(false);
@@ -368,7 +368,7 @@ export default function App() {
 					</span>
 					<span className='brand-text'>
 						<strong>Eve Console</strong>
-						<span className='muted small'>Template dashboard</span>
+						<span className='muted small'>Eve Core shadow</span>
 					</span>
 					<button
 						type='button'

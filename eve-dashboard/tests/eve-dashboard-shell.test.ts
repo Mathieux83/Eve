@@ -127,3 +127,11 @@ test('5.3 En-tete chat v5 lisible : detail sur sa ligne, retour a la ligne, aucu
   assert.match(head, /\.chat-head-detail\s*\{[^}]*overflow-wrap:\s*anywhere/s);
   assert.match(head, /\.chat-head strong\s*\{[^}]*min-width:\s*0/s);
 });
+
+test('6.x Residus template : sidebar sans Template, Eve Run sans presets test, chat mock hors exe seulement', () => {
+  const app = src('App.tsx');
+  assert.doesNotMatch(app, /Template dashboard/);
+  assert.match(app, /useState<ChatMessage\[\]>\(isTauri\(\) \? \[\] : initialMessages\)/);
+  const run = src('CoreRun.tsx');
+  assert.doesNotMatch(run, /PRESETS|vm-presets|echo-shadow/);
+});

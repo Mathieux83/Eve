@@ -32,13 +32,6 @@ import {
 	subscribeNavTarget,
 } from "./lib/nav-target";
 
-const PRESETS = [
-	"Write-Output 'echo-shadow'",
-	"hostname",
-	"1..5 | ForEach-Object { Write-Output \"ligne $_\"; Start-Sleep -Milliseconds 400 }",
-	"Start-Sleep -Seconds 20; Write-Output 'fin longue'",
-];
-
 const statusTone = (run: CoreRunRecord): Tone => {
 	if (run.status === "running") return "info";
 	if (run.status === "queued") return run.deferred_reason ? "warning" : "neutral";
@@ -58,7 +51,7 @@ const fmtTime = (iso: string | null): string => {
 export function CoreRun({ query, toast }: { query: string; toast: (m: string) => void }) {
 	const [state, setState] = useState<CoreRunState>(() => getCoreRunState());
 	useEffect(() => subscribeCoreRun(setState), []);
-	const [input, setInput] = useState(PRESETS[0]);
+	const [input, setInput] = useState("");
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -285,19 +278,6 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 			{error && <p className="alert alert-info" role="alert">{error}</p>}
 			{notice && <p className="muted small" aria-live="polite">{notice}</p>}
 
-			<div className="vm-presets" role="group" aria-label="Commandes test sûres Eve Run Core">
-				{PRESETS.map((preset) => (
-					<button
-						key={preset}
-						type="button"
-						className="chip mono vm-preset"
-						disabled={offline || busy}
-						onClick={() => { setInput(preset); void submit(preset); }}
-					>
-						{preset}
-					</button>
-				))}
-			</div>
 			<form className="vm-form" onSubmit={(e) => { e.preventDefault(); void submit(input); }}>
 				<label className="vm-label" htmlFor="eve-run-core-input">
 					Commande PowerShell à exécuter via le pont Core (ton PC, session interactive)
@@ -310,7 +290,7 @@ export function CoreRun({ query, toast }: { query: string; toast: (m: string) =>
 						onChange={(e) => setInput(e.target.value)}
 						autoComplete="off"
 						spellCheck={false}
-						placeholder="Write-Output 'echo-shadow'"
+						placeholder="Commande PowerShell (Core shadow)"
 					/>
 					<button type="submit" data-testid="core-run-submit" className="btn btn-accent vm-btn" disabled={offline || busy || !input.trim()}>
 						<Play size={16} aria-hidden="true" /> Soumettre (Core)
