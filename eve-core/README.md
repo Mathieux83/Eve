@@ -476,11 +476,28 @@ du data_dir shadow, dédupliqués par id avant tout réimport éventuel.
   événements journalisés seq `chat.message_posted|message_edited|
   message_deleted`, éphémères coalescés `chat.typing_changed`,
   `chat.presence_changed`, `chat.read_changed` ; snapshot à l'abonnement
-  avec présence. L'agent VM s'abonne à `chat`, reprend `last_seq` entre
-  sessions et déduplique les ids reçus (log type/auteur/id, jamais le texte).
+  avec présence. L'agent VM s'abonne à `chat` et reprend `last_seq` entre
+  sessions.
 - **Scopes shadow à provisionner** (clients.json, sans rotation de jeton) :
   dashboard-pc `chat:read,chat:write`, agent-vm `chat:read,chat:write`,
   iphone `chat:read` seul.
+- **Chat vivant, réveil Eve (point 12, correction review)** : l'agent VM
+  dépose chaque message/édition/suppression d'auteur mathieux dans une
+  inbox durable `~/.local/share/eve-vm-agent/state/chat-inbox.jsonl`
+  (append + fsync, 600 ; dédup persistée `(id, edited_at, deleted_at)` :
+  une édition est une ligne `correction: true` relue, une suppression
+  douce une ligne `kind: "deleted"` au texte masqué ; les messages eve
+  sont ignorés, pas de boucle). Snapshot de reconnexion = rattrapage
+  borné par baseline persistée (aucun flood d'historique). Chaque dépôt
+  écrit un signal sans contenu dans `chat-wake.jsonl` et émet
+  `chat.typing` + `chat.read` (présence eve déjà publiée à la connexion).
+  Le hook Muse `eve-chat-inbox` (poll 15 s, copie canonique
+  `eve-core/scripts/eve-chat-inbox-hook.sh`) réveille Eve sur message non
+  acquitté (anti-doublon 10 min par signature, re-réveil si non acquitté) ;
+  Eve répond en déposant `chat.typing`/`chat.post` dans
+  `state/chat-outbox.jsonl`, relue toutes les 500 ms par l'agent VM qui
+  envoie à Core (auteur eve, id stable dédupliqué par Core, offset
+  persisté après envoi), puis acquitte les clés dans `chat-inbox.ack`.
 - **CORS API chat** : preflight `OPTIONS /api/v1/chat/*` sans auth et écho
   `Access-Control-Allow-Origin` seulement pour une origine de l'allowlist
   `EVE_CORE_ORIGINS` (WebView dashboard `http://tauri.localhost`) ; la
