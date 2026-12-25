@@ -3,6 +3,7 @@
 //! dashboard Tailscale HTTPS à activer par Mathieux) sur loopback+tailnet
 //! chiffré WireGuard, health `tls=pending_tailscale_dashboard`. Jamais LAN/public.
 use crate::auth::{AuthStore, Principal};
+use crate::chat::Chat;
 use crate::config::Config;
 use crate::hub::Hub;
 use crate::monitor_pc::Collector;
@@ -41,6 +42,12 @@ pub struct AppState {
     pub monitor_vm: crate::monitor_vm::VmMonitor,
     /// Plans live étape 4, persistés en projection `plans`.
     pub plans: RwLock<Plans>,
+    /// Chat Core shadow étape 5, persisté en projection `chat`.
+    pub chat: RwLock<Chat>,
+    /// Présence chat éphémère : client_id -> {author, kind, since}.
+    pub chat_presence: Mutex<HashMap<String, Value>>,
+    /// Cache métadonnées du fichier v5 chat (réconciliation sans relecture).
+    pub chat_v5_meta: Mutex<Option<(u64, std::time::SystemTime)>>,
 }
 
 /// État monitoring : deltas CPU du collecteur et cadence du push périodique.
@@ -172,6 +179,17 @@ impl AppState {
                 purged.join(",")
             ));
         }
+        // Chat étape 5 : projection relue, puis import historique v5 en
+        // lecture seule (idempotent, compteurs journalisés sans contenu).
+        // Source actuelle = v5_paths.chat résolu (ProgramData) ; l'ancien
+        // Public\eve-chat\chat.jsonl n'est relu en contrôle de
+        // déduplication que si la source est bien le chemin prod réel.
+        let mut chat: Chat = hub
+            .store()
+            .load_projection("chat")
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        let chat_v5_meta = import_chat_v5(&mut chat, &v5_paths.chat);
         let state = Arc::new(Self {
             cfg,
             auth,
@@ -187,11 +205,17 @@ impl AppState {
             })),
             monitor_vm: crate::monitor_vm::VmMonitor::new(),
             plans: RwLock::new(plans),
+            chat: RwLock::new(chat),
+            chat_presence: Mutex::new(HashMap::new()),
+            chat_v5_meta: Mutex::new(chat_v5_meta),
         });
         // Échec initial journalisé par persist_registry, jamais silencieux.
         let _ = state.persist_registry();
         if let Err(e) = state.persist_plans() {
             log(&format!("persist_plans initial échoué : {e}"));
+        }
+        if let Err(e) = state.persist_chat() {
+            log(&format!("persist_chat initial échoué : {e}"));
         }
         state
     }
@@ -556,8 +580,300 @@ impl AppState {
         }
         purged
     }
+
+    pub fn persist_chat(&self) -> Result<(), String> {
+        let chat = self.chat.read().unwrap();
+        self.persist_chat_inner(&chat)
+    }
+    fn persist_chat_inner(&self, chat: &Chat) -> Result<(), String> {
+        let value = serde_json::to_value(chat).map_err(|e| e.to_string())?;
+        self.hub
+            .store()
+            .save_projection("chat", &value)
+            .map_err(|e| format!("projection chat: {e}"))
+    }
+    /// Porte d'écriture Chat shadow (étape 5) : scope chat:write, iPhone
+    /// lecture seule même si le scope fuit, dashboard + agent-vm acceptés.
+    /// Sans TLS, loopback seul (même politique que registre/plans).
+    pub fn chat_write_gate(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+    ) -> Result<&'static str, ApiError> {
+        principal.require("chat:write")?;
+        if principal.kind == "iphone" {
+            return Err(ApiError::forbidden_scope("chat:write").with_details(json!({
+                "reason": "iphone_read_only", "client_kind": principal.kind
+            })));
+        }
+        let author = crate::chat::author_for_kind(&principal.kind).ok_or_else(|| {
+            ApiError::forbidden_scope("chat:write").with_details(json!({
+                "reason": "kind_sans_auteur_chat", "client_kind": principal.kind
+            }))
+        })?;
+        if self.cfg.tls_cert.is_none() && !peer.ip().is_loopback() {
+            return Err(ApiError::forbidden_scope("chat:write").with_details(json!({
+                "reason": "write_loopback_only_tls_pending",
+                "tls": self.cfg.tls_mode(), "peer": peer.ip().to_string()
+            })));
+        }
+        Ok(author)
+    }
+    fn publish_chat_event(&self, typ: &str, payload: Value) {
+        let env = self.hub.event(typ, crate::chat::CHANNEL, payload);
+        if let Err(e) = self.hub.publish(env) {
+            log(&format!("publish {typ} échoué : {e}"));
+        }
+    }
+    /// Commande Chat (WS ou API) : idempotence, persistance avant OK, delta
+    /// journalisé seq (replay/resync), typing/read éphémères coalescés.
+    /// Écriture shadow uniquement : rien n'est écrit vers la v5 prod.
+    pub fn apply_chat_command(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        typ: &str,
+        payload: &Value,
+        command_id: &str,
+    ) -> Result<Value, ApiError> {
+        if typ == "chat.typing" {
+            let author = self.chat_write_gate(principal, peer)?;
+            let channel = payload
+                .get("channel")
+                .and_then(|v| v.as_str())
+                .unwrap_or(crate::chat::DEFAULT_CHANNEL)
+                .to_string();
+            if !crate::chat::valid_channel(&channel) {
+                return Err(ApiError::new("validation_failed", "channel invalide"));
+            }
+            let env = self.hub.event(
+                "chat.typing_changed",
+                crate::chat::CHANNEL,
+                json!({
+                    "channel": channel, "author": author,
+                    "client_id": principal.client_id,
+                    "typing": payload.get("typing").and_then(|v| v.as_bool()).unwrap_or(true),
+                    "coalesce_key": format!("typing-{author}"), "shadow": true,
+                }),
+            );
+            self.hub.publish_coalesced_ephemeral(env);
+            return Ok(json!({"ok": true, "type": typ, "shadow": true}));
+        }
+        if typ == "chat.read" {
+            principal.require("chat:read")?;
+            let view = {
+                let mut chat = self.chat.write().unwrap();
+                let view = chat.mark_read(&principal.client_id, payload)?;
+                self.persist_chat_inner(&chat).map_err(|e| {
+                    ApiError::new("internal", "Persistance du chat échouée")
+                        .with_details(json!({"cause": e}))
+                })?;
+                view
+            };
+            let env = self.hub.event(
+                "chat.read_changed",
+                crate::chat::CHANNEL,
+                json!({
+                    "channel": view["channel"], "client_id": principal.client_id,
+                    "up_to_message_id": view["up_to_message_id"],
+                    "coalesce_key": format!("read-{}", principal.client_id),
+                    "shadow": true,
+                }),
+            );
+            self.hub.publish_coalesced_ephemeral(env);
+            return Ok(json!({"ok": true, "type": typ, "read": view, "shadow": true}));
+        }
+        let author = self.chat_write_gate(principal, peer)?;
+        let (mut response, event) = {
+            let mut chat = self.chat.write().unwrap();
+            if !command_id.is_empty() {
+                if let Some(previous) = chat.processed.get(command_id) {
+                    let mut replayed = previous.clone();
+                    replayed["replayed"] = json!(true);
+                    return Ok(replayed);
+                }
+            }
+            let (message, duplicate, event_typ) = match typ {
+                "chat.post" => {
+                    let (view, duplicate) = chat.post(author, &principal.client_id, payload)?;
+                    (view, duplicate, "chat.message_posted")
+                }
+                "chat.edit" => (chat.edit(author, payload)?, false, "chat.message_edited"),
+                "chat.delete" => (chat.delete(author, payload)?, false, "chat.message_deleted"),
+                _ => {
+                    return Err(ApiError::new(
+                        "validation_failed",
+                        "Type de commande chat inconnu",
+                    ))
+                }
+            };
+            let response = json!({
+                "ok": true, "type": typ, "message": message,
+                "duplicate": duplicate, "shadow": true,
+            });
+            self.persist_chat_inner(&chat).map_err(|e| {
+                ApiError::new("internal", "Persistance du chat échouée")
+                    .with_details(json!({"cause": e}))
+            })?;
+            chat.remember_command(command_id, response.clone());
+            let _ = self.persist_chat_inner(&chat);
+            let event = if duplicate {
+                None
+            } else {
+                Some((
+                    event_typ,
+                    json!({
+                        "channel": response["message"]["channel"],
+                        "message": response["message"], "shadow": true,
+                    }),
+                ))
+            };
+            (response, event)
+        };
+        if let Some((event_typ, payload)) = event {
+            self.publish_chat_event(event_typ, payload);
+        }
+        response["seq_head"] = json!(self.hub.head_seq());
+        Ok(response)
+    }
+    /// Upload pièce jointe shadow : base64 borné, type allowlist, hash
+    /// SHA-256, octets en fichier `chat-attachments/<file_id>.bin` sous le
+    /// data_dir shadow (jamais un chemin prod v5).
+    pub fn upload_chat_attachment(
+        &self,
+        principal: &Principal,
+        peer: SocketAddr,
+        payload: &Value,
+    ) -> Result<Value, ApiError> {
+        let author = self.chat_write_gate(principal, peer)?;
+        let filename = payload
+            .get("filename")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| ApiError::new("validation_failed", "filename requis"))?;
+        let content_type = payload
+            .get("content_type")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| ApiError::new("validation_failed", "content_type requis"))?;
+        let (filename, content_type) = crate::chat::validate_attachment(filename, content_type)?;
+        let encoded = payload
+            .get("content_base64")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| ApiError::new("validation_failed", "content_base64 requis"))?;
+        let bytes = crate::chat::base64_decode(encoded)?;
+        let meta = crate::chat::AttachmentMeta {
+            file_id: crate::protocol::new_ulid(),
+            filename,
+            content_type,
+            size: bytes.len(),
+            sha256: crate::chat::sha256_hex(&bytes),
+            uploaded_by: author.to_string(),
+            uploaded_at: crate::protocol::now_iso(),
+        };
+        let dir = self.cfg.data_dir.join("chat-attachments");
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            ApiError::new("internal", "Dossier pièces jointes impossible")
+                .with_details(json!({"cause": e.to_string()}))
+        })?;
+        let tmp = dir.join(format!("{}.bin.tmp", meta.file_id));
+        let dst = dir.join(format!("{}.bin", meta.file_id));
+        std::fs::write(&tmp, &bytes)
+            .and_then(|_| std::fs::rename(&tmp, &dst))
+            .map_err(|e| {
+                ApiError::new("internal", "Écriture pièce jointe échouée")
+                    .with_details(json!({"cause": e.to_string()}))
+            })?;
+        let view = serde_json::to_value(&meta).unwrap_or(Value::Null);
+        {
+            let mut chat = self.chat.write().unwrap();
+            chat.attachments.insert(meta.file_id.clone(), meta);
+            self.persist_chat_inner(&chat).map_err(|e| {
+                ApiError::new("internal", "Persistance du chat échouée")
+                    .with_details(json!({"cause": e}))
+            })?;
+        }
+        Ok(json!({"ok": true, "attachment": view, "shadow": true}))
+    }
+    pub fn chat_attachment(
+        &self,
+        file_id: &str,
+    ) -> Result<(crate::chat::AttachmentMeta, Vec<u8>), ApiError> {
+        if !crate::chat::valid_id(file_id) {
+            return Err(ApiError::new("not_found", "Pièce jointe inconnue"));
+        }
+        let meta = self
+            .chat
+            .read()
+            .unwrap()
+            .attachments
+            .get(file_id)
+            .cloned()
+            .ok_or_else(|| ApiError::new("not_found", "Pièce jointe inconnue"))?;
+        let path = self
+            .cfg
+            .data_dir
+            .join("chat-attachments")
+            .join(format!("{file_id}.bin"));
+        let bytes = std::fs::read(&path).map_err(|e| {
+            ApiError::new("internal", "Pièce jointe illisible")
+                .with_details(json!({"cause": e.to_string()}))
+        })?;
+        if crate::chat::sha256_hex(&bytes) != meta.sha256 {
+            return Err(ApiError::new(
+                "internal",
+                "Hash pièce jointe divergent (stockage shadow corrompu)",
+            ));
+        }
+        Ok((meta, bytes))
+    }
+    /// Réconciliation double écriture : si le fichier v5 chat a changé
+    /// (taille/mtime), ré-import idempotent lecture seule ; les nouveaux
+    /// messages sont poussés en delta journalisé, aucun doublon possible
+    /// (déduplication par id dans le domaine).
+    pub fn reconcile_chat_v5(&self, publish: bool) {
+        let meta = std::fs::metadata(&self.v5_paths.chat).ok();
+        let current = meta.and_then(|m| m.modified().ok().map(|t| (m.len(), t)));
+        {
+            let cache = self.chat_v5_meta.lock().unwrap();
+            if *cache == current {
+                return;
+            }
+        }
+        let added = {
+            let mut chat = self.chat.write().unwrap();
+            let before = chat.messages.len();
+            import_chat_v5(&mut chat, &self.v5_paths.chat);
+            if chat.messages.len() != before {
+                if let Err(e) = self.persist_chat_inner(&chat) {
+                    log(&format!("persist_chat réconciliation échoué : {e}"));
+                }
+            }
+            chat.messages.len() - before
+        };
+        *self.chat_v5_meta.lock().unwrap() = current;
+        if publish && added > 0 {
+            // Delta borné : snapshot si rafale, sinon messages récents.
+            let snap = self
+                .chat
+                .read()
+                .unwrap()
+                .snapshot(crate::chat::DEFAULT_CHANNEL, added.min(100));
+            if added > 100 {
+                self.publish_chat_event("chat.snapshot", snap);
+            } else if let Some(msgs) = snap["messages"].as_array() {
+                for message in msgs.iter().rev().take(added).rev() {
+                    self.publish_chat_event(
+                        "chat.message_posted",
+                        json!({"channel": crate::chat::DEFAULT_CHANNEL,
+                               "message": message, "shadow": true,
+                               "reconciled_from_v5": true}),
+                    );
+                }
+            }
+        }
+    }
     /// Relit la v5 (lecture seule), met à jour le cache, publie un delta coalescé si les compteurs changent.
     pub fn refresh_shadow(&self, publish_delta: bool) -> Result<(), String> {
+        self.reconcile_chat_v5(publish_delta);
         match read_shadow(&self.v5_paths) {
             Ok(snap) => {
                 let changed = {
@@ -634,9 +950,58 @@ impl AppState {
                 }),
                 Err(_) => json!({"plans_total": null, "nodes_total": null}),
             },
+            "chat": match self.chat.try_read() {
+                Ok(c) => json!({
+                    "messages_total": c.messages.len(),
+                    "attachments": c.attachments.len(),
+                    "counts": c.counts(crate::chat::DEFAULT_CHANNEL),
+                    "last_import": c.last_import,
+                    "presence": self.chat_presence.lock().unwrap().len(),
+                    "shadow": true,
+                }),
+                Err(_) => json!({"messages_total": null, "shadow": true}),
+            },
             "write_policy": if self.cfg.tls_cert.is_none() { "loopback_only_tls_pending" } else { "tls_authenticated" },
         })
     }
+}
+
+/// Import historique chat v5 lecture seule (étape 5) : source actuelle
+/// d'abord ; l'ancien `C:\Users\Public\eve-chat\chat.jsonl` seulement en
+/// contrôle de déduplication quand la source est le chemin prod réel
+/// ProgramData (jamais en test/fixture). Compteurs journalisés, aucun
+/// contenu de message dans les logs. Retourne les métadonnées source.
+fn import_chat_v5(
+    chat: &mut Chat,
+    primary: &std::path::Path,
+) -> Option<(u64, std::time::SystemTime)> {
+    let mut sources = vec![primary.to_path_buf()];
+    let primary_norm = primary.to_string_lossy().replace('/', "\\").to_lowercase();
+    if primary_norm == r"c:\programdata\eve\data\chat.jsonl" {
+        sources.push(std::path::PathBuf::from(
+            r"C:\Users\Public\eve-chat\chat.jsonl",
+        ));
+    }
+    for source in &sources {
+        match std::fs::read_to_string(source) {
+            Ok(text) => {
+                let (report, _) = chat.import_v5_text(&source.display().to_string(), &text);
+                log(&format!(
+                    "chat import v5 {} : lignes={} ajoutés={} doublons={} divergences={} invalides={} total_core={}",
+                    source.display(),
+                    report["total_lines"], report["added"], report["duplicates"],
+                    report["divergences"], report["invalid"], chat.messages.len()
+                ));
+            }
+            Err(e) => log(&format!(
+                "chat import v5 illisible ({}): {e}",
+                source.display()
+            )),
+        }
+    }
+    std::fs::metadata(primary)
+        .ok()
+        .and_then(|m| m.modified().ok().map(|t| (m.len(), t)))
 }
 
 fn log(msg: &str) {
@@ -809,14 +1174,14 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<RequestHead> 
                 .find_map(|l| l.strip_prefix("content-length:"))
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(0);
-            if content_length > 256 * 1024 {
+            if content_length > 8 * 1024 * 1024 {
                 return None;
             }
             if buf.len() >= head_end + 4 + content_length {
                 break;
             }
         }
-        if buf.len() > 272 * 1024 {
+        if buf.len() > 8 * 1024 * 1024 + 16 * 1024 {
             break;
         }
         tokio::select! {
@@ -902,6 +1267,25 @@ async fn write_text<S: AsyncWrite + Unpin>(
         text.len()
     );
     let _ = stream.write_all(resp.as_bytes()).await;
+    let _ = stream.flush().await;
+}
+
+async fn write_bytes<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    content_type: &str,
+    filename: &str,
+    bytes: &[u8],
+) {
+    let safe_name: String = filename
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    let resp = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\ncontent-disposition: attachment; filename=\"{safe_name}\"\r\nconnection: close\r\n\r\n",
+        bytes.len()
+    );
+    let _ = stream.write_all(resp.as_bytes()).await;
+    let _ = stream.write_all(bytes).await;
     let _ = stream.flush().await;
 }
 
@@ -1108,6 +1492,35 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                     ))
                 }
             }
+        } else if path == "/api/v1/chat/commands" || path == "/api/v1/chat/attachments" {
+            // Chat shadow étape 5 : dashboard/agent-vm écriture shadow,
+            // iPhone lecture seule (gate dans apply/upload).
+            let body: Value = match serde_json::from_slice(&head.body) {
+                Ok(v) => v,
+                Err(_) => {
+                    write_error(
+                        stream,
+                        &ApiError::new("validation_failed", "Corps JSON illisible"),
+                    )
+                    .await;
+                    return;
+                }
+            };
+            if path == "/api/v1/chat/attachments" {
+                state.upload_chat_attachment(&principal, peer, &body)
+            } else {
+                let typ = body.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                let command_id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let payload = body.get("payload").cloned().unwrap_or(json!({}));
+                if typ.starts_with("chat.") {
+                    state.apply_chat_command(&principal, peer, typ, &payload, command_id)
+                } else {
+                    Err(ApiError::new(
+                        "validation_failed",
+                        "Type de commande inconnu",
+                    ))
+                }
+            }
         } else if path == "/api/monitor/vm" || path == "/api/v1/monitor/vm" {
             // Publish VM en HTTP : même gate monitor:write + kind agent-vm
             // que le WS (iPhone lecture seule = 403).
@@ -1149,6 +1562,63 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                 .with_details(json!({"stage": 2})),
         )
         .await;
+        return;
+    }
+    if path.starts_with("/api/v1/chat/") {
+        // Chat shadow étape 5, scope chat:read (iPhone lecture OK) :
+        // GET /api/v1/chat/channels
+        // GET /api/v1/chat/{channel}/messages?limit&cursor&before_id
+        // GET /api/v1/chat/attachments/{file_id}[/meta]
+        if let Err(e) = principal.require("chat:read") {
+            write_error(stream, &e).await;
+            return;
+        }
+        let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+        if path == "/api/v1/chat/channels" {
+            let mut body = state.chat.read().unwrap().channels();
+            body["seq_head"] = json!(state.hub.head_seq());
+            write_json(stream, 200, &body).await;
+            return;
+        }
+        if parts.len() == 5 && parts[2] == "chat" && parts[4] == "messages" {
+            let limit: usize = query_param(&head.path, "limit")
+                .parse()
+                .unwrap_or(100)
+                .min(500);
+            let result = state.chat.read().unwrap().list(
+                parts[3],
+                &query_param(&head.path, "cursor"),
+                &query_param(&head.path, "before_id"),
+                limit,
+            );
+            match result {
+                Ok(mut body) => {
+                    body["seq_head"] = json!(state.hub.head_seq());
+                    write_json(stream, 200, &body).await;
+                }
+                Err(e) => write_error(stream, &e).await,
+            }
+            return;
+        }
+        if parts.len() >= 5 && parts[2] == "chat" && parts[3] == "attachments" {
+            match state.chat_attachment(parts[4]) {
+                Ok((meta, bytes)) => {
+                    if parts.get(5).copied() == Some("meta") {
+                        write_json(
+                            stream,
+                            200,
+                            &json!({"ok": true, "attachment": meta, "shadow": true}),
+                        )
+                        .await;
+                    } else {
+                        write_bytes(stream, &meta.content_type, &meta.filename, &bytes).await;
+                    }
+                }
+                Err(e) => write_error(stream, &e).await,
+            }
+            return;
+        }
+        write_error(stream, &ApiError::new("not_found", "Endpoint inconnu")).await;
         return;
     }
     if path.starts_with("/api/v1/plans/") && path.ends_with("/export.md") {
@@ -1414,17 +1884,26 @@ async fn ws_session<S>(
         .iter()
         .any(|c| c == "plans" || c.starts_with("plans:"))
         && principal.require("plans:read").is_err();
+    // Chat shadow étape 5 : canal `chat` (alias `chat:<canal>` normalisé,
+    // filtrage canal côté client), scope chat:read.
+    let chat_denied = requested
+        .iter()
+        .any(|c| c == "chat" || c.starts_with("chat:"))
+        && principal.require("chat:read").is_err();
     let mut channels: Vec<String> = Vec::new();
     for c in requested {
         let normalized = if c == "plans" || c.starts_with("plans:") {
             "plans".to_string()
+        } else if c == "chat" || c.starts_with("chat:") {
+            "chat".to_string()
         } else {
             c
         };
         let allowed = normalized == "sys"
             || (normalized == "agents" && principal.require("agents:read").is_ok())
             || (normalized == "monitor" && principal.require("monitor:read").is_ok())
-            || (normalized == "plans" && principal.require("plans:read").is_ok());
+            || (normalized == "plans" && principal.require("plans:read").is_ok())
+            || (normalized == "chat" && principal.require("chat:read").is_ok());
         if allowed && !channels.contains(&normalized) {
             channels.push(normalized);
         }
@@ -1476,6 +1955,14 @@ async fn ws_session<S>(
         )
         .await;
     }
+    if chat_denied {
+        send_error(
+            &mut sink,
+            &ApiError::forbidden_scope("chat:read"),
+            Some(&hello_env),
+        )
+        .await;
+    }
     if channels.iter().any(|c| c == "monitor") {
         // Le snapshot initial ci-dessous compte pour la cadence 2 s :
         // pas de push périodique collé juste derrière.
@@ -1489,7 +1976,10 @@ async fn ws_session<S>(
         .unwrap_or(0);
     match state.hub.replay(last_seq) {
         Some(events) if last_seq > 0 && !events.is_empty() => {
-            for env in events {
+            for env in events
+                .into_iter()
+                .filter(|e| e.channel == "sys" || channels.contains(&e.channel))
+            {
                 if !send_env(&mut sink, &env).await {
                     break;
                 }
@@ -1534,6 +2024,47 @@ async fn ws_session<S>(
         let mut env = Envelope::new(Kind::Event, "plans.snapshot", "plans", "eve-core", snap);
         env.seq = Some(state.hub.head_seq());
         let _ = send_env(&mut sink, &env).await;
+    }
+    // Snapshot Chat shadow (étape 5) si canal chat abonné et pas de replay
+    // couvrant : derniers messages + présence, delta live ensuite.
+    if channels.iter().any(|c| c == "chat") && last_seq == 0 {
+        let mut snap = state
+            .chat
+            .read()
+            .unwrap()
+            .snapshot(crate::chat::DEFAULT_CHANNEL, 100);
+        snap["seq_head"] = json!(state.hub.head_seq());
+        snap["presence"] = json!(state
+            .chat_presence
+            .lock()
+            .unwrap()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>());
+        let mut env = Envelope::new(Kind::Event, "chat.snapshot", "chat", "eve-core", snap);
+        env.seq = Some(state.hub.head_seq());
+        let _ = send_env(&mut sink, &env).await;
+    }
+    if channels.iter().any(|c| c == "chat") {
+        let author = crate::chat::author_for_kind(&principal.kind).unwrap_or("inconnu");
+        state.chat_presence.lock().unwrap().insert(
+            principal.client_id.clone(),
+            json!({
+                "client_id": principal.client_id, "client_kind": principal.kind,
+                "author": author, "online": true,
+                "since": crate::protocol::now_iso(),
+            }),
+        );
+        state.hub.publish_coalesced_ephemeral(state.hub.event(
+            "chat.presence_changed",
+            "chat",
+            json!({
+                "client_id": principal.client_id, "client_kind": principal.kind,
+                "author": author, "online": true,
+                "coalesce_key": format!("presence-{}", principal.client_id),
+                "shadow": true,
+            }),
+        ));
     }
     // Snapshot initial monitoring (point 3.1) puis push périodique serveur.
     if channels.iter().any(|c| c == "monitor") {
@@ -1642,7 +2173,9 @@ async fn ws_session<S>(
                             let since = env.payload.get("since_seq").and_then(|v| v.as_u64()).unwrap_or(0);
                             match state.hub.replay(since) {
                                 Some(events) if since > 0 => {
-                                    for replayed in events {
+                                    for replayed in events.into_iter().filter(|e| {
+                                        e.channel == "sys" || channels.contains(&e.channel)
+                                    }) {
                                         if !send_env(&mut sink, &replayed).await { break; }
                                     }
                                 }
@@ -1651,6 +2184,15 @@ async fn ws_session<S>(
                                         let mut snap = state.registry.read().unwrap().snapshot();
                                         snap["seq_head"] = json!(state.hub.head_seq());
                                         let mut snap_env = Envelope::new(Kind::Event, "agents.snapshot", "agents", "eve-core", snap);
+                                        snap_env.seq = Some(state.hub.head_seq());
+                                        let _ = send_env(&mut sink, &snap_env).await;
+                                    }
+                                    if channels.iter().any(|c| c == "chat")
+                                        && principal.require("chat:read").is_ok() {
+                                        let mut snap = state.chat.read().unwrap().snapshot(
+                                            crate::chat::DEFAULT_CHANNEL, 100);
+                                        snap["seq_head"] = json!(state.hub.head_seq());
+                                        let mut snap_env = Envelope::new(Kind::Event, "chat.snapshot", "chat", "eve-core", snap);
                                         snap_env.seq = Some(state.hub.head_seq());
                                         let _ = send_env(&mut sink, &snap_env).await;
                                     }
@@ -1779,7 +2321,27 @@ async fn ws_session<S>(
                             }
                             continue;
                         }
-                        // Types réservés étapes 5-9 : refus typé, aucun branchement.
+                        if env.typ.starts_with("chat.") && env.kind == Kind::Command {
+                            match state.apply_chat_command(&principal, peer, &env.typ, &env.payload, &env.id) {
+                                Ok(response) => {
+                                    let mut resp = Envelope::new(
+                                        Kind::Response,
+                                        "chat.command_result",
+                                        "chat",
+                                        "eve-core",
+                                        response,
+                                    );
+                                    resp.correlation_id = Some(env.id.clone());
+                                    if !send_env(&mut sink, &resp).await { break; }
+                                }
+                                Err(e) => {
+                                    log(&format!("refus WS {} client {} depuis {}: {}", env.typ, principal.client_id, peer.ip(), e.code));
+                                    send_error(&mut sink, &e, Some(&env)).await;
+                                }
+                            }
+                            continue;
+                        }
+                        // Types réservés étapes 6-9 : refus typé, aucun branchement.
                         let err = match reserved_stage(&env.typ) {
                             Some(stage) => ApiError::not_implemented(stage),
                             None => ApiError::new("validation_failed", "Type inconnu"),
@@ -1799,6 +2361,24 @@ async fn ws_session<S>(
         }
     }
     state.hub.unsubscribe(sub.id);
+    if channels.iter().any(|c| c == "chat") {
+        state
+            .chat_presence
+            .lock()
+            .unwrap()
+            .remove(&principal.client_id);
+        state.hub.publish_coalesced_ephemeral(state.hub.event(
+            "chat.presence_changed",
+            "chat",
+            json!({
+                "client_id": principal.client_id, "client_kind": principal.kind,
+                "author": crate::chat::author_for_kind(&principal.kind).unwrap_or("inconnu"),
+                "online": false,
+                "coalesce_key": format!("presence-{}", principal.client_id),
+                "shadow": true,
+            }),
+        ));
+    }
     // Snapshot registre (même source Liste/Pyramide) si canal agents abonné
     // et pas de replay couvrant : snapshot + delta live ensuite (§5.3).
     if channels.iter().any(|c| c == "agents") && last_seq == 0 {

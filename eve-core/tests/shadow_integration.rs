@@ -43,7 +43,7 @@ async fn fixture() -> Fixture {
         origins: vec!["tauri://localhost".into()],
         tls_cert: None,
         tls_key: None,
-        heartbeat_ms: 200,
+        heartbeat_ms: 5_000, // client de test muet : deadline serveur 11 s, pas de course
         v5_status: None,
         v5_chat: None,
         v5_commands: None,

@@ -413,3 +413,57 @@ la section Plans dashboard relit son instantané `data.ts` et les fichiers
 plans, export Core conservé dans le backup, aucune perte d'état, v5
 intacte, aucune rotation de token (ajout de scope `plans:*` à `agent-vm`
 dans `clients.json` réversible depuis son backup daté).
+
+## Étape 5 - Chat Core shadow (backend, UI Jade ensuite)
+
+Périmètre shadow strict : la v5 (chat 8765) reste la source prod et n'est
+jamais écrite ni fermée ; le dashboard écrit dans le Core shadow uniquement
+(`shadow: true`, `source: "core-shadow"`), la bascule et le retrait v5
+restent l'étape 9 (go Mathieux). Rollback : arrêter Core/superviseur,
+v5 intacte, messages shadow exportables depuis la projection `chat.json`
+du data_dir shadow, dédupliqués par id avant tout réimport éventuel.
+
+- **Import historique** au démarrage puis réconciliation à chaque poll
+  (métadonnées taille/mtime) : source actuelle
+  `C:\ProgramData\Eve\data\chat.jsonl` en lecture seule, ancien
+  `C:\Users\Public\eve-chat\chat.jsonl` seulement en contrôle de
+  déduplication. Lignes `{id, from, text, ts, type:"msg"}` ; dédup par id,
+  hash SHA-256 du contenu, divergence même id comptée et jamais écrasée,
+  lignes invalides comptées. Compteurs dans `health.chat.last_import` et
+  le log Core (aucun contenu de message journalisé).
+- **Modèle** : `id, channel (défaut main), author (mathieux|eve, dérivé du
+  kind authentifié, jamais du payload), author_client_id, text,
+  created_at, edited_at, deleted/deleted_at (suppression douce, texte
+  masqué dans les vues), attachments[], source (v5-import|core-shadow)`.
+  Édition/suppression par l'auteur seul ; message supprimé non éditable
+  (409). Texte 8 000 caractères max.
+- **Idempotence** : id de commande rejoué = `replayed: true` ; id de
+  message client déjà présent (même auteur) = `duplicate: true`, aucune
+  création. Reconnexion : `hello.last_seq` -> replay journal filtré par
+  canaux abonnés, sinon `chat.snapshot` (100 derniers) + delta live ;
+  `sys.resync` renvoie aussi le snapshot chat.
+- **API** (Bearer, scope `chat:read` lecture dashboard/iPhone/agent-vm) :
+  `GET /api/v1/chat/channels`,
+  `GET /api/v1/chat/{channel}/messages?limit&cursor&before_id`,
+  `POST /api/v1/chat/commands {type,id,payload}` avec
+  `chat.post|chat.edit|chat.delete|chat.typing|chat.read`,
+  `POST /api/v1/chat/attachments {filename,content_type,content_base64}`,
+  `GET /api/v1/chat/attachments/{file_id}` (binaire) et `.../meta`.
+- **Écriture** : scope `chat:write` + kind dashboard-pc (auteur mathieux)
+  ou agent-vm (auteur eve, pont messages Eve) ; iPhone lecture seule même
+  si le scope fuit (403 `iphone_read_only`) ; sans TLS, loopback seul.
+- **Pièces jointes shadow** : 5 Mio max décodés, types image/png|jpeg|
+  gif|webp, text/plain, application/pdf, audio/mpeg|ogg|wav ; hash
+  SHA-256 vérifié au download ; octets dans
+  `<data_dir>/chat-attachments/<file_id>.bin`, jamais un chemin prod v5 ;
+  5 pièces max par message, `attachment_ids` inconnus refusés (422).
+- **WSS** : canal `chat` (alias `chat:<canal>` normalisé, filtrage canal
+  côté client), scope `chat:read` sinon erreur typée `forbidden_scope` ;
+  événements journalisés seq `chat.message_posted|message_edited|
+  message_deleted`, éphémères coalescés `chat.typing_changed`,
+  `chat.presence_changed`, `chat.read_changed` ; snapshot à l'abonnement
+  avec présence. L'agent VM s'abonne à `chat`, reprend `last_seq` entre
+  sessions et déduplique les ids reçus (log type/auteur/id, jamais le texte).
+- **Scopes shadow à provisionner** (clients.json, sans rotation de jeton) :
+  dashboard-pc `chat:read,chat:write`, agent-vm `chat:read,chat:write`,
+  iphone `chat:read` seul.

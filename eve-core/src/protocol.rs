@@ -158,7 +158,7 @@ pub fn reserved_stage(typ: &str) -> Option<u32> {
         "plans" => None,    // Plans live branchés étape 4 ; agents.* étape 2
         "overview" => None, // Vue d'ensemble dérivée monitor+agents (point 3.3)
         "monitor" => Some(3),
-        "chat" => Some(5),
+        "chat" => None, // Chat Core shadow branché étape 5
         "panel" => Some(6),
         "run" => Some(7),
         "pty" => Some(8),
@@ -228,6 +228,7 @@ mod tests {
         assert_eq!(reserved_stage("monitor.vm_publish"), None);
         assert_eq!(reserved_stage("overview.summary_changed"), None);
         assert_eq!(reserved_stage("plans.upsert_node"), None);
+        assert_eq!(reserved_stage("chat.post"), None);
         assert_eq!(reserved_stage("pty.open"), Some(8));
         assert_eq!(reserved_stage("nimporte.quoi"), None);
     }

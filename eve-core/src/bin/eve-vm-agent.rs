@@ -1,5 +1,7 @@
-//! Agent VM Eve Core (point 3.2 + étape 4) : connexion WSS sortante unique vers Core,
-//! abonné aux canaux sys + plans (snapshot/delta reçus, lecture seule côté agent),
+//! Agent VM Eve Core (point 3.2 + étapes 4-5) : connexion WSS sortante unique vers Core,
+//! abonné aux canaux sys + plans + chat (pont messages Eve shadow : snapshot/delta
+//! reçus, déduplication par id, last_seq repris à la reconnexion, aucun contenu
+//! de message journalisé),
 //! publie monitor.vm_publish toutes les 2–5 s (coalescé côté Core, hub
 //! 150 ms), reconnexion backoff exponentiel borné. Token depuis fichier ou
 //! env, jamais loggé. Client WebSocket : tokio-tungstenite déjà dépendance
@@ -124,6 +126,10 @@ async fn main() {
     let proxy = env("EVE_VM_AGENT_PROXY");
     let target = env("EVE_VM_AGENT_TARGET");
     let mut backoff = Duration::from_secs(1);
+    // Étape 5 : seq repris entre sessions (replay sans perte) + ids chat
+    // déjà vus (aucun doublon traité deux fois après reconnexion).
+    let mut last_seq: u64 = 0;
+    let mut seen_chat: std::collections::HashSet<String> = std::collections::HashSet::new();
     loop {
         let mut healthy = false;
         match run_session(
@@ -135,6 +141,8 @@ async fn main() {
             every,
             &mut collector,
             &mut healthy,
+            &mut last_seq,
+            &mut seen_chat,
         )
         .await
         {
@@ -158,6 +166,8 @@ async fn run_session(
     every: Duration,
     collector: &mut VmCollector,
     healthy: &mut bool,
+    last_seq: &mut u64,
+    seen_chat: &mut std::collections::HashSet<String>,
 ) -> Result<(), String> {
     // Timeout global 10 s dans vm_agent::connect_ws (direct + proxy).
     let mut ws = connect_ws(url, proxy, target).await?;
@@ -170,7 +180,8 @@ async fn run_session(
             "client_id": client_id,
             "token": token,
             "protocol_versions": [1],
-            "channels": ["sys", "plans"],
+            "channels": ["sys", "plans", "chat"],
+            "last_seq": *last_seq,
         }),
     );
     ws.send(Message::Text(
@@ -241,6 +252,33 @@ async fn run_session(
                                 let code = env.payload.get("code")
                                     .and_then(|v| v.as_str()).unwrap_or("?");
                                 eprintln!("eve-vm-agent: erreur Core: {code}");
+                            }
+                            if let Some(seq) = env.seq {
+                                if seq > *last_seq {
+                                    *last_seq = seq;
+                                }
+                            }
+                            // Pont chat Eve shadow : type/auteur/id seulement,
+                            // jamais le texte ; doublon replay ignoré.
+                            if env.typ.starts_with("chat.") {
+                                let msg = env.payload.get("message");
+                                let id = msg.and_then(|m| m.get("id"))
+                                    .and_then(|v| v.as_str()).unwrap_or("");
+                                let author = msg.and_then(|m| m.get("author"))
+                                    .and_then(|v| v.as_str()).unwrap_or("?");
+                                if env.typ == "chat.snapshot" {
+                                    let n = env.payload.get("messages")
+                                        .and_then(|v| v.as_array()).map(|a| a.len())
+                                        .unwrap_or(0);
+                                    eprintln!("eve-vm-agent: chat.snapshot {n} message(s) shadow");
+                                } else if !id.is_empty() && !seen_chat.insert(id.to_string()) {
+                                    eprintln!("eve-vm-agent: {} doublon ignoré id={id}", env.typ);
+                                } else {
+                                    eprintln!("eve-vm-agent: {} auteur={author} id={id}", env.typ);
+                                }
+                                if seen_chat.len() > 5000 {
+                                    seen_chat.clear();
+                                }
                             }
                         }
                     }

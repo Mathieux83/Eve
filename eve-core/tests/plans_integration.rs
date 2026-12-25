@@ -47,7 +47,7 @@ async fn fixture() -> Fixture {
         origins: vec!["tauri://localhost".into()],
         tls_cert: None,
         tls_key: None,
-        heartbeat_ms: 200,
+        heartbeat_ms: 5_000, // client de test muet : deadline serveur 11 s, pas de course
         v5_status: Some(dir.join("status.json")),
         v5_chat: Some(dir.join("chat.jsonl")),
         v5_commands: Some(dir.join("commands.jsonl")),
