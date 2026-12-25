@@ -359,7 +359,7 @@ Superviseur Plans. Bloquée par étapes 1 et 2.
 Superviseur Chat. Bloquée par étape 1.
 
 - [x] Point 5.1 : import historique chat depuis `C:\ProgramData\Eve\data\chat.jsonl` source actuelle, ancien `C:\Users\Public\eve-chat\chat.jsonl` seulement en contrôle de déduplication par ID/hash, comptage et hash avant/après, canaux et présence.
-- Point 5.2 : double écriture transitoire contrôlée puis bascule, pièces jointes API. [partiel Adam 25/12 : tests 7/7+chat 2/2, comptages/hash lecture seule, bascule source non faite]
+- Point 5.2 : double écriture transitoire contrôlée puis bascule, pièces jointes API. [partiel Adam 25/12 reprise 17:09 : rerun bascule 7/7+chat 2/2, comptages 697/310 hash inchanges, bascule source non faite, bloque 9.2 Otto non prouvee]
 - Point 5.3 : clients Dashboard, terminal et iPhone éventuel sur même protocole.
 - Rollback : arrêt double écriture, retour chat v5 source unique, messages Core exportés et dédupliqués par ID avant réimport éventuel.
 - Critère sortie : round-trip VM, Dashboard, terminal prouvé, aucune perte ni doublon après reconnexion.
@@ -370,7 +370,7 @@ Superviseur Panneau. Bloquée par étapes 1 et 5 si write-queue chat encore util
 
 - [x] Point 6.1 : module `files`, allowlist, CAS sha256, `.bak`, journal, UTF-8. Lieu d’exécution tranché : Core orchestre et autorise, agent VM exécute lecture/écriture des 7 fichiers vivant sur la VM et renvoie hash et journal ; aucun fichier VM écrit directement depuis le PC.
 - [x] Point 6.2 : API lecture/écriture, événement `panel.file_changed`, conflit provoqué.
-- Point 6.3 : retrait write-queue bridge après preuve, rollback fichier. [partiel Adam 25/12 : panel 1/1, restauration temp hash egal, retrait prod non fait]
+- Point 6.3 : retrait write-queue bridge après preuve, rollback fichier. [partiel Adam 25/12 reprise 17:09 : panel 1/1 isole (flake groupe note), rollback fichier shadow 3/3 hash egal, retrait prod non fait]
 - Critère sortie : écriture réelle, conflit, sauvegarde, journal et retour arrière prouvés. Diff avant écriture pour toute retouche skill/règle/config d'Eve, règle inchangée.
 
 ### Étape 7 — Eve Run executor unique
@@ -379,15 +379,15 @@ Superviseur Executor. Bloquée par D1 tranchée, étapes 1, 2, exercice rollback
 
 - [x] Point 7.1 : `executor`, voies, mutex repo/`gh`, porte CPU, timeouts, rédaction, idempotence.
 - [x] Point 7.2 : `session_bridge` si option recommandée, visibilité terminal, `gh` session interactive.
-- Point 7.3 : bascule exclusive v5 vers Core sous verrou, `send-command` devient client Core. [STOP Adam 25/12 : rollback shadow rejoue v5 pid inchange, client Core + retour v5 non prouves]
+- Point 7.3 : bascule exclusive v5 vers Core sous verrou, `send-command` devient client Core. [STOP Adam 25/12 reprise 17:09, dernier : rollback verrou shadow 2/2 exit 0 v5 pid 8684 inchange, client Core send-command absent du code, retour v5 reel non prouvable sans prod]
 - Critère sortie : succès, échec, parallélisme, sérialisation git/`gh`, pickup et sorties longues prouvés ; rollback v5 rejoué avant bascule définitive.
 
 ### Étape 8 — PTY unifié
 
 Superviseur PTY. Bloquée par étapes 1 et 7 si session bridge partagée.
 
-- Point 8.1 : PTY VM dans agent unique, suppression relay séparé après preuve. [partiel Adam 25/12 : pty 4/4, relay vivant conserve, suppression non faite]
-- Point 8.2 : PTY PC éventuel via session bridge, ConPTY, resize, scrollback. [bloque Adam 25/12 : ConPTY non branche, not_implemented, chantier dedie]
+- Point 8.1 : PTY VM dans agent unique, suppression relay séparé après preuve. [partiel Adam 25/12 reprise 17:09 : pty 4/4, relance relay shadow 18767/18768 prouvee sans orphelin, relay prod 28848 conserve, suppression non faite]
+- Point 8.2 : PTY PC éventuel via session bridge, ConPTY, resize, scrollback. [bloque Adam 25/12 reprise 17:09 : ConPTY non branche, not_implemented, chantier dedie independant]
 - [x] Point 8.3 : xterm Dashboard sur canal `pty`, backpressure et priorités.
 - Rollback : retour relay PTY séparé et agent actuel, sessions Core fermées proprement, aucun processus orphelin.
 - Critère sortie : frappe, ANSI, resize, Ctrl+C, flood, exit, reconnexion, zéro orphelin, latence mesurée avec plancher DERP assumé.

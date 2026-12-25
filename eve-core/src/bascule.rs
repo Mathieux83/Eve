@@ -56,9 +56,8 @@ pub struct Preuves {
     pub go_mathieux: bool,
     pub rollback_rehearsed: bool,
     pub prod_safe: bool,
-    /// Fallback prouve en conditions reelles : send-command client Core
-    /// + retour v5 (7.3), panel API + rollback fichier (6.3),
-    /// relance relay (8.1).
+    /// Fallback prouve en conditions reelles selon le point : retour
+    /// v5 (7.3), rollback fichier (6.3), relance relay (8.1).
     pub fallback_proven: bool,
     /// Appairage iPhone fait par Mathieux sur son appareil (5.3).
     pub iphone_pairing_done: bool,

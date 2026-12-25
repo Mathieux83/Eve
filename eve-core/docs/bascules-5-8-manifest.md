@@ -122,3 +122,54 @@ mesuree puis bascule source ; 6.3 preuve panel reelle repetee
 observe + relance relay prouvee avant suppression ; 7.3 client
 Core send-command + retour v5 prouve en fenetre supervisee ;
 8.2 implementation ConPTY pont session.
+## Reprise Adam ID 11 - 25/12/2026 17:09 (sous Bob ID 1)
+
+Contexte : service EveCore installe arrete (Stopped, Manual),
+9.2 coexistence Otto ID 10 en cours en parallele, NON prouvee.
+Donc AUCUNE bascule prod, ordre manifeste seulement :
+service stable -> 5.2 -> 5.3 -> 6.3 -> 8.1 -> 7.3 dernier
+-> 8.2 dedie. Preuves shadow uniquement, Eve Run lane Adam.
+
+- Tests rerun worktree bascules-core (39de924 + fix doc clippy) :
+  bascule 7/7, chat_integration 2/2, pty_integration 4/4,
+  run_integration 1/1 exit 0. panel_integration : 1er rerun
+  groupe FAILED (13.21s, charge parallele Otto), rerun isole
+  1/1 en 0.36s exit 0. Total isole 15/15, flake panel note.
+- Clippy --all-targets -D warnings : d abord exit 101, 1 lint
+  doc_lazy_continuation bascule.rs:61 ; fix doc minimal
+  (reformulation, aucun comportement), clippy exit 0,
+  bascule 7/7 re-vert.
+- Porte bascule : check exit 0, 6 points ready=false
+  fail-closed ; apply refuse exit 2, prod v5 inchangee.
+- 5.2 partiel : chat ProgramData 697 lignes sha12=549CF0440E5E,
+  Public 310 lignes sha12=729FF03862E1, inchanges vs avance
+  precedente. Observation double ecriture mesuree et bascule
+  source : NON faites, bloquees par 9.2 non prouvee.
+- 5.3 bloque/partiel : appairage iPhone geste Mathieux,
+  hors perimetre Adam (Jorge ID 9), jamais simule.
+- 6.3 partiel shadow : write-queue simulee temp (3 fichiers),
+  copie datee .bak, retrait, restauration, hash egal True,
+  temp nettoye. Panel 1/1 isole. Retrait write-queue prod et
+  relance bridge prod : NON faits.
+- 8.1 partiel shadow : relance relay prouvee en shadow ports
+  alternatifs 18767/18768 (token factice temp, jamais le
+  secret prod), listen True/True, arret propre, aucun
+  orphelin, relay prod pid 28848 inchange, 8767/8768 True.
+  Suppression relay prod : NON faite, filet conserve.
+- 7.3 STOP maintenu, dernier : rollback verrou shadow rejoue
+  2/2 exit 0 (bascules-manifest + run-bascule-prep), v5 pid
+  8684 inchange, bridge_online True, ports 2027/8765/8766/
+  8767/8768 True. Client Core send-command absent du code
+  (grep : doc seulement) : retour v5 reel apres executor
+  Core NON prouvable sans toucher prod. Aucun forcage.
+- 8.2 bloque : ConPTY non branche, not_implemented, chantier
+  dedie requis, independant.
+- Service : EveCore Stopped/Manual verifie, non demarre ici.
+  Core shadow pid observe 28184 puis 26672 (coexistence 9.2
+  Otto en parallele, pas un geste Adam) ; v5 8684 et relay
+  28848 inchanges sur toute la reprise.
+
+Restants inchanges : 9.2 prouvee d abord, puis 5.2 observation
+mesuree, 5.3 appairage, 6.3 panel reel repete + retrait,
+8.1 PTY Core prod observe avant suppression relay, 7.3 client
+Core + retour v5 en fenetre supervisee, 8.2 ConPTY dedie.
