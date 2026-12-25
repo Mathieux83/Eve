@@ -14,10 +14,14 @@ import { acquireCoreMonitor } from "./lib/eve-core-monitor";
 import {
 	agentJournal,
 	buildCoreRegistryPyramid,
+	coreAgentBadges,
+	coreAgentFilterOptions,
 	coreAgentMetaLine,
+	filterCoreAgents,
 	initialCoreAgentsState,
 	searchCoreAgents,
 	type CoreAgentCard,
+	type CoreAgentFilters,
 	type CoreAgentsState,
 	type CoreRegistryGroup,
 	type CoreRegistrySubgroup,
@@ -81,7 +85,14 @@ export function CoreAgentCardView({
 				<strong className='core-agent-name'>
 					<span className='num muted'>ID {card.agent_id}</span> {card.name}
 				</strong>
-				{statusBadge(card)}
+				<span className='core-agent-badges'>
+					{coreAgentBadges(card).map((badge, i) => (
+						<ToneBadge key={badge} tone={i === 0 ? "info" : "neutral"}>
+							{badge}
+						</ToneBadge>
+					))}
+					{statusBadge(card)}
+				</span>
 			</span>
 			<span className='muted small'>
 				{coreAgentMetaLine(card)}
@@ -90,6 +101,14 @@ export function CoreAgentCardView({
 				{card.started_at ? ` · début ${startedLabel(card)}` : ""}
 			</span>
 			<span className='core-agent-job'>{card.job ?? "Aucune affectation active"}</span>
+			{(card.identity_loaded || (card.injected_skills?.length ?? 0) > 0) && (
+				<span className='muted small'>
+					{card.identity_loaded ? "Identit\u00e9 charg\u00e9e au spawn" : ""}
+					{card.injected_skills?.length
+						? `${card.identity_loaded ? " \u00b7 " : ""}skills inject\u00e9s : ${card.injected_skills.join(", ")}`
+						: ""}
+				</span>
+			)}
 			{card.task && card.task !== card.job && (
 				<span className='muted small'>Tâche : {card.task}</span>
 			)}
@@ -272,6 +291,7 @@ export function CoreAgents({
 	const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 	const [navTick, setNavTick] = useState(0);
 	const [journalCard, setJournalCard] = useState<CoreAgentCard | null>(null);
+	const [filters, setFilters] = useState<CoreAgentFilters>({});
 	useEffect(() => subscribeNavTarget(() => setNavTick((n) => n + 1)), []);
 	const { config, configError } = useCoreConfig();
 
@@ -289,12 +309,21 @@ export function CoreAgents({
 	}, [config]);
 
 	const searching = query.trim() !== "";
+	const filtering = Object.values(filters).some(Boolean);
+	const filterOptions = useMemo(
+		() => coreAgentFilterOptions(state.cards.filter((c) => !c.archived)),
+		[state.cards],
+	);
+	// Même source push pour Liste et Pyramide, filtres 3bis.6 inclus.
 	const matched = useMemo(
-		() => (searching ? searchCoreAgents(state.cards, query) : state.cards.filter((c) => !c.archived)),
-		[state.cards, query, searching],
+		() => filterCoreAgents(
+			searching ? searchCoreAgents(state.cards, query) : state.cards.filter((c) => !c.archived),
+			filters,
+		),
+		[state.cards, query, searching, filters],
 	);
 	const groups = useMemo(() => buildCoreRegistryPyramid(matched), [matched]);
-	const listCards = searching ? matched : state.cards;
+	const listCards = searching || filtering ? matched : state.cards;
 	// Navigation ciblée (Vue d'ensemble, recherche globale) : vue Pyramide,
 	// famille/sous-catégorie dépliées, scroll, surbrillance, focus.
 	useEffect(() => {
@@ -406,6 +435,43 @@ export function CoreAgents({
 							</button>
 						)}
 					</div>
+
+					<div className='filter-bar core-agent-filters' role='group' aria-label='Filtrer le registre Core par famille, sous-catégorie, statut et tag'>
+						{([
+							["family", "Famille", filterOptions.families, "Toutes les familles"],
+							["subcategory", "Sous-cat\u00e9gorie", filterOptions.subcategories, "Toutes les sous-cat\u00e9gories"],
+							["status", "Statut", filterOptions.statuses, "Tous les statuts"],
+							["tag", "Tag", filterOptions.tags, "Tous les tags"],
+						] as const).map(([key, label, options, all]) => (
+							<label key={key} className='core-agent-filter'>
+								<span className='sr-only'>{label}</span>
+								<select
+									aria-label={`Filtrer par ${label.toLowerCase()}`}
+									value={filters[key] ?? ""}
+									onChange={(e) => setFilters({ ...filters, [key]: e.target.value || undefined })}
+								>
+									<option value="">{all}</option>
+									{options.map((o) => (
+										<option key={o} value={o}>
+											{key === "status"
+												? ({ idle: "Libre", running: "En cours", blocked: "Bloqu\u00e9", failed: "\u00c9chec", done: "Termin\u00e9" } as Record<string, string>)[o] ?? o
+												: o}
+										</option>
+									))}
+								</select>
+							</label>
+						))}
+						{filtering && (
+							<>
+								<button type='button' className='chip' onClick={() => setFilters({})}>
+									Effacer les filtres
+								</button>
+								<span className='muted small num' role='status'>
+									{matched.length} résultat(s) filtré(s)
+								</span>
+							</>
+						)}
+					</div>
 					{journalCard && (
 						<div className='detail' role='region' aria-label={`Journal Core de ${journalCard.name}`}>
 							<div className='row-between'>
@@ -453,7 +519,7 @@ export function CoreAgents({
 										collapsed={collapsed}
 										toggle={toggle}
 										highlight={highlight}
-										forceOpen={searching}
+										forceOpen={searching || filtering}
 										onJournal={setJournalCard}
 									/>
 								))}

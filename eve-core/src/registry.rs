@@ -105,6 +105,14 @@ pub struct Assignment {
     /// Officielle figée à l'entrée en blocked/failed (§10.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frozen_official_pct: Option<u64>,
+    /// Preuve spawn 3bis.3 (brief d'identite chargee) de l'affectation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn: Option<Value>,
+    /// Skills injectes au spawn, calcules par Core (3bis.5).
+    #[serde(default)]
+    pub injected_skills: Vec<String>,
+    #[serde(default)]
+    pub stage: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +267,181 @@ fn refresh_meta(ident: &mut Identity, meta: Meta) {
         ident.directory = meta.directory;
     }
 }
+
+fn skill_mode(skills: &Value, key: &str) -> Vec<String> {
+    str_list(skills, key)
+}
+fn is_ponytail(skill: &str) -> bool {
+    skill == "ponytail" || skill.starts_with("ponytail-")
+}
+/// Ponytail : implementation/revue/audit seulement, jamais grill ni spec (3bis.5).
+fn stage_allows_ponytail(stage: &str) -> bool {
+    let st = stage.trim().to_ascii_lowercase();
+    ["implement", "review", "revue", "audit"]
+        .iter()
+        .any(|k| st.contains(k))
+}
+fn skill_err(skill: &str, id: i64, msg: &str) -> ApiError {
+    ApiError::new("skill_not_authorized", msg).with_details(json!({"skill": skill, "agent_id": id}))
+}
+/// Injection 3bis.5 : socle + model_invoked (ou sous-ensemble demande),
+/// manual_named seulement si nomme, user_invoked seulement demande Mathieux.
+fn injected_skills(ident: &Identity, payload: &Value) -> Result<Vec<String>, ApiError> {
+    let stage = {
+        let st = s(payload, "stage");
+        if st.is_empty() {
+            s(payload, "etape")
+        } else {
+            st
+        }
+    };
+    let core = skill_mode(&ident.skills, "core_socle");
+    let model = skill_mode(&ident.skills, "model_invoked");
+    let requested = str_list(payload, "skills");
+    let mut out: Vec<String> = Vec::new();
+    if requested.is_empty() {
+        out.extend(core.iter().cloned());
+        out.extend(model.iter().cloned());
+    } else {
+        for sk in &requested {
+            if !core.contains(sk) && !model.contains(sk) {
+                return Err(skill_err(
+                    sk,
+                    ident.agent_id,
+                    "Skill demande hors socle/model_invoked de l'identite",
+                ));
+            }
+            out.push(sk.clone());
+        }
+    }
+    if !stage_allows_ponytail(&stage) {
+        out.retain(|sk| !is_ponytail(sk));
+    }
+    let manual_allowed = skill_mode(&ident.skills, "manual_named");
+    for sk in str_list(payload, "manual_skills") {
+        if !manual_allowed.contains(&sk) || (is_ponytail(&sk) && !stage_allows_ponytail(&stage)) {
+            return Err(skill_err(
+                &sk,
+                ident.agent_id,
+                "Skill manuel non autorise pour cette identite ou cette etape",
+            ));
+        }
+        out.push(sk);
+    }
+    let user = str_list(payload, "user_skills");
+    if !user.is_empty() {
+        let demand = payload
+            .get("mathieux_demand")
+            .map(|v| {
+                v.as_bool().unwrap_or_else(|| {
+                    matches!(
+                        v.as_str()
+                            .unwrap_or("")
+                            .trim()
+                            .to_ascii_lowercase()
+                            .as_str(),
+                        "true" | "oui" | "yes"
+                    )
+                })
+            })
+            .unwrap_or(false);
+        if !demand {
+            return Err(err(
+                "user_invoked_requires_mathieux",
+                "Skill user_invoked : demande explicite de Mathieux requise",
+            ));
+        }
+        let allowed = skill_mode(&ident.skills, "user_invoked_on_mathieux_demand");
+        for sk in user {
+            if !allowed.contains(&sk) {
+                return Err(skill_err(
+                    &sk,
+                    ident.agent_id,
+                    "Skill user_invoked non autorise pour cette identite",
+                ));
+            }
+            out.push(sk);
+        }
+    }
+    let mut dedup: Vec<String> = Vec::new();
+    for x in out {
+        if !dedup.contains(&x) {
+            dedup.push(x);
+        }
+    }
+    Ok(dedup)
+}
+
+/// Preuve spawn 3bis.3 : brief d'identite chargee (AGENTS/PROFILE/HISTORY),
+/// coherent avec le registre (id/nom/role/famille/sous-categorie/dossier).
+fn validate_spawn(ident: &Identity, spawn: &Value) -> Result<Value, ApiError> {
+    let proof = |msg: &str| {
+        ApiError::new("proof_missing", msg).with_details(json!({"agent_id": ident.agent_id}))
+    };
+    if !spawn.is_object() {
+        return Err(proof("Brief de spawn absent ou illisible"));
+    }
+    let files = str_list(spawn, "files_loaded");
+    for f in ["AGENTS.md", "PROFILE.md", "HISTORY.md"] {
+        if !files.iter().any(|x| x == f) {
+            return Err(proof(
+                "Spawn non prouve : AGENTS.md, PROFILE.md et HISTORY.md requis",
+            ));
+        }
+    }
+    if let Some(id) = spawn
+        .get("agent_id")
+        .or_else(|| spawn.get("identity_id"))
+        .and_then(|v| v.as_i64())
+    {
+        if id != ident.agent_id {
+            return Err(proof("Brief de spawn d'une autre identite"));
+        }
+    }
+    for (key, expected) in [
+        ("name", &ident.name),
+        ("role", &ident.role),
+        ("family", &ident.family),
+        ("subcategory", &ident.subcategory),
+    ] {
+        let got = s(spawn, key);
+        if !got.is_empty() && !expected.is_empty() && !got.eq_ignore_ascii_case(expected) {
+            return Err(proof("Brief de spawn incoherent avec le registre"));
+        }
+    }
+    let dir = {
+        let d = s(spawn, "directory");
+        if d.is_empty() {
+            s(spawn, "path")
+        } else {
+            d
+        }
+    };
+    if !dir.is_empty()
+        && !ident.directory.is_empty()
+        && dir.replace('\\', "/") != ident.directory.replace('\\', "/")
+    {
+        return Err(proof("Dossier du brief incoherent avec le registre"));
+    }
+    if let Some(hashes) = spawn.get("files_sha256") {
+        for f in ["AGENTS.md", "PROFILE.md", "HISTORY.md"] {
+            let h = hashes.get(f).and_then(|v| v.as_str()).unwrap_or("");
+            if h.len() != 64 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(proof("Empreinte sha256 du spawn incomplete"));
+            }
+        }
+    }
+    let mut n = spawn.clone();
+    n["agent_id"] = json!(ident.agent_id);
+    n["name"] = json!(ident.name);
+    n["role"] = json!(ident.role);
+    n["family"] = json!(ident.family);
+    n["subcategory"] = json!(ident.subcategory);
+    n["directory"] = json!(ident.directory);
+    n["files_loaded"] = json!(["AGENTS.md", "PROFILE.md", "HISTORY.md"]);
+    Ok(n)
+}
+
 fn evidence_ok(v: Option<&Value>) -> bool {
     match v {
         Some(Value::String(t)) => !t.trim().is_empty(),
@@ -286,8 +469,70 @@ impl Registry {
             .find(|a| a.agent_id == id && a.ended_at.is_none())
     }
     /// Résout agent_id ou name (adapter CLI compatible status-agent : --name).
+    /// Selection libre 3bis.4 : famille/sous-categorie/specialite/tags/role,
+    /// non archivee, sans affectation active, plus petit ID libre.
+    /// Aucun libre = no_free_agent (escalade coordinateur, pas d'usurpation).
+    fn select_free_id(&self, criteria: &Value) -> Result<i64, ApiError> {
+        let (family, subcategory, specialty, role) = (
+            s(criteria, "family"),
+            s(criteria, "subcategory"),
+            s(criteria, "specialty"),
+            s(criteria, "role"),
+        );
+        let mut tags = str_list(criteria, "tags");
+        let tag = s(criteria, "tag");
+        if !tag.is_empty() {
+            tags.push(tag);
+        }
+        let mut candidates: Vec<&Identity> = self
+            .identities
+            .iter()
+            .filter(|i| !i.archived && self.active(i.agent_id).is_none())
+            .filter(|i| {
+                family.is_empty()
+                    || i.family.eq_ignore_ascii_case(&family)
+                    || i.category.eq_ignore_ascii_case(&family)
+            })
+            .filter(|i| {
+                subcategory.is_empty()
+                    || i.subcategory.eq_ignore_ascii_case(&subcategory)
+                    || i.subcategory
+                        .to_ascii_lowercase()
+                        .starts_with(&format!("{}/", subcategory.to_ascii_lowercase()))
+            })
+            .filter(|i| {
+                specialty.is_empty()
+                    || i.specialty
+                        .to_ascii_lowercase()
+                        .contains(&specialty.to_ascii_lowercase())
+            })
+            .filter(|i| role.is_empty() || i.role.eq_ignore_ascii_case(&role))
+            .filter(|i| {
+                tags.iter()
+                    .all(|t| i.tags.iter().any(|x| x.eq_ignore_ascii_case(t)))
+            })
+            .collect();
+        candidates.sort_by_key(|i| i.agent_id);
+        candidates.first().map(|i| i.agent_id).ok_or_else(|| ApiError::new(
+            "no_free_agent",
+            "Aucune identite libre pour ces criteres : escalade au coordinateur, jamais d'usurpation d'identite")
+            .with_details(json!({"criteria": criteria})))
+    }
+    /// Carte de l'identite libre retenue par les criteres (3bis.4).
+    pub fn select_free(&self, criteria: &Value) -> Result<Value, ApiError> {
+        let id = self.select_free_id(criteria)?;
+        Ok(self.card(id).unwrap_or(Value::Null))
+    }
     fn resolve(&self, payload: &Value) -> Result<i64, ApiError> {
-        if let Some(id) = payload.get("agent_id").and_then(|v| v.as_i64()) {
+        let by_agent = payload.get("agent_id").and_then(|v| v.as_i64());
+        let by_identity = payload.get("identity_id").and_then(|v| v.as_i64());
+        if by_agent.is_some() && by_identity.is_some() && by_agent != by_identity {
+            return Err(err(
+                "validation_failed",
+                "agent_id et identity_id differents",
+            ));
+        }
+        if let Some(id) = by_agent.or(by_identity) {
             return if self.identity(id).is_some() {
                 Ok(id)
             } else {
@@ -566,6 +811,11 @@ impl Registry {
             "tags": ident.tags,
             "skills": ident.skills,
             "archived": ident.archived,
+            "free": active.is_none() && !ident.archived,
+            "identity_loaded": active.map(|a| a.spawn.is_some()).unwrap_or(false),
+            "injected_skills": active.map(|a| a.injected_skills.clone()).unwrap_or_default(),
+            "spawn": active.and_then(|a| a.spawn.clone()),
+            "stage": active.map(|a| a.stage.clone()),
             "parent": parent,
             "job": active.map(|a| a.job.clone()),
             "task": active.map(|a| if a.task.is_empty() { a.job.clone() } else { a.task.clone() }),
@@ -803,7 +1053,22 @@ impl Registry {
                 Ok(vec![ev("agents.updated", id, false)])
             }
             "agents.assign" => {
-                let id = self.resolve(payload)?;
+                // 3bis.4 : selection libre atomique (meme verrou Core que
+                // l'affectation) ou identite explicite, jamais les deux.
+                let select = payload.get("select").filter(|v| v.is_object());
+                let explicit = payload.get("agent_id").is_some()
+                    || payload.get("identity_id").is_some()
+                    || !s(payload, "name").is_empty();
+                let id = match (select, explicit) {
+                    (Some(_), true) => {
+                        return Err(err(
+                            "validation_failed",
+                            "select et agent_id/identity_id/name sont exclusifs",
+                        ))
+                    }
+                    (Some(criteria), false) => self.select_free_id(criteria)?,
+                    _ => self.resolve(payload)?,
+                };
                 if self.identity(id).unwrap().archived {
                     return Err(err(
                         "invalid_transition",
@@ -859,6 +1124,24 @@ impl Registry {
                 };
                 let project_id = s(payload, "project_id");
                 let repo_id = s(payload, "repo_id");
+                // 3bis.3/3bis.5 : preuve spawn et skills valides avant
+                // toute mutation (un refus laisse l'identite libre).
+                let stage = {
+                    let st = s(payload, "stage");
+                    if st.is_empty() {
+                        s(payload, "etape")
+                    } else {
+                        st
+                    }
+                };
+                let (spawn, injected) = {
+                    let ident = self.identity(id).unwrap();
+                    let spawn = match payload.get("spawn") {
+                        Some(v) if !v.is_null() => Some(validate_spawn(ident, v)?),
+                        _ => None,
+                    };
+                    (spawn, injected_skills(ident, payload)?)
+                };
                 self.assignments.push(Assignment {
                     assignment_id: crate::protocol::new_ulid(),
                     agent_id: id,
@@ -880,6 +1163,9 @@ impl Registry {
                     validated: false,
                     validation_evidence: None,
                     frozen_official_pct: None,
+                    spawn,
+                    injected_skills: injected,
+                    stage,
                 });
                 if let Some(p) = parent {
                     let child_name = self.identity(id).unwrap().name.clone();
@@ -1118,6 +1404,15 @@ impl Registry {
                     &repo,
                 );
                 self.push_memory(id, "task", format!("{job} ({outcome})"), &project, &repo);
+                // 3bis.7 : lecon et delegations de fin de run (historique
+                // separe par projet/repo via memory_export).
+                let lesson = s(payload, "lesson");
+                if !lesson.is_empty() {
+                    self.push_memory(id, "lesson", lesson, &project, &repo);
+                }
+                for delegated in str_list(payload, "delegations") {
+                    self.push_memory(id, "delegation", delegated, &project, &repo);
+                }
                 let mut events = vec![ev("agents.unassigned", id, false)];
                 events.extend(ancestors.iter().map(|x| ev("agents.updated", *x, false)));
                 events.extend(
@@ -1282,6 +1577,16 @@ impl Registry {
                     "started_at": a.started_at,
                     "project_id": a.project_id,
                     "repo_id": a.repo_id,
+                    // 3bis.6 : surface status-source/v5 synchronisee Core.
+                    "identity_id": a.agent_id,
+                    "family": card["family"],
+                    "subcategory": card["subcategory"],
+                    "specialty": card["specialty"],
+                    "tags": card["tags"],
+                    "skills": card["skills"],
+                    "identity_loaded": card["identity_loaded"],
+                    "injected_skills": card["injected_skills"],
+                    "free": false,
                 })
             })
             .collect();
@@ -1651,6 +1956,217 @@ mod tests {
         assert!(snap["assignments"][0]["ended_at"].is_string());
         assert!(!snap["memory"]["1"].as_array().unwrap().is_empty());
         assert_eq!(r.latest_assignment(1)["outcome"], "done");
+    }
+    fn seeded61() -> Registry {
+        let mut r = Registry::default();
+        let seed = json!({"identities": [
+            {"id": 2, "name": "Kevin", "role": "coordinateur", "family": "coordinateurs",
+             "subcategory": "coordination", "specialty": "backend API/WebSocket",
+             "tags": ["backend", "api", "websocket"], "path": "coordinateurs/id-002-kevin",
+             "skills": {"core_socle": ["mp-grilling"], "model_invoked": ["mp-code-review", "ponytail-review"],
+                        "manual_named": ["security-audit"], "user_invoked_on_mathieux_demand": ["mp-implement"]}},
+            {"id": 28, "name": "Theo", "role": "worker", "family": "workers",
+             "subcategory": "backend/api-serveur", "specialty": "API serveur",
+             "tags": ["api", "websocket"], "path": "workers/backend/id-028-theo",
+             "skills": {"model_invoked": ["mp-tdd", "ponytail-review"],
+                        "manual_named": ["security-audit"], "user_invoked_on_mathieux_demand": ["mp-implement"]}},
+            {"id": 29, "name": "Eva", "role": "worker", "family": "workers",
+             "subcategory": "backend/api-serveur", "specialty": "API serveur",
+             "tags": ["api"], "path": "workers/backend/id-029-eva",
+             "skills": {"model_invoked": ["mp-tdd"], "manual_named": [], "user_invoked_on_mathieux_demand": []}}
+        ]});
+        assert_eq!(r.import_seed(&seed).unwrap(), 3);
+        r
+    }
+    #[test]
+    fn selection_libre_criteres_et_aucun_libre_type() {
+        let mut r = seeded61();
+        r.apply("agents.assign", &json!({"agent_id": 28, "job": "API"}))
+            .unwrap();
+        let sel = r.select_free(&json!({"family": "workers", "subcategory": "backend/api-serveur", "tags": ["api"]})).unwrap();
+        assert_eq!(sel["agent_id"], 29);
+        r.apply("agents.assign", &json!({"select": {"family": "workers", "subcategory": "backend/api-serveur"}, "job": "API 2"})).unwrap();
+        assert_eq!(r.card(29).unwrap()["status"], "running");
+        let e = r
+            .select_free(&json!({"family": "workers", "subcategory": "backend/api-serveur"}))
+            .unwrap_err();
+        assert_eq!(e.code, "no_free_agent");
+        let e = r
+            .apply("agents.assign", &json!({"agent_id": 29, "job": "bis"}))
+            .unwrap_err();
+        assert_eq!(e.code, "already_assigned");
+    }
+    #[test]
+    fn spawn_preuve_identite_et_skills_injectes_selon_etape() {
+        let mut r = seeded61();
+        let spawn = json!({"agent_id": 28, "name": "Theo", "role": "worker", "family": "workers",
+            "subcategory": "backend/api-serveur", "directory": "workers/backend/id-028-theo",
+            "files_loaded": ["AGENTS.md", "PROFILE.md", "HISTORY.md"]});
+        let e = r
+            .apply(
+                "agents.assign",
+                &json!({"agent_id": 28, "job": "API", "spawn": spawn,
+            "stage": "implementation", "user_skills": ["mp-implement"]}),
+            )
+            .unwrap_err();
+        assert_eq!(e.code, "user_invoked_requires_mathieux");
+        assert_eq!(r.card(28).unwrap()["status"], "idle");
+        let e = r
+            .apply(
+                "agents.assign",
+                &json!({"agent_id": 28, "job": "API", "spawn": spawn,
+            "manual_skills": ["ponytail-help"]}),
+            )
+            .unwrap_err();
+        assert_eq!(e.code, "skill_not_authorized");
+        let mut bad = spawn.clone();
+        bad["files_loaded"] = json!(["AGENTS.md", "PROFILE.md"]);
+        let e = r
+            .apply(
+                "agents.assign",
+                &json!({"agent_id": 28, "job": "API", "spawn": bad}),
+            )
+            .unwrap_err();
+        assert_eq!(e.code, "proof_missing");
+        r.apply(
+            "agents.assign",
+            &json!({"agent_id": 28, "job": "API", "spawn": spawn,
+            "stage": "grill", "manual_skills": ["security-audit"],
+            "project_id": "eve-core", "repo_id": "Eve"}),
+        )
+        .unwrap();
+        let card = r.card(28).unwrap();
+        assert_eq!(card["identity_loaded"], true);
+        assert_eq!(card["free"], false);
+        let injected: Vec<&str> = card["injected_skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(injected.contains(&"mp-tdd") && injected.contains(&"security-audit"));
+        assert!(
+            !injected.contains(&"ponytail-review"),
+            "ponytail jamais en grill: {injected:?}"
+        );
+        assert_eq!(card["spawn"]["files_loaded"].as_array().unwrap().len(), 3);
+        let export = r.export_v5();
+        let a = &export["agents"][0];
+        assert_eq!(a["identity_id"], 28);
+        assert_eq!(a["family"], "workers");
+        assert_eq!(a["subcategory"], "backend/api-serveur");
+        assert!(a["tags"].as_array().unwrap().iter().any(|t| t == "api"));
+        assert_eq!(a["identity_loaded"], true);
+        assert!(a["injected_skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t == "mp-tdd"));
+    }
+    #[test]
+    fn fin_run_libere_memoire_par_projet_repo_et_reaffectation() {
+        let mut r = seeded61();
+        r.apply(
+            "agents.assign",
+            &json!({"agent_id": 2, "job": "Points 3bis",
+            "project_id": "eve-core", "repo_id": "Eve"}),
+        )
+        .unwrap();
+        r.apply(
+            "agents.unassign",
+            &json!({"agent_id": 2, "outcome": "failed",
+            "summary": "echec prouve", "lesson": "timeout global"}),
+        )
+        .unwrap();
+        let card = r.card(2).unwrap();
+        assert_eq!(card["status"], "idle");
+        assert_eq!(card["free"], true);
+        let export = r.memory_export(2).unwrap();
+        let history = export["history_md"].as_str().unwrap();
+        assert!(history.contains("timeout global"), "{history}");
+        assert!(history.contains("eve-core / Eve"), "{history}");
+        assert!(history.contains("failed"), "{history}");
+        r.apply("agents.assign", &json!({"agent_id": 2, "job": "Reprise"}))
+            .unwrap();
+        assert_eq!(r.card(2).unwrap()["status"], "running");
+    }
+    #[test]
+    fn skills_user_demande_mathieux_ponytail_implementation_select_specialite() {
+        let mut r = seeded61();
+        let sel = r
+            .select_free(&json!({"specialty": "api serveur",
+            "tags": ["websocket"]}))
+            .unwrap();
+        assert_eq!(sel["agent_id"], 28);
+        assert_eq!(sel["free"], true);
+        r.apply(
+            "agents.assign",
+            &json!({"agent_id": 28, "job": "API",
+            "stage": "implementation", "user_skills": ["mp-implement"],
+            "mathieux_demand": true}),
+        )
+        .unwrap();
+        let card = r.card(28).unwrap();
+        let injected: Vec<&str> = card["injected_skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(injected.contains(&"ponytail-review"), "{injected:?}");
+        assert!(injected.contains(&"mp-implement"), "{injected:?}");
+    }
+    #[test]
+    fn redistribution_ajout_retrait_historique_preserve_rollback_v5() {
+        // 3bis.10 : ajout + retrait par reimport seed, aucun doublon,
+        // historique preserve ; rollback = export v5 Core, ID conserve.
+        let mut r = seeded61();
+        r.apply(
+            "agents.assign",
+            &json!({"agent_id": 28, "job": "API",
+            "project_id": "eve-core", "repo_id": "Eve"}),
+        )
+        .unwrap();
+        r.apply(
+            "agents.unassign",
+            &json!({"agent_id": 28, "outcome": "done",
+            "summary": "ok", "lesson": "lecon redistribution"}),
+        )
+        .unwrap();
+        let seed2 = json!({"identities": [
+            {"id": 28, "name": "Theo", "role": "worker", "family": "workers",
+             "subcategory": "backend/api-serveur", "specialty": "API serveur",
+             "tags": ["api", "websocket"], "path": "workers/backend/id-028-theo",
+             "skills": {"model_invoked": ["mp-tdd", "rest-api-design"],
+                        "manual_named": [], "user_invoked_on_mathieux_demand": []}}
+        ]});
+        assert_eq!(r.import_seed(&seed2).unwrap(), 0);
+        let card = r.card(28).unwrap();
+        let model: Vec<&str> = card["skills"]["model_invoked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(model.contains(&"rest-api-design"), "ajout: {model:?}");
+        assert_eq!(card["skills"]["manual_named"].as_array().unwrap().len(), 0);
+        assert!(r.memory_export(28).unwrap()["history_md"]
+            .as_str()
+            .unwrap()
+            .contains("lecon redistribution"));
+        r.apply("agents.assign", &json!({"agent_id": 28, "job": "Rollback"}))
+            .unwrap();
+        let export = r.export_v5();
+        assert_eq!(export["agents"][0]["identity_id"], 28);
+        assert_eq!(export["agents"][0]["family"], "workers");
+        r.apply(
+            "agents.unassign",
+            &json!({"agent_id": 28, "outcome": "done",
+            "summary": "rollback rejoue"}),
+        )
+        .unwrap();
+        assert_eq!(r.export_v5()["agents"].as_array().unwrap().len(), 0);
+        assert_eq!(r.card(28).unwrap()["free"], true);
     }
     #[test]
     fn export_v5_id_conserve() {

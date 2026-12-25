@@ -122,7 +122,9 @@ impl ApiError {
             "not_implemented" => 501,
             "validation_failed" | "id_out_of_range" | "proof_missing" => 422,
             "not_found" => 404,
-            "already_assigned" | "name_taken" | "invalid_transition" | "conflict" => 409,
+            "already_assigned" | "name_taken" | "invalid_transition" | "conflict"
+            | "no_free_agent" => 409,
+            "skill_not_authorized" | "user_invoked_requires_mathieux" => 403,
             "frame_too_large" | "content_too_large" => 413,
             "panel_agent_offline" | "pty_agent_offline" => 503,
             "panel_timeout" | "pty_timeout" => 504,

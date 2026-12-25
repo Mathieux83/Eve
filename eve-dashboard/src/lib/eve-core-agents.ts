@@ -54,6 +54,11 @@ export interface CoreAgentCard {
   repo_id: string | null;
   sub_workers: Array<{ agent_id: number; name: string; status: string }>;
   sub_worker_count: number;
+  /** Processus agents 3bis : libre, identite chargee au spawn, skills injectes. */
+  free?: boolean;
+  identity_loaded?: boolean;
+  injected_skills?: string[];
+  stage?: string | null;
 }
 
 /**
@@ -81,6 +86,51 @@ export function coreAgentMetaLine(card: CoreAgentCard): string {
     if (bits.length) parts.push(`skills ${bits.join(' · ')}`);
   }
   return parts.join(' · ');
+}
+
+
+/** Badges famille/sous-categorie d'une carte (3bis.6, Liste et Pyramide). */
+export function coreAgentBadges(card: CoreAgentCard): string[] {
+  const family = card.family?.trim() || card.category?.trim();
+  const sub = card.subcategory?.trim();
+  return [...new Set([family, sub].filter((v): v is string => Boolean(v)))];
+}
+
+export interface CoreAgentFilters {
+  family?: string;
+  subcategory?: string;
+  status?: string;
+  tag?: string;
+}
+
+/** Filtres registre 3bis.6 sur la meme source push (zero polling). */
+export function filterCoreAgents(
+  cards: CoreAgentCard[],
+  filters: CoreAgentFilters,
+): CoreAgentCard[] {
+  return cards.filter((card) => {
+    const family = card.family?.trim() || card.category?.trim();
+    if (filters.family && family !== filters.family) return false;
+    if (filters.subcategory && card.subcategory !== filters.subcategory) return false;
+    if (filters.status && card.status !== filters.status) return false;
+    if (filters.tag && !(card.tags ?? []).includes(filters.tag)) return false;
+    return true;
+  });
+}
+
+/** Options de filtres presentes dans les cartes recues, triees. */
+export function coreAgentFilterOptions(cards: CoreAgentCard[]): {
+  families: string[]; subcategories: string[]; statuses: string[]; tags: string[];
+} {
+  const sorted = (values: Array<string | undefined>) =>
+    [...new Set(values.map((v) => v?.trim()).filter((v): v is string => Boolean(v)))]
+      .sort((a, b) => a.localeCompare(b, 'fr'));
+  return {
+    families: sorted(cards.map((c) => c.family?.trim() || c.category)),
+    subcategories: sorted(cards.map((c) => c.subcategory)),
+    statuses: sorted(cards.map((c) => c.status)),
+    tags: sorted(cards.flatMap((c) => c.tags ?? [])),
+  };
 }
 
 export interface CoreAssignment {
@@ -320,6 +370,7 @@ export function coreAgentSearchText(card: CoreAgentCard): string {
     ...(sk?.manual_named ?? []),
     ...(sk?.user_invoked_on_mathieux_demand ?? []),
     ...(sk?.core_socle ?? []),
+    ...(card.injected_skills ?? []),
     sk?.transversal_access,
     card.status,
     card.status === 'idle' ? 'libre' : 'affectation active',
