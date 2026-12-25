@@ -28,6 +28,7 @@ import {
 	type SnapshotFreshness,
 	type VmSnapshot,
 } from "./lib/eve-core-monitor";
+import { publishCorePlansState } from "./lib/eve-core-plans";
 import { eveClient, formatPickup, isTauri, type EveRunHistoryEntry } from "./lib/eve-client";
 import { requestNavTarget } from "./lib/nav-target";
 
@@ -53,6 +54,11 @@ function useCoreMonitor(): {
 	useEffect(() => {
 		if (state.agents.cards.length) publishCoreRegistryCards(state.agents.cards);
 	}, [state.agents.cards]);
+	// Plans live (étape 4) : même connexion, état publié pour la section
+	// Plans, la recherche globale et le compteur sidebar. Zéro polling.
+	useEffect(() => {
+		publishCorePlansState(state.plans);
+	}, [state.plans]);
 	// Horloge d'affichage de la fraîcheur uniquement (aucune requête réseau).
 	useEffect(() => {
 		const timer = window.setInterval(() => setNow(Date.now()), 5000);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent, RefObject } from "react";
 import {
 	Bot,
@@ -19,7 +19,7 @@ import {
 	agents as mockAgents,
 	commands,
 	initialMessages,
-	plans,
+	plans as fallbackPlans,
 	runPlans,
 } from "./data";
 import type { Agent, ChatMessage, SectionId } from "./data";
@@ -31,8 +31,8 @@ import {
 	Monitoring,
 	Overview,
 	PanelSection,
-	Plans,
 } from "./sections";
+import { Plans } from "./CorePlans";
 import type { AgentFilter } from "./sections";
 import { SidebarStatus } from "./CoreOverview";
 import {
@@ -42,6 +42,16 @@ import {
 	type CoreAgentCard,
 } from "./lib/eve-core-agents";
 import { requestNavTarget } from "./lib/nav-target";
+import {
+	fallbackPlanNodes,
+	getCorePlansState,
+	planKindLabel,
+	planStatusLabel,
+	searchPlanNodes,
+	subscribeCorePlans,
+	type CorePlanNode,
+	type CorePlansState,
+} from "./lib/eve-core-plans";
 
 type Variant = "continuite" | "mix" | "saas";
 type Theme = "dark" | "light";
@@ -54,7 +64,7 @@ const runCommandCount = runPlans.reduce(
 	(acc, p) => acc + p.lanes.reduce((a, l) => a + l.commands.length, 0),
 	0,
 );
-const activeRootPlans = plans.filter(
+const fallbackActiveRootPlans = fallbackPlans.filter(
 	(p) => p.status === "actif" || p.status === "en_cours",
 ).length;
 const sections: {
@@ -82,8 +92,6 @@ const sections: {
 		id: "plans",
 		label: "Plans",
 		icon: ClipboardList,
-		count: activeRootPlans,
-		countLabel: `Plans, ${activeRootPlans} plans racines actifs ou en cours sur ${plans.length}`,
 	},
 	{ id: "panel", label: "Panneau Eve", icon: Settings2 },
 ];
@@ -138,8 +146,10 @@ export default function App() {
 	const [section, setSection] = useState<SectionId>("overview");
 	const [query, setQuery] = useState("");
 	const [coreCards, setCoreCards] = useState<CoreAgentCard[]>(() => getCoreRegistryCards());
+	const [plansState, setPlansState] = useState<CorePlansState>(() => getCorePlansState());
 	const [searchOpen, setSearchOpen] = useState(false);
 	useEffect(() => subscribeCoreRegistry(setCoreCards), []);
+	useEffect(() => subscribeCorePlans(setPlansState), []);
 	const [chatOpen, setChatOpen] = useState(initialChatOpen);
 	const [chatPref, setChatPref] = useState(initialChatOpen);
 	const [navOpen, setNavOpen] = useState(false);
@@ -316,9 +326,40 @@ export default function App() {
 		setSearchOpen(false);
 		go("agents");
 	};
+	// Recherche globale Plans (étape 4) : nœuds live Core, sinon repli
+	// instantané étiqueté. Clic = navigation ciblée vers le nœud exact.
+	const fallbackPlanFlat = useMemo(
+		() =>
+			fallbackPlanNodes(fallbackPlans).flatMap(function walk(
+				n: CorePlanNode,
+			): CorePlanNode[] {
+				return [n, ...(n.children ?? []).flatMap(walk)];
+			}),
+		[],
+	);
+	const planSearchNodes = plansState.snapshotReceived
+		? plansState.nodes
+		: fallbackPlanFlat;
+	const planMatches = q ? searchPlanNodes(planSearchNodes, query) : [];
+	const openPlanResult = (node: CorePlanNode) => {
+		requestNavTarget("plan-node", node.id);
+		setSearchOpen(false);
+		go("plans");
+	};
+	const plansLive = plansState.snapshotReceived;
+	const activeRootPlans = plansLive
+		? plansState.plans.filter(
+				(p) => p.status === "actif" || p.status === "en_cours",
+			).length
+		: fallbackActiveRootPlans;
+	const totalRootPlans = plansLive ? plansState.plans.length : fallbackPlans.length;
+	const plansCountLabel = plansLive
+		? `Plans live Eve Core, ${activeRootPlans} plans racines actifs ou en cours sur ${totalRootPlans}, ${plansState.counts.nodes} nœuds${plansState.connected ? "" : ", Core déconnecté, derniers reçus"}`
+		: `Plans, repli instantané du 24 décembre 2026, ${activeRootPlans} plans racines actifs ou en cours sur ${totalRootPlans}`;
 	const matchCount = q
 		? {
 				core: coreMatches.length,
+				plans: planMatches.length,
 				agents: agentList.filter((a) =>
 					`${a.name} ${a.task} ${a.worktree} ${a.branch}`
 						.toLowerCase()
@@ -417,15 +458,15 @@ export default function App() {
 									type='button'
 									className={`nav-item${section === s.id ? " active" : ""}`}
 									aria-current={section === s.id ? "page" : undefined}
-									aria-label={s.id === "agents" ? `Sous-Agents, ${runningCount} en cours` : (s.countLabel ?? s.label)}
-									title={s.id === "agents" ? `Sous-Agents, ${runningCount} en cours` : (s.countLabel ?? s.label)}
+									aria-label={s.id === "agents" ? `Sous-Agents, ${runningCount} en cours` : s.id === "plans" ? plansCountLabel : (s.countLabel ?? s.label)}
+									title={s.id === "agents" ? `Sous-Agents, ${runningCount} en cours` : s.id === "plans" ? plansCountLabel : (s.countLabel ?? s.label)}
 									onClick={() => go(s.id)}
 								>
 									<Icon size={18} aria-hidden='true' />
 									<span className='nav-label'>{s.label}</span>
-									{(s.id === "agents" ? runningCount : s.count) !== undefined && (
+									{(s.id === "agents" ? runningCount : s.id === "plans" ? activeRootPlans : s.count) !== undefined && (
 										<span className='nav-count num' aria-hidden='true'>
-											{s.id === "agents" ? runningCount : s.count}
+											{s.id === "agents" ? runningCount : s.id === "plans" ? activeRootPlans : s.count}
 										</span>
 									)}
 								</button>
@@ -460,7 +501,7 @@ export default function App() {
 						<label className='search'>
 							<Search size={16} aria-hidden='true' />
 							<span className='sr-only'>
-								Rechercher une identité du registre Core, un agent ou une commande
+								Rechercher une identité du registre Core, un plan, un agent ou une commande
 							</span>
 							<input
 								ref={searchRef}
@@ -472,14 +513,15 @@ export default function App() {
 								}}
 								onFocus={() => setSearchOpen(true)}
 								onKeyDown={(e) => {
-									if (e.key === "Enter" && coreMatches[0]) {
+									if (e.key === "Enter" && (coreMatches[0] || planMatches[0])) {
 										e.preventDefault();
-										openCoreResult(coreMatches[0]);
+										if (coreMatches[0]) openCoreResult(coreMatches[0]);
+										else openPlanResult(planMatches[0]);
 									}
 									if (e.key === "Escape") setSearchOpen(false);
 								}}
-								placeholder='Rechercher registre Core, agents, commandes…'
-								aria-label='Rechercher une identité du registre Core, un agent ou une commande'
+								placeholder='Rechercher registre Core, plans, agents, commandes…'
+								aria-label='Rechercher une identité du registre Core, un plan, un agent ou une commande'
 								aria-expanded={searchOpen && q !== ""}
 								aria-controls='core-search-results'
 							/>
@@ -488,7 +530,7 @@ export default function App() {
 							</kbd>
 						</label>
 						{searchOpen && q !== "" && (
-							<div className='search-results' id='core-search-results' role='listbox' aria-label='Résultats registre Eve Core'>
+							<div className='search-results' id='core-search-results' role='listbox' aria-label='Résultats registre Eve Core et Plans'>
 								{coreMatches.length ? (
 									<>
 										{coreMatches.slice(0, 8).map((card) => (
@@ -522,11 +564,46 @@ export default function App() {
 											</p>
 										)}
 									</>
-								) : (
+								) : null}
+								{planMatches.length ? (
+									<>
+										<p className='muted small search-results-more'>
+											Plans {plansLive ? "live Eve Core" : "(repli instantané 24/12/2026)"}
+										</p>
+										{planMatches.slice(0, 8).map((node) => (
+											<button
+												key={node.id}
+												type='button'
+												role='option'
+												aria-selected='false'
+												className='search-result'
+												onClick={() => openPlanResult(node)}
+											>
+												<span className='search-result-main'>
+													<strong>{node.title}</strong>
+													<span className='muted small'>
+														{planKindLabel(node.kind)} · {planStatusLabel(node.status)}
+														{node.project_id ? ` · ${node.project_id}` : ""}
+														{node.agent_id !== null && node.agent_id !== undefined ? ` · agent ID ${node.agent_id}` : ""}
+													</span>
+												</span>
+												<span className='muted small num'>
+													{node.progress_official_pct !== null ? `Officielle ${node.progress_official_pct} %` : "Officielle —"}
+												</span>
+											</button>
+										))}
+										{planMatches.length > 8 && (
+											<p className='muted small search-results-more'>
+												+ {planMatches.length - 8} autre(s) nœud(s) de plan : affinez la recherche ou ouvrez Plans.
+											</p>
+										)}
+									</>
+								) : null}
+								{!coreMatches.length && !planMatches.length && (
 									<p className='muted small search-results-more'>
-										{coreCards.length
-											? "Aucune identité du registre Core ne correspond (nom, ID, famille, spécialité, tags, skills)."
-											: "Registre Core pas encore reçu : aucun résultat inventé."}
+										{coreCards.length || plansLive
+											? "Aucune identité du registre Core ni aucun nœud de plan ne correspond."
+											: "Registre et Plans Core pas encore reçus : aucun résultat inventé, repli Plans seul cherché."}
 									</p>
 								)}
 							</div>
@@ -534,7 +611,7 @@ export default function App() {
 					</div>
 					<span className='sr-only' role='status' aria-live='polite'>
 						{matchCount
-							? `${matchCount.core} identité${matchCount.core > 1 ? "s" : ""} du registre Core, ${matchCount.agents} agent${matchCount.agents > 1 ? "s" : ""} et ${matchCount.commands} commande${matchCount.commands > 1 ? "s" : ""} correspondent à la recherche.`
+							? `${matchCount.core} identité${matchCount.core > 1 ? "s" : ""} du registre Core, ${matchCount.plans} nœud${matchCount.plans > 1 ? "s" : ""} de plan, ${matchCount.agents} agent${matchCount.agents > 1 ? "s" : ""} et ${matchCount.commands} commande${matchCount.commands > 1 ? "s" : ""} correspondent à la recherche.`
 							: ""}
 					</span>
 					{alerts && blocked.length > 0 && (

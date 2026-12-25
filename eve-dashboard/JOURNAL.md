@@ -87,3 +87,33 @@ Production v5 / Eve Chat intactes, aucun merge/push/tag.
   61 identités, monitor PC et VM en direct non périmés, redémarrage
   Core supervisé prouvé par arrêt contrôlé. Captures exe réel :
   Emma. Aucun merge/push main/tag, aucune rotation de jeton.
+
+## Étape 4 — Plans live UI (25/12/2026, Jade ID 19)
+
+- Section Plans branchée Eve Core en push WSS canal `plans` sur la
+  connexion monitor existante de la sidebar (sys + agents + monitor +
+  plans, zéro polling, zéro connexion en plus, lecture seule
+  `plans:read`) : snapshot + deltas `node_changed` / `imported` /
+  `purged`, reducer pur testé (`lib/eve-core-plans.ts`), store module
+  partagé section / recherche globale / compteur sidebar.
+- Arbre plan -> étape -> point, recherche locale, filtres projet et
+  statut, détail source/date/preuve/dépendances/agent lié (nom + ID
+  permanent), progression officielle Core + points prouvés x/y,
+  estimation déclarée séparée jamais agrégée. État déconnecté honnête
+  (derniers reçus étiquetés non-live), repli instantané 24/12/2026
+  étiqueté sans officielle inventée tant qu'aucun snapshot Core.
+  Recherche globale indexe les nœuds Plans (live ou repli étiqueté),
+  clic = navigation ciblée dépliant les ancêtres, détail ouvert, focus.
+- Preuves PC : tests TS rouge -> vert, suite 33/33, build tsc/vite,
+  exe portable rebuildé 9 542 656 octets SHA256 FBE963B6…, backup daté
+  de l'ancien portable, v5 jamais fermée, aucun merge/push main/tag,
+  aucune rotation ni service.
+- Validation exe réel profil WebView2 vierge scratch, minimisé sans
+  activation (IsIconic), connecté Core (subscribers 2 -> 4) : DOM lu
+  via CDP loopback sans souris ni focus écran — bannière live 149
+  nœuds / 7 racines, point 4.3, étape 4 à 75 % (3/4). Delta live
+  prouvé sans refresh (marqueur DOM inchangé) : écriture agent-vm via
+  API VM (lien Jade ID 19, en_cours, estimation 90 % séparée), UI
+  reçoit `plans.node_changed`, seq avance. Navigation recherche
+  globale prouvée après fix abonnement nav-target (section déjà
+  montée), détail ouvert sur le nœud exact.

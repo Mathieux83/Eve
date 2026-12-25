@@ -1,7 +1,7 @@
 /**
  * Client push Eve Core monitoring (étape 3, point 3.3) : canal WSS
  * "monitor" (events monitor.pc_snapshot / monitor.vm_snapshot), abonnement
- * sys + agents + monitor en une connexion, reducer pur testé, zéro polling.
+ * sys + agents + monitor + plans en une connexion, reducer pur testé, zéro polling.
  * Les cartes agents sont déléguées au reducer registre existant : la Vue
  * d'ensemble et le Monitoring lisent la même source que Sous-Agents.
  * Payloads normalisés de façon tolérante (variantes de noms de champs des
@@ -16,6 +16,11 @@ import {
   reduceCoreAgents,
   type CoreAgentsState,
 } from './eve-core-agents.ts';
+import {
+  initialCorePlansState,
+  reduceCorePlans,
+  type CorePlansState,
+} from './eve-core-plans.ts';
 
 
 export interface MonitorDisk {
@@ -72,6 +77,7 @@ export interface CoreMonitorState {
   pc: PcSnapshot | null;
   vm: VmSnapshot | null;
   agents: CoreAgentsState;
+  plans: CorePlansState;
   lastError: string | null;
 }
 
@@ -81,6 +87,7 @@ export const initialCoreMonitorState: CoreMonitorState = {
   pc: null,
   vm: null,
   agents: initialCoreAgentsState,
+  plans: initialCorePlansState,
   lastError: null,
 };
 
@@ -265,29 +272,36 @@ export function snapshotFreshness(
 export function reduceCoreMonitor(state: CoreMonitorState, env: CoreEnvelope): CoreMonitorState {
   const seq = typeof env.seq === 'number' ? Math.max(state.seqHead, env.seq) : state.seqHead;
   const agents = reduceCoreAgents(state.agents, env);
+  const plans = reduceCorePlans(state.plans, env);
   switch (env.type) {
     case 'sys.welcome':
       return {
         ...state,
         agents,
+        plans,
         connected: true,
         seqHead: typeof env.payload.seq_head === 'number' ? env.payload.seq_head : seq,
         lastError: null,
       };
     case 'monitor.pc_snapshot':
-      return { ...state, agents, seqHead: seq, pc: parsePc(env) };
+      return { ...state, agents, plans, seqHead: seq, pc: parsePc(env) };
     case 'monitor.vm_snapshot':
-      return { ...state, agents, seqHead: seq, vm: parseVm(env) };
+      return { ...state, agents, plans, seqHead: seq, vm: parseVm(env) };
     case 'sys.resync_required':
-      return { ...state, agents, lastError: 'resync_required : snapshot demandé à Core' };
+      return { ...state, agents, plans, lastError: 'resync_required : snapshot demandé à Core' };
     case 'sys.slow_consumer':
-      return { ...state, agents, connected: false, lastError: 'slow_consumer : reconnexion + resync' };
+      return { ...state, agents, plans, connected: false, lastError: 'slow_consumer : reconnexion + resync' };
     case 'sys.error': {
       const code = typeof env.payload.code === 'string' ? env.payload.code : 'internal';
-      return { ...state, agents, lastError: code };
+      const details = env.payload.details as Record<string, unknown> | undefined;
+      const required = typeof details?.required_scope === 'string' ? details.required_scope : null;
+      if (required === 'plans:read' || required === 'plans:write') {
+        return { ...state, agents, plans };
+      }
+      return { ...state, agents, plans, lastError: code };
     }
     default:
-      return { ...state, agents, seqHead: seq };
+      return { ...state, agents, plans, seqHead: seq };
   }
 }
 
@@ -306,7 +320,7 @@ export function buildMonitorHello(clientId: string, token: string, lastSeq: numb
       client_kind: 'dashboard-pc',
       last_seq: lastSeq,
       token,
-      channels: ['sys', 'agents', 'monitor'],
+      channels: ['sys', 'agents', 'monitor', 'plans'],
     },
   };
 }
@@ -344,6 +358,7 @@ export function connectCoreMonitor(
   const resync = () => {
     send('sys.resync', { channel: 'monitor', since_seq: 0 });
     send('sys.resync', { channel: 'agents', since_seq: 0 });
+    send('sys.resync', { channel: 'plans', since_seq: 0 });
   };
 
   const connect = () => {
@@ -366,7 +381,12 @@ export function connectCoreMonitor(
       }
     };
     ws.onclose = () => {
-      state = { ...state, connected: false, agents: { ...state.agents, connected: false } };
+      state = {
+        ...state,
+        connected: false,
+        agents: { ...state.agents, connected: false },
+        plans: { ...state.plans, connected: false },
+      };
       onState(state);
       if (!closed) {
         retryTimer = window.setTimeout(connect, retryMs);

@@ -18,9 +18,9 @@ function env(type: string, payload: Record<string, unknown>, seq?: number): Core
   };
 }
 
-test('hello monitor : canaux sys + agents + monitor, last_seq transmis', () => {
+test('hello monitor : canaux sys + agents + monitor + plans, last_seq transmis', () => {
   const hello = buildMonitorHello('dashboard-pc', 'jeton-test', 42);
-  assert.deepEqual(hello.payload.channels, ['sys', 'agents', 'monitor']);
+  assert.deepEqual(hello.payload.channels, ['sys', 'agents', 'monitor', 'plans']);
   assert.equal(hello.payload.last_seq, 42);
 });
 

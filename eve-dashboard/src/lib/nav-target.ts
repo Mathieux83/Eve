@@ -5,12 +5,21 @@
  * déplie les ancêtres, scrolle, surligne et donne le focus.
  * État module : les sections sont démontées à la navigation.
  */
-export type NavTargetKind = 'agent-node' | 'run-command' | 'core-agent' | 'run-real';
+export type NavTargetKind = 'agent-node' | 'run-command' | 'core-agent' | 'run-real' | 'plan-node';
 
 let pending: { kind: NavTargetKind; id: string } | null = null;
+const listeners = new Set<() => void>();
 
 export function requestNavTarget(kind: NavTargetKind, id: string): void {
   pending = { kind, id };
+  // Section cible déjà montée (ex. recherche globale depuis Plans) :
+  // elle doit réagir sans remontage ni polling.
+  listeners.forEach((cb) => cb());
+}
+
+export function subscribeNavTarget(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
 }
 
 export function peekNavTarget(kind: NavTargetKind): string | null {
