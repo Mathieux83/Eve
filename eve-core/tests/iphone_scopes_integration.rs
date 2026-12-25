@@ -1,10 +1,12 @@
-//! Integration scopes iPhone Dashboard mobile (correction 5.3, Sara ID33) :
-//! lecture agents/plans/monitor/chat/run (vues redigees), refus fail-closed
-//! de toute ecriture et du panneau/PTY meme si des scopes d'ecriture, panel,
+//! Integration scopes iPhone Dashboard mobile (Sara ID33) :
+//! lecture agents/plans/monitor/chat/run (vues redigees) + chat:write
+//! seule ecriture autorisee (envoi/edition/suppression douce/pieces
+//! jointes, auteur mathieux derive du kind), refus fail-closed de toute
+//! autre ecriture et du panneau/PTY meme si des scopes d'ecriture, panel,
 //! pty ou admin ont fuite dans la config du client iphone. Le panneau est
 //! refuse en totalite (contenu config personnel/infra, liste agent =
 //! size+sha256 oracle, evenements panel = sha256) : aucun acces iPhone.
-use eve_core::auth::{hash_token, AuthStore, ClientRecord, IPHONE_READ_SCOPES};
+use eve_core::auth::{hash_token, AuthStore, ClientRecord};
 use eve_core::config::Config;
 use eve_core::hub::Hub;
 use eve_core::protocol::{Envelope, Kind};
@@ -65,7 +67,7 @@ async fn fixture() -> Fixture {
         plans_files: vec![],
     };
     // Pire cas : tous les scopes sensibles ont fuite dans la config iphone.
-    // Seuls les 5 scopes de lecture doivent etre effectifs.
+    // Seuls les 5 lectures + chat:write doivent etre effectifs.
     let leaked = [
         "agents:read",
         "plans:read",
@@ -172,7 +174,7 @@ async fn http_iphone_refus_ecritures_panel_pty_admin() {
         assert_status(&resp, 403, path);
         assert!(resp.contains("forbidden_scope"), "{path}: {resp:.300}");
     }
-    let posts: [(&str, &str); 11] = [
+    let posts: [(&str, &str); 9] = [
         (
             "/api/v1/run/commands",
             r#"{"id":"x1","type":"run.submit","payload":{"cmd":"Write-Output interdit"}}"#,
@@ -208,14 +210,6 @@ async fn http_iphone_refus_ecritures_panel_pty_admin() {
         (
             "/api/v1/plans/commands",
             r#"{"id":"x9","type":"plans.node_upsert","payload":{}}"#,
-        ),
-        (
-            "/api/v1/chat/commands",
-            r#"{"id":"x10","type":"chat.post","payload":{"channel":"main","text":"interdit"}}"#,
-        ),
-        (
-            "/api/v1/chat/attachments",
-            r#"{"channel":"main","filename":"x.txt","content_base64":"eA=="}"#,
         ),
     ];
     for (path, body) in posts {
@@ -360,14 +354,24 @@ async fn ws_iphone_canaux_lecture_refus_panel_pty_ecritures() {
             "canal {denied} accorde a iphone: {channels:?}"
         );
     }
-    // Scopes effectifs exposes au client : exactement les 5 lectures.
+    // Scopes effectifs exposes au client : 5 lectures + chat:write.
     let scopes: Vec<&str> = welcome.payload["scopes"]
         .as_array()
         .expect("scopes absents du welcome")
         .iter()
         .filter_map(|s| s.as_str())
         .collect();
-    assert_eq!(scopes, IPHONE_READ_SCOPES.to_vec());
+    assert_eq!(
+        scopes,
+        vec![
+            "agents:read",
+            "plans:read",
+            "monitor:read",
+            "chat:read",
+            "chat:write",
+            "run:read"
+        ]
+    );
     assert_eq!(welcome.payload["client_kind"], "iphone");
     // Refus panel + pty signales, snapshots lecture recus.
     let mut reasons = Vec::new();
@@ -413,11 +417,6 @@ async fn ws_iphone_canaux_lecture_refus_panel_pty_ecritures() {
         ("pty.list", "pty", json!({})),
         ("pty.open", "pty", json!({"target": "vm"})),
         (
-            "chat.post",
-            "chat",
-            json!({"channel": "main", "text": "interdit"}),
-        ),
-        (
             "agents.create",
             "agents",
             json!({"agent_id": 99, "name": "X", "role": "worker"}),
@@ -439,5 +438,172 @@ async fn ws_iphone_canaux_lecture_refus_panel_pty_ecritures() {
             err.payload
         );
     }
+    // Ecriture chat WS autorisee : typing + post, auteur mathieux.
+    for (typ, payload) in [
+        ("chat.typing", json!({"channel": "main", "typing": true})),
+        (
+            "chat.post",
+            json!({"channel": "main", "text": "depuis iphone ws", "id": "msg-iphone-ws"}),
+        ),
+    ] {
+        let cmd = Envelope::new(Kind::Command, typ, "chat", "iphone", payload);
+        ws.send(Message::Text(serde_json::to_string(&cmd).unwrap().into()))
+            .await
+            .unwrap();
+        let res = next_env(&mut ws, "chat.command_result").await;
+        assert_eq!(res.payload["ok"], true, "{typ}: {}", res.payload);
+        if typ == "chat.post" {
+            assert_eq!(res.payload["message"]["author"], "mathieux");
+            assert_eq!(res.payload["message"]["author_client_id"], "iphone");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+fn json_body(resp: &str) -> serde_json::Value {
+    let body = resp.split("\r\n\r\n").nth(1).unwrap_or("{}");
+    serde_json::from_str(body).unwrap_or(serde_json::Value::Null)
+}
+
+async fn chat_cmd(
+    f: &Fixture,
+    id: &str,
+    typ: &str,
+    payload: serde_json::Value,
+) -> (u16, serde_json::Value) {
+    let body = json!({"id": id, "type": typ, "payload": payload}).to_string();
+    let resp = http(f, "POST", "/api/v1/chat/commands", Some(&body)).await;
+    let status: u16 = resp.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (status, json_body(&resp))
+}
+
+#[tokio::test]
+async fn http_iphone_chat_ecriture_propriete_pieces_jointes() {
+    let f = fixture().await;
+    // Envoi : auteur derive du kind (payload author ignore), provenance client.
+    let (s, b) = chat_cmd(
+        &f,
+        "ic-1",
+        "chat.post",
+        json!({"channel": "main", "text": "depuis iphone", "id": "msg-iphone-1", "author": "eve"}),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(b["message"]["author"], "mathieux");
+    assert_eq!(b["message"]["author_client_id"], "iphone");
+    // Rejeu meme id de commande : idempotent, aucun doublon.
+    let (s, b) = chat_cmd(
+        &f,
+        "ic-1",
+        "chat.post",
+        json!({"channel": "main", "text": "depuis iphone", "id": "msg-iphone-1"}),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(b["replayed"], true);
+    // Edition de son message.
+    let (s, b) = chat_cmd(
+        &f,
+        "ic-2",
+        "chat.edit",
+        json!({"message_id": "msg-iphone-1", "text": "depuis iphone corrige"}),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(b["message"]["text"], "depuis iphone corrige");
+    assert!(b["message"]["edited_at"].is_string(), "{b}");
+    // Propriete : le message importe d'Eve (fixture) est intouchable.
+    for (id, typ, payload) in [
+        (
+            "ic-3",
+            "chat.edit",
+            json!({"message_id": "11111111-1111-4111-8111-111111111111", "text": "pirate"}),
+        ),
+        (
+            "ic-4",
+            "chat.delete",
+            json!({"message_id": "11111111-1111-4111-8111-111111111111"}),
+        ),
+    ] {
+        let (s, b) = chat_cmd(&f, id, typ, payload).await;
+        assert_eq!(s, 403, "{typ} {b}");
+        assert_eq!(b["code"], "forbidden_scope");
+        assert_eq!(b["details"]["reason"], "not_author");
+    }
+    // Suppression douce de son message : tombstone, texte masque.
+    let (s, _) = chat_cmd(
+        &f,
+        "ic-5",
+        "chat.post",
+        json!({"channel": "main", "text": "a supprimer", "id": "msg-iphone-2"}),
+    )
+    .await;
+    assert_eq!(s, 200);
+    let (s, b) = chat_cmd(
+        &f,
+        "ic-6",
+        "chat.delete",
+        json!({"message_id": "msg-iphone-2"}),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(b["message"]["deleted"], true);
+    assert_eq!(b["message"]["text"], "");
+    assert!(b["message"]["deleted_at"].is_string(), "{b}");
+    // Typing + accuse de lecture.
+    let (s, _) = chat_cmd(
+        &f,
+        "ic-7",
+        "chat.typing",
+        json!({"channel": "main", "typing": true}),
+    )
+    .await;
+    assert_eq!(s, 200);
+    let (s, _) = chat_cmd(
+        &f,
+        "ic-8",
+        "chat.read",
+        json!({"channel": "main", "up_to_message_id": "msg-iphone-1"}),
+    )
+    .await;
+    assert_eq!(s, 200);
+    // Piece jointe deja supportee : upload borne + reference dans un post.
+    let resp = http(
+        &f,
+        "POST",
+        "/api/v1/chat/attachments",
+        Some(r#"{"filename":"note.txt","content_type":"text/plain","content_base64":"Ym9uam91cg=="}"#),
+    )
+    .await;
+    assert_status(&resp, 200, "upload piece jointe iphone");
+    let up = json_body(&resp);
+    assert_eq!(up["attachment"]["uploaded_by"], "mathieux");
+    let file_id = up["attachment"]["file_id"].as_str().unwrap().to_string();
+    let (s, b) = chat_cmd(
+        &f,
+        "ic-9",
+        "chat.post",
+        json!({"channel": "main", "text": "avec piece", "id": "msg-iphone-3", "attachment_ids": [file_id]}),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(b["message"]["attachments"][0]["filename"], "note.txt");
+    // Type refuse et piece inconnue : 422, aucun elargissement.
+    let resp = http(
+        &f,
+        "POST",
+        "/api/v1/chat/attachments",
+        Some(r#"{"filename":"evil.exe","content_type":"application/x-msdownload","content_base64":"TVo="}"#),
+    )
+    .await;
+    assert_status(&resp, 422, "upload type refuse iphone");
+    let (s, _) = chat_cmd(
+        &f,
+        "ic-10",
+        "chat.post",
+        json!({"channel": "main", "text": "piece fantome", "attachment_ids": ["inconnu"]}),
+    )
+    .await;
+    assert_eq!(s, 422);
     let _ = std::fs::remove_dir_all(&f.dir);
 }

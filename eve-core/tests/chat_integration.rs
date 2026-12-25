@@ -87,7 +87,7 @@ async fn fixture() -> Fixture {
             "tok-vm",
             &["chat:read", "chat:write", "agents:read"],
         ),
-        // chat:write volontaire sur iPhone : le kind reste lecture seule.
+        // chat:write sur iPhone : seule ecriture du kind (chat, auteur mathieux).
         rec(
             "iphone",
             "iphone",
@@ -218,7 +218,7 @@ async fn chat_import_post_edit_delete_attachment_scopes_reconciliation() {
     assert_eq!(page2["messages"].as_array().unwrap().len(), 1);
 
     // Écriture refusée : iPhone (kind lecture seule) et lecteur (scope absent).
-    for tok in ["tok-iphone", "tok-lecteur", "tok-none"] {
+    for tok in ["tok-lecteur", "tok-none"] {
         let (s, b) = cmd(
             &f,
             tok,
@@ -339,7 +339,8 @@ async fn chat_import_post_edit_delete_attachment_scopes_reconciliation() {
                     "content_base64": "Ym9uam91cg=="})),
     )
     .await;
-    assert_eq!(s, 403, "{b}");
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(b["attachment"]["uploaded_by"], "mathieux");
     let (s, _, b) = http(
         &f,
         "POST",
@@ -413,6 +414,71 @@ async fn chat_import_post_edit_delete_attachment_scopes_reconciliation() {
     )
     .await;
     assert_eq!(s, 422);
+    // Propriete piece jointe : autre auteur (eve) refuse, meme auteur
+    // autre appareil (iphone) accepte.
+    let (s, _) = cmd(
+        &f,
+        "tok-vm",
+        "cmd-10",
+        "chat.post",
+        json!({"channel": "main", "text": "piece volee", "id": "msg-vol-1",
+               "attachment_ids": [file_id.clone()]}),
+    )
+    .await;
+    assert_eq!(s, 422);
+    let (s, b) = cmd(
+        &f,
+        "tok-iphone",
+        "cmd-11",
+        "chat.post",
+        json!({"channel": "main", "text": "piece iphone", "id": "msg-iphone-att",
+               "attachment_ids": [file_id]}),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(b["message"]["author"], "mathieux");
+    assert_eq!(b["message"]["author_client_id"], "iphone");
+    // iPhone ne touche pas aux messages d'Eve, edite les siens.
+    let (s, _) = cmd(
+        &f,
+        "tok-iphone",
+        "cmd-12",
+        "chat.edit",
+        json!({"message_id": "msg-eve-1", "text": "pirate"}),
+    )
+    .await;
+    assert_eq!(s, 403);
+    let (s, _) = cmd(
+        &f,
+        "tok-iphone",
+        "cmd-13",
+        "chat.delete",
+        json!({"message_id": "msg-eve-1"}),
+    )
+    .await;
+    assert_eq!(s, 403);
+    let (s, b) = cmd(
+        &f,
+        "tok-iphone",
+        "cmd-14",
+        "chat.edit",
+        json!({"message_id": "msg-iphone-att", "text": "piece iphone corrigee"}),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    // Idempotence par client : l'id de commande dashboard cmd-1 rejoue
+    // par iphone ne supprime pas son envoi (pas de replay croise).
+    let (s, b) = cmd(
+        &f,
+        "tok-iphone",
+        "cmd-1",
+        "chat.post",
+        json!({"channel": "main", "text": "commande iphone", "id": "msg-iphone-cmd"}),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    assert_ne!(b["replayed"], true, "{b}");
+    assert_eq!(b["message"]["id"], "msg-iphone-cmd");
 
     // Réconciliation double écriture : nouveau message v5 importé une fois,
     // divergence même id signalée sans écraser, re-refresh sans doublon.
@@ -423,7 +489,7 @@ async fn chat_import_post_edit_delete_attachment_scopes_reconciliation() {
     std::fs::write(&chat_path, content).unwrap();
     f.state.refresh_shadow(true).unwrap();
     let b = messages(&f, "tok-dash").await;
-    assert_eq!(b["counts"]["total"], 7, "{b}");
+    assert_eq!(b["counts"]["total"], 9, "{b}");
     let texts: Vec<&str> = b["messages"]
         .as_array()
         .unwrap()
@@ -437,10 +503,10 @@ async fn chat_import_post_edit_delete_attachment_scopes_reconciliation() {
     );
     assert!(!texts.contains(&"TEXTE DIVERGENT"));
     f.state.refresh_shadow(true).unwrap();
-    assert_eq!(messages(&f, "tok-dash").await["counts"]["total"], 7);
+    assert_eq!(messages(&f, "tok-dash").await["counts"]["total"], 9);
     let (s, _, health) = http(&f, "GET", "/api/v1/health", Some("tok-dash"), None).await;
     assert_eq!(s, 200, "{health}");
-    assert_eq!(health["chat"]["messages_total"], 7);
+    assert_eq!(health["chat"]["messages_total"], 9);
     assert!(
         health["chat"]["last_import"]["divergences"]
             .as_u64()

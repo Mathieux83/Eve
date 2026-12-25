@@ -30,7 +30,7 @@ restreinte utilisateur+SYSTEM, jamais affiché) :
 
 ```powershell
 eve-core init-client dashboard-pc dashboard-pc agents:read
-eve-core init-client iphone iphone agents:read,plans:read,monitor:read
+eve-core init-client iphone iphone agents:read,plans:read,monitor:read,chat:read,chat:write,run:read
 eve-core init-client agent-vm agent-vm agents:read,agents:write
 ```
 
@@ -80,9 +80,9 @@ HTTPS. Toute autre origine refusée.
 
 Scopes (spec §8) : `agent-vm` = `agents:read,agents:write` (écriture tailnet
 authentifiée HTTPS/WSS), `dashboard-pc` = `agents:read,plans:read`,
-`iphone` = `agents:read,plans:read,monitor:read` **lecture seule** (jamais
-`run:execute`/`pty:write`/`panel:write`/`admin`, écriture refusée
-`forbidden_scope`). Allowlist pairs /32 (PC, VM, iPhone), origine navigateur
+`iphone` = `agents:read,plans:read,monitor:read,chat:read,chat:write,run:read`
+(chat seule écriture ; jamais `run:write`/`pty:write`/`panel:write`/`admin`,
+refus `forbidden_scope`). Allowlist pairs /32 (PC, VM, iPhone), origine navigateur
 `https://<nom-tailnet-pc>.ts.net:2027` autorisée par défaut, toute autre
 refusee. CLI : `EVE_CORE_HOST=<nom-tailnet-pc>.ts.net` (ou `EVE_CORE_URL=https://<nom-tailnet-pc>.ts.net:2027`), aucun nom en dur
 ou `https://127.0.0.1:2027` (même nom épinglé en vérification) ; HTTP clair
@@ -113,10 +113,11 @@ token collé ou lien QR `https://<nom-tailnet-pc>.ts.net:2027/iphone#<token>`
 — le fragment n'est jamais envoyé au serveur, la page l'efface de l'URL
 (`replaceState`) et garde le token en `localStorage` sur l'iPhone seul ;
 jamais en query, jamais journalisé. Connexion WSS `/ws`, hello
-`client_id: iphone`, canaux `sys` + `chat`, scopes iPhone existants
-(`chat:read` pour le chat) : snapshot + delta live en lecture seule,
-aucun envoi depuis la page, écriture refusée côté serveur même si un
-scope fuit. Bouton « Oublier le token » pour désappairer l'appareil.
+`client_id: iphone`, canaux `sys` + `chat`, scopes iPhone clampés (`chat:read,chat:write` pour le chat) : snapshot +
+delta live, envoi/édition/suppression douce via Eve Core si `chat:write`
+est provisionné (`init-client iphone iphone` sans `--rotate`, token
+préservé, rechargement à chaud), toute autre écriture refusée côté
+serveur même si un scope fuit. Bouton « Oublier le token » pour désappairer l'appareil.
 
 ## Store — écart documenté
 
@@ -508,9 +509,14 @@ du data_dir shadow, dédupliqués par id avant tout réimport éventuel.
   `chat.post|chat.edit|chat.delete|chat.typing|chat.read`,
   `POST /api/v1/chat/attachments {filename,content_type,content_base64}`,
   `GET /api/v1/chat/attachments/{file_id}` (binaire) et `.../meta`.
-- **Écriture** : scope `chat:write` + kind dashboard-pc (auteur mathieux)
-  ou agent-vm (auteur eve, pont messages Eve) ; iPhone lecture seule même
-  si le scope fuit (403 `iphone_read_only`) ; sans TLS, loopback seul.
+- **Écriture** : scope `chat:write` + kind dashboard-pc ou iphone (auteur
+  mathieux, `author_client_id` = provenance appareil) ou agent-vm (auteur
+  eve, pont messages Eve) ; édition/suppression douce réservées à
+  l'auteur, pièces jointes référençables par leur seul auteur,
+  idempotence des commandes par client ; sans TLS, loopback seul.
+  iPhone : `chat:write` est la seule écriture du clamp de scopes
+  (agents/plans/monitor/run en lecture, panel/PTY aucun accès, admin
+  ineffectif), effective seulement si provisionnée.
 - **Pièces jointes shadow** : 5 Mio max décodés, types image/png|jpeg|
   gif|webp, text/plain, application/pdf, audio/mpeg|ogg|wav ; hash
   SHA-256 vérifié au download ; octets dans
@@ -525,7 +531,7 @@ du data_dir shadow, dédupliqués par id avant tout réimport éventuel.
   sessions.
 - **Scopes shadow à provisionner** (clients.json, sans rotation de jeton) :
   dashboard-pc `chat:read,chat:write`, agent-vm `chat:read,chat:write`,
-  iphone `chat:read` seul.
+  iphone `chat:read,chat:write` (clamp : aucune autre écriture).
 - **Chat vivant, réveil Eve (point 12, correction review)** : l'agent VM
   dépose chaque message/édition/suppression d'auteur mathieux dans une
   inbox durable `~/.local/share/eve-vm-agent/state/chat-inbox.jsonl`

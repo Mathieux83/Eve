@@ -588,6 +588,40 @@ mod tests {
     }
 
     #[test]
+    fn message_iphone_depose_provenance_conservee_reponse_eve_ignoree() {
+        // Envoi iPhone (auteur mathieux, author_client_id iphone) :
+        // depose dans l'inbox Eve avec provenance ; la reponse eve
+        // ne redepose rien (pas de boucle).
+        let dir = temp_dir();
+        let mut inbox = ChatInbox::open(&dir).unwrap();
+        let mut m = msg(
+            "ip1",
+            "mathieux",
+            "depuis iphone",
+            "2026-12-25T19:00:00.000+01:00",
+        );
+        m["author_client_id"] = json!("iphone");
+        assert_eq!(
+            inbox
+                .handle_event("chat.message_posted", &json!({"message": m}), Some(9))
+                .unwrap(),
+            1
+        );
+        let lines = inbox_lines(&dir);
+        assert_eq!(lines[0]["message"]["author_client_id"], "iphone");
+        assert_eq!(lines[0]["text"], "depuis iphone");
+        let eve = json!({"message": msg("e9", "eve", "reponse", "2026-12-25T19:01:00.000+01:00")});
+        assert_eq!(
+            inbox
+                .handle_event("chat.message_posted", &eve, Some(10))
+                .unwrap(),
+            0
+        );
+        assert_eq!(inbox_lines(&dir).len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn outbox_poll_commit_et_validation() {
         let dir = temp_dir();
         let mut outbox = ChatOutbox::open(&dir).unwrap();
