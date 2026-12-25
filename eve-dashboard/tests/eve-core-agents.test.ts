@@ -234,3 +234,12 @@ test('filtres registre 3bis.6 : famille, sous-categorie, statut, tag (meme sourc
   assert.deepEqual(opts.tags, ['api', 'ui', 'websocket']);
   assert.deepEqual(opts.statuses, ['blocked', 'idle', 'running']);
 });
+
+test('badges famille/sous-categorie 3bis.6', async () => {
+  const { coreAgentBadges } = await import('../src/lib/eve-core-agents.ts');
+  assert.deepEqual(
+    coreAgentBadges(card({ family: 'workers', subcategory: 'backend/api-serveur' })),
+    ['workers', 'backend/api-serveur'],
+  );
+  assert.deepEqual(coreAgentBadges(card({})), ['coordinateurs']);
+});

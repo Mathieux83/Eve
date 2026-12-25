@@ -1720,6 +1720,31 @@ ul {
 	justify-content: space-between;
 	gap: 6px 10px;
 }
+
+.core-agent-badges {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+}
+.core-agent-filters {
+	margin-top: 8px;
+	align-items: center;
+}
+.core-agent-filter select {
+	height: var(--btn-h);
+	background: var(--surface);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-control);
+	padding: 0 8px;
+	max-width: 100%;
+}
+@media (max-width: 640px) {
+	.core-agent-filter select {
+		height: 44px;
+	}
+}
 .core-agent-name,
 .core-agent-job {
 	overflow-wrap: anywhere;
