@@ -31,7 +31,7 @@ Ce que ça coûte :
 
 ### App actuelle Eve Console v5, Rust/egui
 
-- Monorepo : `C:\Users\Le M.IWINDOWS\Documents\DEV\eve\repos\Eve`
+- Monorepo : `C:\Users\<utilisateur>\Documents\DEV\eve\repos\Eve`
 - Hors artefacts de build : 119 fichiers, 3,33 Mo. Avec target : 3 584,93 Mo, 99,9 % d'artefacts.
 - eve-console-app : 28 239 lignes Rust, 12 fichiers. Plus gros modules : main.rs 6 734 lignes, ui_logic.rs 5 265, executor.rs 5 176, data.rs 3 665, ui_agents.rs 1 646, theme.rs 1 192, ui_eve.rs 1 090, ui_commands.rs 1 062.
 - Dépendances : eframe/egui 0.32, serde, chrono, notify, tungstenite, uuid. Release opt-level 3, LTO thin, strip.
@@ -52,7 +52,7 @@ Ce que ça coûte :
 
 ### Template dashboard Mix
 
-- Emplacement : `C:\Users\Le M.IWINDOWS\Documents\DEV\eve\Eve`, sans Git.
+- Emplacement : `C:\Users\<utilisateur>\Documents\DEV\eve\Eve`, sans Git.
 - Vite, React 19, TypeScript, xterm 6, lucide-react.
 - Source : 1 687 lignes, dist 0,63 Mo. Données fictives et instantané Plans daté.
 - 6 sections : Vue d'ensemble, Sous-Agents, Eve Run, Monitoring VM avec simulation et Shell PTY réel, Plans hiérarchiques, Panneau Eve. Chat latéral, thème sombre et clair.
