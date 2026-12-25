@@ -62,10 +62,10 @@ Il écoute par défaut sur le port **8766** et sert le statut en lecture seule. 
 
 ```powershell
 cargo build --release
-cargo test -- --skip bench_frame_cost
+cargo test
 ```
 
-Le test `bench_frame_cost` du client mesure le coût d'une frame TUI ; il est sensible à la machine et ignoré en CI, mais reste lançable localement sans l'option `--skip`.
+Le test `bench_frame_cost` du client mesure le coût d'une frame TUI ; sensible à la charge machine, il est `#[ignore]` par défaut, lancé en release par la CI (frame ~0,26 ms, budget 4 ms), et lançable localement, PC au calme : `cargo test -p eve-chat bench_frame_cost -- --ignored --nocapture`.
 
 ## Données runtime
 

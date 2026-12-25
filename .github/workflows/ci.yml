@@ -98,7 +98,8 @@ jobs:
         run: Set-TimeZone -Id "Romance Standard Time"
       - run: cargo fmt --manifest-path eve-chat/Cargo.toml -- --check
       - run: cargo clippy --manifest-path eve-chat/Cargo.toml --all-targets -- -D warnings
-      - run: cargo test --manifest-path eve-chat/Cargo.toml -- --skip bench_frame_cost # bench perf preexistant (4,1-4,5 ms > budget 4 ms, flaky CI) ; arbitre = PC
+      - run: cargo test --manifest-path eve-chat/Cargo.toml # bench_frame_cost ignore par defaut (sensible a la charge, arbitre = PC en run explicite)
+      - run: cargo test --release --manifest-path eve-chat/Cargo.toml -p eve-chat bench_frame_cost -- --ignored --nocapture # garde perf CI : frame release ~0,26 ms pour un budget de 4 ms
   python:
     needs: changes
     if: needs.changes.outputs.python == 'true'

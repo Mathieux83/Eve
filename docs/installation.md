@@ -411,13 +411,14 @@ Copy-Item eve-console-app\target\release\eve-console-app.exe release\
 Tests optionnels avant installation (ils n'ont pas besoin du runtime) :
 
 ```powershell
-cargo test --manifest-path eve-chat/Cargo.toml -- --skip bench_frame_cost
+cargo test --manifest-path eve-chat/Cargo.toml
 cargo test --manifest-path eve-console-app/Cargo.toml
 ```
 
-`bench_frame_cost` est un bench de performance sensible à la machine,
-ignoré en CI ; lancez-le localement sans `--skip` si vous voulez le
-mesurer.
+`bench_frame_cost` est un bench de performance sensible à la charge
+machine, `#[ignore]` par défaut (la CI le lance en release) ; lancez-le
+localement, PC au calme, avec
+`cargo test --manifest-path eve-chat/Cargo.toml -p eve-chat bench_frame_cost -- --ignored --nocapture`.
 
 ### 4.2 Premier lancement local (test isolé)
 
