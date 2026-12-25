@@ -99,3 +99,51 @@ sur bind tailnet, journal corrompu, v5 instable, secret à rotater non planifié
 3. Retrait v5 (processus, service EveChatServer, tâches, ports 8765-8768, dossiers).
 4. Merge/push main, tag/release.
 5. Rotation de secrets (jetons clients, token eve-chat, cert TLS).
+
+## Preparation UAC point 9.1 (25/12/2026, Otto ID10)
+
+Statut : **tout est pret jusqu'au clic UAC de Mathieux, rien installe.**
+Service EveCore absent, regle pare-feu absente, prod v5 et shadow
+intacts (verifie par `-Check` lecture seule).
+
+- `scripts/service-evecore.ps1` : `-Plan`/`-Check` lecture seule ;
+  `-Install`/`-Uninstall` exigent `-ConfirmGoMathieux` (sinon exit 2)
+  ET session elevee (sinon exit 3 UAC, aucun geste). Validation avant
+  tout geste : IP tailnet 100.64.0.0/10, allow pairs /32 seulement,
+  port prod v5 8765-8768 refuse, TLS cert/key ensemble.
+- Mecanisme NSSM (eve-core.exe sans dispatcher SCM), modele prod
+  EveChatServer : `C:\Program Files\Eve\nssm.exe` v2.24, 331264 octets,
+  sha256 F689EE9AF94B00E9E3F0BB072B34CAAF207F32DCB4F5782FC9CA351DF9A06C97,
+  non signe (comme en prod). Compte virtuel `NT SERVICE\EveCore`
+  pose immediatement apres `nssm install`, avant tout demarrage
+  (jamais LocalSystem en service).
+- Install cree le service **arrete, start=demand** : aucun conflit avec
+  le shadow sur 2027, aucun demarrage au reboot avant bascule 9.2.
+  `-StartType delayed-auto` et `-StartNow` (refuse si port en ecoute)
+  sont pour le jour de la bascule, go separe. Recovery SCM
+  restart/5000/30000/60000 reset 86400 failureflag 1 ; logs NSSM
+  rotation 10 Mio/24 h ; ACL donnees heritage coupe (EveCore M,
+  SYSTEM/Administrators F, aucun Users/Everyone) ; pare-feu programme
+  exact TCP 2027 remoteip /32.
+- Echec install = rollback automatique (regle + service retires,
+  donnees preservees, exit 5). Rollback manuel :
+  `service-evecore.ps1 -Uninstall -ConfirmGoMathieux` en session
+  elevee (idempotent, donnees/logs/binaire preserves).
+- Binaire pret : `worktrees\etape9-service-otto\eve-core\target\release\eve-core.exe`
+  (cargo build --release vert, 5937664 octets, sha256
+  729F0B848F993094E2CE684D78571CD2EFCED9DA620DF82BEC0A248B2DF768DA,
+  `--help` exit 0). L'install le copie vers
+  `C:\Program Files\Eve\eve-core.exe` (backup date si existant).
+- Tests hors admin : `scripts/test-service-evecore.ps1` 18/18 OK
+  (plan NSSM/compte/recovery/rotation/pare-feu /32/ACL, refus go,
+  refus allow /10 et bind LAN, refus UAC exit 3 install/uninstall,
+  aucun service cree, check lecture seule).
+- Geste Mathieux (une seule invite UAC) : lancer
+  `scripts\lancer-install-evecore-uac.ps1` (ou Eve le lance visible),
+  cliquer **Oui** sur l'invite UAC Windows PowerShell, attendre
+  30 a 60 s, relire le code sortie (0 = OK) puis `-Check`.
+  Allow prepare : PC 100.108.146.3 + VM 100.81.239.8 ; ajouter l'IP
+  tailnet iPhone a `-Allow` avant lancement si voulu des l'install.
+- Apres install : service arrete, demarrage/bascule = etape 9.2
+  (arret shadow 2027, TLS/clients/seed/plans a brancher par chemin,
+  porte sante), go separe. Rotation secrets toujours courte liste.
