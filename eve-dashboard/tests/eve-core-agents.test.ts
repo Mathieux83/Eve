@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   buildAgentsHello,
   buildCoreTree,
+  coreAgentFilterOptions,
   coreAgentMetaLine,
+  filterCoreAgents,
   initialCoreAgentsState,
   reduceCoreAgents,
   type CoreAgentCard,
@@ -212,4 +214,23 @@ test('journal agent Core : assignments + memory, chronologique, même ID', async
   assert.match(entries[0].text, /1\.1 publication/);
   assert.match(entries[1].text, /preuve live/);
   assert.deepEqual(agentJournal(51, assignments as never, memory), []);
+});
+
+test('filtres registre 3bis.6 : famille, sous-categorie, statut, tag (meme source push)', () => {
+  const cards = [
+    card({ agent_id: 2, name: 'Kevin', family: 'superviseurs', subcategory: 'supervision', tags: ['api', 'websocket'], status: 'running' }),
+    card({ agent_id: 28, name: 'Theo', role: 'worker', category: 'workers', family: 'workers', subcategory: 'backend/api-serveur', tags: ['api'], status: 'idle', job: null }),
+    card({ agent_id: 53, name: 'Noah', role: 'testeur', category: 'testeurs', family: 'testeurs', subcategory: 'ui-responsive', tags: ['ui'], status: 'blocked' }),
+  ];
+  assert.deepEqual(filterCoreAgents(cards, { family: 'workers' }).map((c) => c.agent_id), [28]);
+  assert.deepEqual(filterCoreAgents(cards, { subcategory: 'backend/api-serveur' }).map((c) => c.agent_id), [28]);
+  assert.deepEqual(filterCoreAgents(cards, { status: 'idle' }).map((c) => c.agent_id), [28]);
+  assert.deepEqual(filterCoreAgents(cards, { tag: 'api' }).map((c) => c.agent_id), [2, 28]);
+  assert.deepEqual(filterCoreAgents(cards, { family: 'workers', tag: 'ui' }), []);
+  assert.deepEqual(filterCoreAgents(cards, {}).map((c) => c.agent_id), [2, 28, 53]);
+  const opts = coreAgentFilterOptions(cards);
+  assert.deepEqual(opts.families, ['superviseurs', 'testeurs', 'workers']);
+  assert.ok(opts.subcategories.includes('backend/api-serveur'));
+  assert.deepEqual(opts.tags, ['api', 'ui', 'websocket']);
+  assert.deepEqual(opts.statuses, ['blocked', 'idle', 'running']);
 });

@@ -324,6 +324,36 @@ mod tests {
         assert_eq!(progress_to_estimate("en cours"), None);
     }
     #[test]
+    fn identity_id_alias_et_csv_skills() {
+        let args: Vec<String> = ["--identity-id", "2", "--manual-skills", "security-audit, rust-skills"]
+            .iter().map(|s| s.to_string()).collect();
+        let opts = parse_opts(&args).unwrap();
+        assert_eq!(agent_id_opt(&opts), Some(2));
+        assert_eq!(csv_opt(&opts, "--manual-skills"), vec!["security-audit", "rust-skills"]);
+        let args: Vec<String> = ["--agent-id", "28"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(agent_id_opt(&parse_opts(&args).unwrap()), Some(28));
+    }
+    #[test]
+    fn spawn_brief_charge_les_trois_fichiers_du_dossier() {
+        let dir = std::env::temp_dir().join(format!("eve-core-spawn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ident = dir.join("coordinateurs").join("id-002-kevin");
+        std::fs::create_dir_all(&ident).unwrap();
+        std::fs::write(dir.join("registry.json"), r#"{"identities":[{"id":2,"name":"Kevin","role":"coordinateur","family":"coordinateurs","subcategory":"coordination","specialty":"backend","tags":["api"],"path":"coordinateurs/id-002-kevin","skills":{"model_invoked":["mp-code-review"]}}]}"#).unwrap();
+        for f in ["AGENTS.md", "PROFILE.md", "HISTORY.md"] {
+            std::fs::write(ident.join(f), format!("# {f} Kevin\n")).unwrap();
+        }
+        let brief = load_spawn_brief(&dir, 2).unwrap();
+        assert_eq!(brief["agent_id"], 2);
+        assert_eq!(brief["name"], "Kevin");
+        assert_eq!(brief["family"], "coordinateurs");
+        assert_eq!(brief["files_loaded"].as_array().unwrap().len(), 3);
+        assert!(brief["files_sha256"]["AGENTS.md"].as_str().unwrap().len() == 64);
+        std::fs::remove_file(ident.join("HISTORY.md")).unwrap();
+        assert!(load_spawn_brief(&dir, 2).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
     fn opts_dupliquees_refusees() {
         let args = vec![
             "--name".into(),
