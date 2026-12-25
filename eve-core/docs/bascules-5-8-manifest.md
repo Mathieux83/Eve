@@ -263,3 +263,59 @@ source Core ; 6.3 panel reel repete puis retrait write-queue ;
 8.1 PTY Core prod observe puis suppression relay ; 7.3 dernier
 send-command client Core + retour v5 prouve en fenetre
 supervisee ; retrait v5 seulement ensuite, doute = gare.
+
+## Reprise Adam ID 11 - 25/12/2026 19:30 (sous Bob ID 1, shadow sans UAC)
+
+Contexte : Otto ID 10 bloque UAC (bascule service prod preparee
+0388cc1, NON basculee), Tim ID 6 integration en cours. Aucune
+bascule prod, aucune suppression v5, aucun merge/push main/tag,
+aucun secret lu. Service EveCore Stopped/Manual, Core shadow
+pid 27904 port 2027, v5 pid 8684, relay pid 28848, bridge
+session pid 29788 observes pendant la reprise. Preuves isolees
+Core ephemere port 0 (jamais 2027) + observation lecture seule
+du shadow reel.
+
+Nouveau code ticket (fichiers disjoints, pret integration Tim) :
+- `eve-core/tests/shadow_migration_integration.rs` (5 tests) :
+  panel CAS repete x3 sans write-queue creee (journal + backups
+  verifies, health fallback_conserve), chat bridge inbox
+  durable + wake + replay dedup + reponse outbox agent-vm sans
+  v5 (fichier v5 inchange), 5.2 double ecriture observation
+  reconciliation x3 (4 messages, ids uniques, zero perte),
+  8.1 PTY Core observe open/input/scrollback/health sans relay
+  (relay_fallback conserve), 7.3 client Core shadow echo puis
+  retour v5 temp (aucune commande v5 pendant phase Core, 1
+  commande apres retour). Fixture compteur atomique : collision
+  dossier temp entre tests paralleles prouvee puis corrigee.
+- `eve-core/scripts/send-command-core-shadow.sh` : cablage
+  send-command shadow, defaut v5 fail-closed, route
+  core-shadow explicite loopback hors 2027 seulement, route
+  prod refusee exit 2, retour v5 = relance sans la variable.
+- `eve-core/scripts/tests-send-command-core-shadow.sh` :
+  self-test faux binaires, aucun reseau/secret.
+
+Preuves PC Eve Run lane Adam 25/12 19:39-19:42 :
+- shadow_migration 5/5, repete x3 (5/5 a chaque run) apres fix
+  fixture ; voisins panel 1/1, chat 2/2, pty 4/4, run_client
+  1/1 ; unit bascule+run_client 9/9.
+- clippy --all-targets -D warnings exit 0 (apres fix doc
+  header), cargo fmt --check exit 0.
+- script self-test Git Bash PC : 7/7 ok (defaut v5, retour v5,
+  core-shadow isole, 2027 refuse, non-loopback refuse, prod
+  refusee, sans config refuse).
+- porte bascule check --go --rollback-rehearsed --prod-safe :
+  5.2 ready=true, 6.3/7.3/8.1 fallback reel non prouve,
+  5.3 appairage, 8.2 conpty absent de cette branche ;
+  apply refuse exit 2, prod v5 inchangee.
+
+Observation 5.2 shadow reel (lecture seule, hash/comptages) :
+chat ProgramData data 697 lignes sha12=549CF0440E5E, ancien
+Public 310 lignes sha12=729FF03862E1, inchanges vs 17:09/19:20.
+Aucune ecriture prod, bascule source NON faite.
+
+Restants prod inchanges, ordre manifeste : Otto service stable
+(UAC Mathieux) + feu Bob, puis 5.2 source Core, 6.3 retrait
+write-queue, 8.1 suppression relay, 7.3 dernier cablage
+send-command prod + retour v5 supervise, retrait v5 ensuite.
+Doute = gare. Integration Tim : nouveaux fichiers disjoints,
+conflit attendu plan/manifeste seulement.
