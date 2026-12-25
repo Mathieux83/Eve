@@ -105,6 +105,19 @@ direct OK), endpoint `https://<nom-tailnet-pc>.ts.net:2027` + WSS `/ws`
 prêts, scopes lecture ; preuve sur l'appareil réel (ouverture + snapshot)
 reste à faire par Mathieux sur son iPhone, jamais simulée.
 
+Page iPhone minimale (point 5.3, branche locale `ticket/iphone-appairage`,
+non déployée en shadow sans feu vert de coordination) : `GET /iphone`
+servie par Core après allowlist de pairs et contrôle d'origine (même-site
+autorisé, origine tierce refusée), aucun secret dans la page. Appairage :
+token collé ou lien QR `https://<nom-tailnet-pc>.ts.net:2027/iphone#<token>`
+— le fragment n'est jamais envoyé au serveur, la page l'efface de l'URL
+(`replaceState`) et garde le token en `localStorage` sur l'iPhone seul ;
+jamais en query, jamais journalisé. Connexion WSS `/ws`, hello
+`client_id: iphone`, canaux `sys` + `chat`, scopes iPhone existants
+(`chat:read` pour le chat) : snapshot + delta live en lecture seule,
+aucun envoi depuis la page, écriture refusée côté serveur même si un
+scope fuit. Bouton « Oublier le token » pour désappairer l'appareil.
+
 ## Store — écart documenté
 
 Spec §9 vise SQLite WAL. Étape 1 : `rusqlite` n'est pas une dépendance déjà

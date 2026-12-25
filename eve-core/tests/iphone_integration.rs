@@ -1,0 +1,252 @@
+//! Integration page iPhone (point 5.3, ticket/iphone-appairage) :
+//! GET /iphone minimal servi avant auth (aucun secret dans la page),
+//! token colle ou fragment QR `#...` jamais envoye au serveur ni
+//! journalise (localStorage cote navigateur), WSS canal chat lecture
+//! seule avec les scopes iphone existants, origine meme-site autorisee
+//! (page servie par Core), origine etrangere refusee.
+use eve_core::auth::{hash_token, AuthStore, ClientRecord};
+use eve_core::config::Config;
+use eve_core::hub::Hub;
+use eve_core::protocol::{Envelope, Kind};
+use eve_core::store::MemoryStore;
+use eve_core::transport::{start, AppState};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::json;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::Message;
+
+struct Fixture {
+    addr: std::net::SocketAddr,
+    dir: std::path::PathBuf,
+}
+
+async fn fixture() -> Fixture {
+    let dir = std::env::temp_dir().join(format!(
+        "eve-core-iphone-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("status.json"),
+        r#"{"generated_at":"2026-12-25T03:00:00+01:00","agents":[]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("chat.jsonl"),
+        "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"from\":\"eve\",\"text\":\"salut Mathieux\",\"ts\":\"2026-12-20T20:33:00.000+00:00\",\"type\":\"msg\"}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("commands.jsonl"), "").unwrap();
+    let cfg = Config {
+        port: 0,
+        binds: vec!["127.0.0.1".parse().unwrap()],
+        data_dir: dir.clone(),
+        clients_file: dir.join("clients.json"),
+        allow: vec![],
+        origins: vec!["tauri://localhost".into()],
+        tls_cert: None,
+        tls_key: None,
+        heartbeat_ms: 5_000,
+        v5_status: Some(dir.join("status.json")),
+        v5_chat: Some(dir.join("chat.jsonl")),
+        v5_commands: Some(dir.join("commands.jsonl")),
+        poll_ms: 100,
+        registry_seed: None,
+        v5_export_shadow: dir.join("status-source.core-shadow.json"),
+        plans_snapshot: None,
+        plans_files: vec![],
+    };
+    let rec = |id: &str, kind: &str, tok: &str, scopes: &[&str]| ClientRecord {
+        client_id: id.into(),
+        kind: kind.into(),
+        token_sha256: hash_token(tok),
+        scopes: scopes.iter().map(|s| s.to_string()).collect(),
+        revoked: false,
+    };
+    // Scopes iphone existants (README) : lecture seule, chat:read inclus.
+    let auth = AuthStore::from_records(vec![rec(
+        "iphone",
+        "iphone",
+        "tok-iphone-test",
+        &["agents:read", "plans:read", "monitor:read", "chat:read"],
+    )]);
+    let state = AppState::new(cfg, auth, Hub::new(Arc::new(MemoryStore::default())));
+    state.refresh_shadow(false).unwrap();
+    let addrs = start(state).await.unwrap();
+    Fixture {
+        addr: addrs[0],
+        dir,
+    }
+}
+
+async fn http_raw(f: &Fixture, request: &str) -> String {
+    let mut stream = tokio::net::TcpStream::connect(f.addr).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut buf = String::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    buf
+}
+
+#[tokio::test]
+async fn page_iphone_sans_auth_aucun_secret_token_local() {
+    let f = fixture().await;
+    let resp = http_raw(
+        &f,
+        &format!(
+            "GET /iphone HTTP/1.1\r\nhost: {}\r\nconnection: close\r\n\r\n",
+            f.addr
+        ),
+    )
+    .await;
+    let lower = resp.to_lowercase();
+    assert!(resp.starts_with("HTTP/1.1 200"), "{resp:.200}");
+    assert!(lower.contains("content-type: text/html"), "{resp:.300}");
+    assert!(lower.contains("cache-control: no-store"), "{resp:.300}");
+    assert!(
+        lower.contains("referrer-policy: no-referrer"),
+        "{resp:.300}"
+    );
+    // Appairage : coller le token ou fragment QR, stockage local seul.
+    assert!(resp.contains("localStorage"), "localStorage absent");
+    assert!(resp.contains("location.hash"), "fragment QR absent");
+    assert!(resp.contains("replaceState"), "fragment non efface");
+    assert!(resp.contains("type=\"password\""), "champ token absent");
+    // Canal chat lecture seule, hello protocole v1.
+    assert!(resp.contains("sys.hello"), "hello absent");
+    assert!(resp.contains("\"chat\""), "canal chat absent");
+    // Jamais de secret ni de token en query/log dans la page servie.
+    assert!(!resp.contains("tok-iphone-test"), "token dans la page !");
+    assert!(!resp.contains("?token"), "token en query !");
+    assert!(!resp.contains("console.log"), "log navigateur present");
+    // Lecture seule : aucun envoi de message dans la page.
+    assert!(!resp.contains("chat.post"), "ecriture chat dans la page !");
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[tokio::test]
+async fn page_iphone_origine_etrangere_refusee() {
+    let f = fixture().await;
+    let resp = http_raw(
+        &f,
+        &format!(
+            "GET /iphone HTTP/1.1\r\nhost: {}\r\norigin: https://evil.example\r\nconnection: close\r\n\r\n",
+            f.addr
+        ),
+    )
+    .await;
+    assert!(resp.starts_with("HTTP/1.1 403"), "{resp:.200}");
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+async fn next_env(
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    want: &str,
+) -> Envelope {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(t))) => {
+                    let env: Envelope = serde_json::from_str(&t).unwrap();
+                    if env.typ == want {
+                        return env;
+                    }
+                }
+                Some(Ok(Message::Ping(d))) => {
+                    let _ = ws.send(Message::Pong(d)).await;
+                }
+                other => panic!("WS ferme en attendant {want}: {other:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timeout en attendant {want}"))
+}
+
+#[tokio::test]
+async fn ws_iphone_meme_origine_snapshot_chat_ecriture_refusee() {
+    let f = fixture().await;
+    // Origine meme-site (page servie par Core) : upgrade accepte malgre
+    // l'absence de cette origine dans EVE_CORE_ORIGINS.
+    let req = tokio_tungstenite::tungstenite::http::Request::builder()
+        .uri(format!("ws://{}/ws", f.addr))
+        .header("origin", format!("http://{}", f.addr))
+        .header("host", f.addr.to_string())
+        .header("connection", "Upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header(
+            "sec-websocket-key",
+            tokio_tungstenite::tungstenite::handshake::client::generate_key(),
+        )
+        .body(())
+        .unwrap();
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    let hello = Envelope::new(
+        Kind::Control,
+        "sys.hello",
+        "sys",
+        "iphone",
+        json!({"client_id": "iphone", "token": "tok-iphone-test",
+               "protocol_versions": [1], "channels": ["sys", "chat"]}),
+    );
+    ws.send(Message::Text(serde_json::to_string(&hello).unwrap().into()))
+        .await
+        .unwrap();
+    let welcome = next_env(&mut ws, "sys.welcome").await;
+    assert!(welcome.payload["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c == "chat"));
+    let snap = next_env(&mut ws, "chat.snapshot").await;
+    assert_eq!(snap.payload["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(snap.payload["messages"][0]["text"], "salut Mathieux");
+    // Lecture seule : une commande d'ecriture reste refusee cote serveur.
+    let post = Envelope::new(
+        Kind::Command,
+        "chat.post",
+        "chat",
+        "iphone",
+        json!({"channel": "main", "text": "interdit"}),
+    );
+    ws.send(Message::Text(serde_json::to_string(&post).unwrap().into()))
+        .await
+        .unwrap();
+    let err = next_env(&mut ws, "sys.error").await;
+    assert_eq!(err.payload["code"], "forbidden_scope", "{}", err.payload);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[tokio::test]
+async fn ws_origine_etrangere_refusee_avant_upgrade() {
+    let f = fixture().await;
+    let req = tokio_tungstenite::tungstenite::http::Request::builder()
+        .uri(format!("ws://{}/ws", f.addr))
+        .header("origin", "https://evil.example")
+        .header("host", f.addr.to_string())
+        .header("connection", "Upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header(
+            "sec-websocket-key",
+            tokio_tungstenite::tungstenite::handshake::client::generate_key(),
+        )
+        .body(())
+        .unwrap();
+    assert!(
+        tokio_tungstenite::connect_async(req).await.is_err(),
+        "upgrade origine etrangere accepte !"
+    );
+    let _ = std::fs::remove_dir_all(&f.dir);
+}

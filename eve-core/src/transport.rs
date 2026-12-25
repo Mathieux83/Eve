@@ -1793,8 +1793,18 @@ async fn write_text<S: AsyncWrite + Unpin>(
     content_type: &str,
     text: &str,
 ) {
+    write_text_h(stream, status, content_type, text, "").await;
+}
+
+async fn write_text_h<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    status: u16,
+    content_type: &str,
+    text: &str,
+    extra_headers: &str,
+) {
     let resp = format!(
-        "HTTP/1.1 {status} OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+        "HTTP/1.1 {status} OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n{extra_headers}connection: close\r\n\r\n{text}",
         text.len()
     );
     let _ = stream.write_all(resp.as_bytes()).await;
@@ -1854,10 +1864,10 @@ where
     let Some(head) = read_head(&mut stream).await else {
         return;
     };
-    if !state
-        .cfg
-        .origin_allowed(head.headers.get("origin").map(|s| s.as_str()))
-    {
+    if !state.cfg.origin_allowed_for_host(
+        head.headers.get("origin").map(|s| s.as_str()),
+        head.headers.get("host").map(|s| s.as_str()),
+    ) {
         log(&format!("refus origine non autorisée depuis {}", peer.ip()));
         write_error(
             &mut stream,
@@ -1873,6 +1883,25 @@ where
             &state.cfg.origins,
         );
         write_cors_preflight(&mut stream, &cors).await;
+        return;
+    }
+    // Page iPhone minimale (point 5.3) : aucun secret dans la page,
+    // servie avant auth mais après allowlist de pairs + origine. Le
+    // token arrive en fragment QR (jamais transmis) ou collé, reste en
+    // localStorage, et ne sert que dans le hello WSS chat lecture seule.
+    if head.method == "GET" && path_only == "/iphone" {
+        write_text_h(
+            &mut stream,
+            200,
+            "text/html; charset=utf-8",
+            crate::iphone_page::IPHONE_PAGE_HTML,
+            "cache-control: no-store\r\nreferrer-policy: no-referrer\r\n\
+             x-content-type-options: nosniff\r\n\
+             content-security-policy: default-src 'none'; script-src 'unsafe-inline'; \
+             style-src 'unsafe-inline'; connect-src 'self' ws: wss:; base-uri 'none'; \
+             form-action 'none'; frame-ancestors 'none'\r\n",
+        )
+        .await;
         return;
     }
     let is_ws = head
