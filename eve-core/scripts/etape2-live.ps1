@@ -56,7 +56,7 @@ $tokWrite = (Get-Content "$data\agent-vm.token" -Raw).Trim()
 $tokRead = (Get-Content "$data\dashboard-pc.token" -Raw).Trim()
 $tokIphone = (Get-Content "$data\iphone.token" -Raw).Trim()
 
-$core = Start-Process -FilePath $exe -WorkingDirectory "$wt\eve-core" -WindowStyle Minimized `
+$core = Start-Process -FilePath $exe -WorkingDirectory "$wt\eve-core" -WindowStyle Hidden `
     -RedirectStandardOutput "$data\core.out.log" -RedirectStandardError "$data\core.err.log" -PassThru
 $results['core_pid'] = $core.Id
 Write-Output "CORE PID $($core.Id) data $data"

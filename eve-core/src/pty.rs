@@ -10,9 +10,12 @@
 //! abonnes du canal : unicast au seul controleur, scrollback borne en
 //! memoire Core pour la reconnexion sans doublon. Seuls les evenements
 //! d'etat (opened/exited/detached, sans contenu) passent par le hub.
-//! Point 8.2 (PTY PC ConPTY via pont session) : non branche, reponse
-//! typee `not_implemented` - le pont actuel est un dispatch fichiers,
-//! pas un flux interactif ; a faire en chantier dedie.
+//! Point 8.2 (PTY PC ConPTY via pont session) : cible `pc` branchee
+//! en shadow - le pont session utilisateur possede les sessions
+//! ConPTY (aucune fenetre), Core lui parle par le flux fichiers
+//! pty-pc/ de la file shadow (voir session_bridge::pty_pc_tick et le
+//! client transport). Meme broker, meme scrollback, meme controleur
+//! unique pour les deux cibles.
 use crate::auth::Principal;
 use crate::protocol::{ApiError, Envelope, Kind};
 use serde_json::{json, Value};
@@ -128,11 +131,7 @@ pub fn parse_target(payload: &Value) -> Result<String, ApiError> {
         .unwrap_or("vm")
     {
         "vm" => Ok("vm".into()),
-        "pc" => Err(ApiError::new(
-            "not_implemented",
-            "PTY PC (ConPTY via pont session, point 8.2) non branche en shadow",
-        )
-        .with_details(json!({ "stage": 8, "point": "8.2", "target": "pc" }))),
+        "pc" => Ok("pc".into()),
         other => Err(ApiError::new("validation_failed", "Cible PTY inconnue")
             .with_details(json!({ "target": other }))),
     }
@@ -161,6 +160,7 @@ pub fn decode_input(payload: &Value) -> Result<Vec<u8>, ApiError> {
 
 struct Session {
     id: String,
+    target: String,
     owner: String,
     cols: u16,
     rows: u16,
@@ -184,14 +184,14 @@ struct Session {
 }
 
 impl Session {
-    fn view(&self, agent_online: bool) -> Value {
+    fn view(&self, executor_online: bool) -> Value {
         json!({
-            "session_id": self.id, "target": "vm", "owner": self.owner,
+            "session_id": self.id, "target": self.target, "owner": self.owner,
             "cols": self.cols, "rows": self.rows, "pid": self.pid,
             "state": self.state, "exit_code": self.exit_code,
             "exit_reason": self.exit_reason, "created_at": self.created_at,
             "controller_attached": self.controller.is_some(),
-            "agent_online": agent_online, "pty_seq": self.pty_seq,
+            "agent_online": executor_online, "executor_online": executor_online, "pty_seq": self.pty_seq,
             "output_bytes": self.output_bytes,
             "scrollback_bytes": self.scrollback.len(),
             "scrollback_dropped": self.scrollback_dropped,
@@ -238,6 +238,7 @@ pub enum OpenPlan {
     },
     Forward {
         session_id: String,
+        target: String,
         env: Box<Envelope>,
         resp_rx: oneshot::Receiver<Result<Value, ApiError>>,
     },
@@ -250,6 +251,10 @@ pub enum OpenPlan {
 #[derive(Default)]
 pub struct PtyBroker {
     agent: Option<(String, u64, mpsc::Sender<Envelope>)>,
+    /// Executant PC (point 8.2) : client flux fichiers vers le pont
+    /// session, enregistre par le transport au demarrage Core.
+    pc_bridge: Option<(u64, mpsc::Sender<Envelope>)>,
+    next_pc_session: u64,
     sessions: HashMap<String, Session>,
     next_agent_session: u64,
 }
@@ -272,6 +277,61 @@ impl PtyBroker {
     }
     pub fn agent_client_id(&self) -> Option<String> {
         self.agent.as_ref().map(|(id, _, _)| id.clone())
+    }
+    pub fn register_pc_bridge(&mut self) -> (u64, mpsc::Receiver<Envelope>) {
+        let (tx, rx) = mpsc::channel(AGENT_QUEUE);
+        self.next_pc_session += 1;
+        let gen = self.next_pc_session;
+        self.pc_bridge = Some((gen, tx));
+        (gen, rx)
+    }
+    pub fn unregister_pc_bridge(&mut self, gen: u64) {
+        if matches!(&self.pc_bridge, Some((g, _)) if *g == gen) {
+            self.pc_bridge = None;
+        }
+    }
+    pub fn pc_bridge_online(&self) -> bool {
+        self.pc_bridge.is_some()
+    }
+    pub fn executor_online(&self, target: &str) -> bool {
+        if target == "pc" {
+            self.pc_bridge_online()
+        } else {
+            self.agent_online()
+        }
+    }
+    pub fn session_target(&self, session_id: &str) -> Option<String> {
+        self.sessions.get(session_id).map(|s| s.target.clone())
+    }
+    fn pc_tx(&self) -> Result<mpsc::Sender<Envelope>, ApiError> {
+        self.pc_bridge
+            .as_ref()
+            .map(|(_, tx)| tx.clone())
+            .ok_or_else(|| {
+                ApiError::new(
+                    "pty_pc_bridge_offline",
+                    "Pont session PC hors ligne : PTY PC ConPTY indisponible, v5 et relay intacts",
+                )
+                .with_details(json!({ "stage": 8, "point": "8.2", "target": "pc" }))
+            })
+    }
+    /// Envoie une commande a l'executant de la cible (agent VM ou
+    /// pont PC), file bornee dans les deux cas.
+    pub fn send_executor(&self, target: &str, env: Envelope) -> Result<(), ApiError> {
+        if target == "pc" {
+            let tx = self.pc_tx()?;
+            tx.try_send(env).map_err(|e| match e {
+                mpsc::error::TrySendError::Full(_) => {
+                    ApiError::new("rate_limited", "File PTY PC vers pont pleine, reessayer")
+                }
+                mpsc::error::TrySendError::Closed(_) => ApiError::new(
+                    "pty_pc_bridge_offline",
+                    "Pont session PC deconnecte : PTY PC indisponible",
+                ),
+            })
+        } else {
+            self.send_agent(env)
+        }
     }
     fn agent_tx(&self) -> Result<mpsc::Sender<Envelope>, ApiError> {
         self.agent
@@ -303,7 +363,7 @@ impl PtyBroker {
         let mut sessions: Vec<Value> = self
             .sessions
             .values()
-            .map(|s| s.view(self.agent_online()))
+            .map(|s| s.view(self.executor_online(&s.target)))
             .collect();
         sessions.sort_by(|a, b| {
             a["session_id"]
@@ -314,6 +374,7 @@ impl PtyBroker {
         json!({
             "sessions": sessions, "agent_online": self.agent_online(),
             "agent_client_id": self.agent_client_id(),
+            "pc_bridge_online": self.pc_bridge_online(),
             "relay_fallback": "8767/8768_conserve", "shadow": true,
         })
     }
@@ -321,6 +382,8 @@ impl PtyBroker {
         json!({
             "agent_online": self.agent_online(),
             "agent_client_id": self.agent_client_id(),
+            "pc_bridge_online": self.pc_bridge_online(),
+            "pc_sessions": self.sessions.values().filter(|s| s.target == "pc" && s.state != "exited").count(),
             "sessions": self.sessions.values().filter(|s| s.state != "exited").count(),
             "sessions_total": self.sessions.len(),
             "relay_fallback": "8767/8768_conserve", "shadow": true,
@@ -331,7 +394,7 @@ impl PtyBroker {
             .sessions
             .values()
             .filter(|s| s.owner == owner)
-            .map(|s| s.view(self.agent_online()))
+            .map(|s| s.view(self.executor_online(&s.target)))
             .collect();
         sessions.sort_by(|a, b| {
             a["created_at"]
@@ -339,11 +402,15 @@ impl PtyBroker {
                 .unwrap_or("")
                 .cmp(b["created_at"].as_str().unwrap_or(""))
         });
-        json!({ "ok": true, "sessions": sessions, "shadow": true })
+        json!({ "ok": true, "sessions": sessions, "agent_online": self.agent_online(),
+            "agent_client_id": self.agent_client_id(),
+            "pc_bridge_online": self.pc_bridge_online(), "shadow": true })
     }
     pub fn get(&self, owner: &str, session_id: &str) -> Result<Value, ApiError> {
         let s = self.owned(owner, session_id)?;
-        Ok(json!({ "ok": true, "session": s.view(self.agent_online()), "shadow": true }))
+        Ok(
+            json!({ "ok": true, "session": s.view(self.executor_online(&s.target)), "shadow": true }),
+        )
     }
     pub fn scrollback(&self, owner: &str, session_id: &str) -> Result<Value, ApiError> {
         let s = self.owned(owner, session_id)?;
@@ -379,6 +446,20 @@ impl PtyBroker {
         conn_id: u64,
         controller_tx: mpsc::Sender<Envelope>,
     ) -> Result<OpenPlan, ApiError> {
+        self.begin_open_target(owner, session_id, "vm", cols, rows, conn_id, controller_tx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_open_target(
+        &mut self,
+        owner: &str,
+        session_id: Option<&str>,
+        target: &str,
+        cols: u16,
+        rows: u16,
+        conn_id: u64,
+        controller_tx: mpsc::Sender<Envelope>,
+    ) -> Result<OpenPlan, ApiError> {
         if let Some(id) = session_id {
             if !valid_session_id(id) {
                 return Err(ApiError::new(
@@ -386,10 +467,20 @@ impl PtyBroker {
                     "session_id invalide (8-64 caracteres [A-Za-z0-9_-])",
                 ));
             }
-            let agent_online = self.agent_online();
+            let executor_online = self.executor_online(target);
             if let Some(s) = self.sessions.get_mut(id) {
                 if s.owner != owner {
                     return Err(ApiError::new("not_found", "Session PTY inconnue"));
+                }
+                if s.target != target {
+                    return Err(ApiError::new(
+                        "conflict",
+                        "Session PTY existante sur une autre cible",
+                    )
+                    .with_details(json!({
+                        "session_id": id, "reason": "target_mismatch",
+                        "target": s.target,
+                    })));
                 }
                 if s.state == "exited" {
                     return Err(ApiError::new(
@@ -417,9 +508,9 @@ impl PtyBroker {
                 s.controller = Some((conn_id, controller_tx));
                 s.last_activity = Instant::now();
                 let replay = s.replay_envelopes();
-                let mut view = s.view(agent_online);
+                let mut view = s.view(executor_online);
                 view["reattached"] = json!(true);
-                if resized && self.agent_online() {
+                if resized && executor_online {
                     let env = Envelope::new(
                         Kind::Command,
                         "pty.resize",
@@ -427,7 +518,7 @@ impl PtyBroker {
                         "eve-core",
                         json!({ "session_id": id, "cols": cols, "rows": rows }),
                     );
-                    let _ = self.send_agent(env);
+                    let _ = self.send_executor(target, env);
                 }
                 return Ok(OpenPlan::Reattached { view, replay });
             }
@@ -449,8 +540,12 @@ impl PtyBroker {
                     .with_details(json!({ "live": live, "mine": mine })),
             );
         }
-        // Agent requis avant de creer l'etat (aucune session fantome).
-        self.agent_tx()?;
+        // Executant requis avant de creer l'etat (aucune session fantome).
+        if target == "pc" {
+            self.pc_tx()?;
+        } else {
+            self.agent_tx()?;
+        }
         let id = session_id
             .map(|s| s.to_string())
             .unwrap_or_else(crate::protocol::new_ulid);
@@ -459,6 +554,7 @@ impl PtyBroker {
             id.clone(),
             Session {
                 id: id.clone(),
+                target: target.to_string(),
                 owner: owner.to_string(),
                 cols,
                 rows,
@@ -485,12 +581,13 @@ impl PtyBroker {
             CHANNEL,
             "eve-core",
             json!({
-                "session_id": id, "target": "vm", "cols": cols, "rows": rows,
+                "session_id": id, "target": target, "cols": cols, "rows": rows,
                 "owner": owner,
             }),
         );
         Ok(OpenPlan::Forward {
             session_id: id,
+            target: target.to_string(),
             env: Box::new(env),
             resp_rx,
         })
@@ -533,14 +630,15 @@ impl PtyBroker {
         session_id: &str,
         data: &[u8],
     ) -> Result<Value, ApiError> {
-        {
+        let target = {
             let s = self.owned_mut(owner, session_id)?;
             if s.state == "exited" {
                 return Err(ApiError::new("conflict", "Session PTY terminee"));
             }
             Self::check_controller(s, conn_id)?;
             s.last_activity = Instant::now();
-        }
+            s.target.clone()
+        };
         let env = Envelope::new(
             Kind::Command,
             "pty.input",
@@ -551,14 +649,14 @@ impl PtyBroker {
                 "data_b64": crate::chat::base64_encode(data),
             }),
         );
-        match self.send_agent(env) {
+        match self.send_executor(&target, env) {
             Ok(()) => Ok(json!({
                 "ok": true, "session_id": session_id, "queued": true,
                 "bytes": data.len(), "shadow": true,
             })),
             Err(e) if e.code == "rate_limited" => Ok(json!({
                 "ok": true, "session_id": session_id, "queued": false,
-                "dropped_bytes": data.len(), "reason": "agent_queue_full",
+                "dropped_bytes": data.len(), "reason": "executor_queue_full",
                 "shadow": true,
             })),
             Err(e) => Err(e),
@@ -573,7 +671,7 @@ impl PtyBroker {
         cols: u16,
         rows: u16,
     ) -> Result<Value, ApiError> {
-        {
+        let target = {
             let s = self.owned_mut(owner, session_id)?;
             if s.state == "exited" {
                 return Err(ApiError::new("conflict", "Session PTY terminee"));
@@ -582,7 +680,8 @@ impl PtyBroker {
             s.cols = cols;
             s.rows = rows;
             s.last_activity = Instant::now();
-        }
+            s.target.clone()
+        };
         let env = Envelope::new(
             Kind::Command,
             "pty.resize",
@@ -590,7 +689,7 @@ impl PtyBroker {
             "eve-core",
             json!({ "session_id": session_id, "cols": cols, "rows": rows }),
         );
-        self.send_agent(env)?;
+        self.send_executor(&target, env)?;
         Ok(json!({
             "ok": true, "session_id": session_id, "cols": cols, "rows": rows,
             "shadow": true,
@@ -600,15 +699,16 @@ impl PtyBroker {
     /// Fermeture demandee par le proprietaire (controleur ou detache) :
     /// l'agent termine le groupe, `pty.exited` finalise. Idempotent.
     pub fn close(&mut self, owner: &str, session_id: &str) -> Result<Value, ApiError> {
-        let already = {
+        let (already, target) = {
             let s = self.owned_mut(owner, session_id)?;
-            if s.state == "exited" {
+            let already = if s.state == "exited" {
                 true
             } else {
                 s.state = "closing";
                 s.last_activity = Instant::now();
                 false
-            }
+            };
+            (already, s.target.clone())
         };
         if !already {
             let env = Envelope::new(
@@ -618,13 +718,15 @@ impl PtyBroker {
                 "eve-core",
                 json!({ "session_id": session_id, "reason": "dashboard_close" }),
             );
-            // Agent hors ligne : la session mourra avec lui (PDEATHSIG)
-            // ou a l'annonce suivante ; ack honnete quand meme.
-            let _ = self.send_agent(env);
+            // Executant hors ligne : ack honnete quand meme, la
+            // session mourra avec lui ou a la reconnexion.
+            let _ = self.send_executor(&target, env);
         }
         Ok(json!({
             "ok": true, "session_id": session_id, "closing": !already,
-            "agent_online": self.agent_online(), "shadow": true,
+            "target": target,
+            "agent_online": self.agent_online(),
+            "executor_online": self.executor_online(&target), "shadow": true,
         }))
     }
 
@@ -652,7 +754,10 @@ impl PtyBroker {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        let agent_online = self.agent_online();
+        let agent_online = self
+            .session_target(&id)
+            .map(|target| self.executor_online(&target))
+            .unwrap_or(false);
         let Some(s) = self.sessions.get_mut(&id) else {
             return Vec::new();
         };
@@ -816,7 +921,10 @@ impl PtyBroker {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        let agent_online = self.agent_online();
+        let agent_online = self
+            .session_target(&id)
+            .map(|target| self.executor_online(&target))
+            .unwrap_or(false);
         let Some(s) = self.sessions.get_mut(&id) else {
             return Vec::new();
         };
@@ -902,6 +1010,7 @@ impl PtyBroker {
                         id.to_string(),
                         Session {
                             id: id.to_string(),
+                            target: "vm".to_string(),
                             owner,
                             cols: item.get("cols").and_then(|v| v.as_u64()).unwrap_or(80) as u16,
                             rows: item.get("rows").and_then(|v| v.as_u64()).unwrap_or(24) as u16,
@@ -928,7 +1037,9 @@ impl PtyBroker {
         // Sessions vivantes absentes de l'annonce : mortes cote agent.
         let mut events = Vec::new();
         for s in self.sessions.values_mut() {
-            if s.state != "exited" && !seen.contains(&s.id) {
+            // Cible PC exclue : l'annonce agent VM ne connait pas les
+            // sessions ConPTY du pont, elle ne doit pas les tuer.
+            if s.target == "vm" && s.state != "exited" && !seen.contains(&s.id) {
                 s.state = "exited";
                 s.exit_reason = Some("agent_sans_session".into());
                 s.ended_at = Some(Instant::now());
@@ -1083,9 +1194,7 @@ mod tests {
         assert!(!valid_session_id("court"));
         assert!(!valid_session_id("../etc/passwd"));
         assert_eq!(parse_target(&json!({})).unwrap(), "vm");
-        let pc = parse_target(&json!({"target": "pc"})).unwrap_err();
-        assert_eq!(pc.code, "not_implemented");
-        assert_eq!(pc.details["point"], "8.2");
+        assert_eq!(parse_target(&json!({"target": "pc"})).unwrap(), "pc");
         assert!(parse_target(&json!({"target": "mars"})).is_err());
         assert_eq!(decode_input(&json!({"data_b64": "bHMK"})).unwrap(), b"ls\n");
         assert!(decode_input(&json!({"data_b64": ""})).is_err());
@@ -1321,5 +1430,73 @@ mod tests {
                 .code,
             "conflict"
         );
+    }
+    #[tokio::test]
+    async fn cible_pc_routee_vers_pont_et_annonce_vm_preserve() {
+        // Sans pont enregistre : refus type, aucune session fantome.
+        let mut b = PtyBroker::default();
+        let (tx, _rx) = mpsc::channel(64);
+        let err = b
+            .begin_open_target(
+                "dashboard-pc",
+                Some("session-pc-1"),
+                "pc",
+                100,
+                30,
+                1,
+                tx.clone(),
+            )
+            .err()
+            .expect("pont absent refuse");
+        assert_eq!(err.code, "pty_pc_bridge_offline");
+        assert!(b.list("dashboard-pc")["sessions"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+
+        let (_gen, mut pc_rx) = b.register_pc_bridge();
+        assert!(b.pc_bridge_online());
+        let plan = b
+            .begin_open_target("dashboard-pc", Some("session-pc-1"), "pc", 100, 30, 1, tx)
+            .unwrap();
+        let OpenPlan::Forward {
+            target,
+            env,
+            resp_rx,
+            ..
+        } = plan
+        else {
+            panic!("forward pont attendu");
+        };
+        assert_eq!(target, "pc");
+        assert_eq!(env.payload["target"], "pc");
+        b.send_executor(&target, *env).unwrap();
+        assert_eq!(pc_rx.recv().await.unwrap().typ, "pty.open");
+        // Le pont confirme : vue cible pc, scrollback/output communs.
+        b.on_opened(&json!({"session_id": "session-pc-1", "pid": 4242, "cols": 100, "rows": 30}));
+        let opened = resp_rx.await.unwrap().unwrap();
+        assert_eq!(opened["session"]["target"], "pc");
+        assert_eq!(opened["session"]["pid"], 4242);
+        b.input("dashboard-pc", 1, "session-pc-1", b"echo ok\r\n")
+            .unwrap();
+        assert_eq!(pc_rx.recv().await.unwrap().typ, "pty.input");
+        b.resize("dashboard-pc", 1, "session-pc-1", 132, 43)
+            .unwrap();
+        let resize = pc_rx.recv().await.unwrap();
+        assert_eq!(resize.typ, "pty.resize");
+        assert_eq!(resize.payload["cols"], 132);
+        // Rattachement meme cible ok, autre cible refusee.
+        let (tx2, _rx2) = mpsc::channel(64);
+        assert!(b
+            .begin_open_target("dashboard-pc", Some("session-pc-1"), "vm", 80, 24, 1, tx2)
+            .is_err());
+        // Annonce agent VM vide : la session PC survit.
+        b.on_announce(&json!({"sessions": []}));
+        let view = b.get("dashboard-pc", "session-pc-1").unwrap();
+        assert_eq!(view["session"]["state"], "open");
+        assert_eq!(view["session"]["target"], "pc");
+        // Fermeture routee pont.
+        b.close("dashboard-pc", "session-pc-1").unwrap();
+        assert_eq!(pc_rx.recv().await.unwrap().typ, "pty.close");
     }
 }

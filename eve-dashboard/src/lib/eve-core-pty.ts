@@ -15,6 +15,7 @@
 import type { CoreEnvelope } from './eve-core-shadow.ts';
 
 export type CorePtySessionState = 'opening' | 'open' | 'closing' | 'exited';
+export type CorePtyTarget = 'vm' | 'pc';
 
 export interface CorePtySession {
   session_id: string;
@@ -29,6 +30,7 @@ export interface CorePtySession {
   created_at: string | null;
   controller_attached: boolean;
   agent_online: boolean;
+  executor_online: boolean;
   pty_seq: number;
   output_bytes: number;
   scrollback_bytes: number;
@@ -42,6 +44,8 @@ export interface CorePtyState {
   snapshotReceived: boolean;
   /** null = inconnu (pas de snapshot) : jamais inventé. */
   agentOnline: boolean | null;
+  /** Pont session PC frais (heartbeat Core) ; null = inconnu. */
+  pcBridgeOnline: boolean | null;
   agentClientId: string | null;
   relayFallback: string | null;
   sessions: CorePtySession[];
@@ -58,6 +62,7 @@ export const initialCorePtyState: CorePtyState = {
   subscribed: null,
   snapshotReceived: false,
   agentOnline: null,
+  pcBridgeOnline: null,
   agentClientId: null,
   relayFallback: null,
   sessions: [],
@@ -95,6 +100,7 @@ export function parseCorePtySession(raw: unknown): CorePtySession | null {
     created_at: str(o.created_at),
     controller_attached: o.controller_attached === true,
     agent_online: o.agent_online === true,
+    executor_online: o.executor_online === true || o.agent_online === true,
     pty_seq: num(o.pty_seq) ?? 0,
     output_bytes: num(o.output_bytes) ?? 0,
     scrollback_bytes: num(o.scrollback_bytes) ?? 0,
@@ -125,6 +131,7 @@ function snapshotPatch(state: CorePtyState, p: Obj): CorePtyState {
     agentOnline: typeof p.agent_online === 'boolean'
       ? p.agent_online
       : sessions.length > 0 ? sessions[0].agent_online : state.agentOnline,
+    pcBridgeOnline: typeof p.pc_bridge_online === 'boolean' ? p.pc_bridge_online : state.pcBridgeOnline,
     agentClientId: str(p.agent_client_id) ?? (p.agent_online === false ? null : state.agentClientId),
     relayFallback: str(p.relay_fallback) ?? state.relayFallback,
     sessions,
@@ -377,6 +384,7 @@ export function sendCorePtyCommand(
 
 export interface CorePtySnapshot {
   agentOnline: boolean | null;
+  pcBridgeOnline: boolean | null;
   agentClientId: string | null;
   relayFallback: string | null;
   sessions: CorePtySession[];
@@ -412,6 +420,7 @@ export async function fetchPtySnapshot(fetchFn?: FetchFn): Promise<CorePtySnapsh
   const patch = snapshotPatch(initialCorePtyState, body);
   return {
     agentOnline: patch.agentOnline,
+    pcBridgeOnline: patch.pcBridgeOnline,
     agentClientId: patch.agentClientId,
     relayFallback: patch.relayFallback,
     sessions: patch.sessions,
@@ -424,6 +433,7 @@ export function applyPtySnapshot(snap: CorePtySnapshot): void {
     ...ptyState,
     snapshotReceived: true,
     agentOnline: snap.agentOnline ?? ptyState.agentOnline,
+    pcBridgeOnline: snap.pcBridgeOnline ?? ptyState.pcBridgeOnline,
     agentClientId: snap.agentClientId,
     relayFallback: snap.relayFallback ?? ptyState.relayFallback,
     sessions: snap.sessions,

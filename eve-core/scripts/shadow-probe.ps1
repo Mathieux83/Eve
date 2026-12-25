@@ -38,7 +38,7 @@ Write-Output ("PROD_BEFORE " + (($before.GetEnumerator() | Sort-Object Name | Fo
 $tokDash = (Get-Content "$data\dashboard-pc.token" -Raw).Trim()
 $tokVide = (Get-Content "$data\sans-scope.token" -Raw).Trim()
 
-$proc = Start-Process -FilePath $exe -WindowStyle Minimized -PassThru `
+$proc = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru `
     -RedirectStandardError "$data\core.log" -RedirectStandardOutput "$data\core.out.log"
 Write-Output "CORE_PID $($proc.Id)"
 try {

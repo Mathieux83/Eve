@@ -32,22 +32,31 @@ import {
 	subscribeCorePty,
 	subscribePtyOutput,
 } from "./lib/eve-core-pty";
-import type { CorePtyState } from "./lib/eve-core-pty";
+import type { CorePtyState, CorePtyTarget } from "./lib/eve-core-pty";
 
 const SESSION_KEY = "eve-core-pty-session";
+const TARGET_KEY = "eve-core-pty-target";
 
-function storedSessionId(): string | null {
+function storedTarget(): CorePtyTarget {
 	try {
-		const id = window.localStorage.getItem(SESSION_KEY);
+		return window.localStorage.getItem(TARGET_KEY) === "pc" ? "pc" : "vm";
+	} catch {
+		return "vm";
+	}
+}
+function storedSessionId(target: CorePtyTarget): string | null {
+	try {
+		const id = window.localStorage.getItem(`${SESSION_KEY}-${target}`)
+			?? (target === "vm" ? window.localStorage.getItem(SESSION_KEY) : null);
 		return id && isValidPtySessionId(id) ? id : null;
 	} catch {
 		return null;
 	}
 }
-function storeSessionId(id: string | null): void {
+function storeSessionId(id: string | null, target: CorePtyTarget): void {
 	try {
-		if (id) window.localStorage.setItem(SESSION_KEY, id);
-		else window.localStorage.removeItem(SESSION_KEY);
+		if (id) window.localStorage.setItem(`${SESSION_KEY}-${target}`, id);
+		else window.localStorage.removeItem(`${SESSION_KEY}-${target}`);
 	} catch {
 		/* stockage indisponible : rattachement intra-session seulement */
 	}
@@ -59,7 +68,8 @@ const commandId = (kind: string) => `ptyui-${kind}-${Date.now()}-${++commandSeq}
 export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean }) {
 	const [state, setState] = useState<CorePtyState>(() => getCorePtyState());
 	useEffect(() => subscribeCorePty(setState), []);
-	const [sessionId, setSessionId] = useState<string | null>(() => storedSessionId());
+	const [target, setTarget] = useState<CorePtyTarget>(() => storedTarget());
+	const [sessionId, setSessionId] = useState<string | null>(() => storedSessionId(storedTarget()));
 	const [attached, setAttached] = useState(false);
 	const [connecting, setConnecting] = useState(false);
 	const [notice, setNotice] = useState<string | null>(null);
@@ -77,6 +87,8 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 	const liveSessions = state.sessions.filter((s) => s.state !== "exited");
 	const offline = !state.connected || state.subscribed === false;
 	const agentOffline = state.agentOnline === false;
+	const pcOffline = state.pcBridgeOnline === false;
+	const executorOffline = target === "pc" ? pcOffline : agentOffline;
 
 	const sendInput = useCallback((data: string) => {
 		const id = sessionRef.current;
@@ -200,7 +212,7 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 		} else if (session.state === "exited") {
 			setConnecting(false);
 			setAttached(false);
-			storeSessionId(null);
+			storeSessionId(null, target);
 			setSessionId(null);
 			setError(
 				`Session terminée${session.exit_code !== null ? ` (code ${session.exit_code})` : ""}`
@@ -230,12 +242,14 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 	}, [state.connected, attached]);
 
 	const connect = useCallback(
-		(wantedId?: string) => {
+		(wantedId?: string, wantedTarget?: CorePtyTarget) => {
 			if (connecting || attached) return;
-			const id = wantedId ?? sessionRef.current ?? newPtySessionId();
+			const useTarget = wantedTarget ?? target;
+			if (useTarget !== target) setTarget(useTarget);
+			const id = wantedId ?? (useTarget === target ? sessionRef.current : storedSessionId(useTarget)) ?? newPtySessionId();
 			setSessionId(id);
 			sessionRef.current = id;
-			storeSessionId(id);
+			storeSessionId(id, useTarget);
 			setError(null);
 			setNotice(null);
 			setConnecting(true);
@@ -245,7 +259,7 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 			lastSizeRef.current = size;
 			const sent = sendCorePtyCommand(
 				"pty.open",
-				{ session_id: id, target: "vm", cols: size.cols, rows: size.rows },
+				{ session_id: id, target: useTarget, cols: size.cols, rows: size.rows },
 				commandId("open"),
 			);
 			if (!sent) {
@@ -256,8 +270,20 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 				);
 			}
 		},
-		[connecting, attached, fitTerminal],
+		[connecting, attached, fitTerminal, target],
 	);
+
+	const switchTarget = useCallback((next: CorePtyTarget) => {
+		if (attached || connecting || next === target) return;
+		setTarget(next);
+		try { window.localStorage.setItem(TARGET_KEY, next); } catch { /* ignore */ }
+		const id = storedSessionId(next);
+		setSessionId(id);
+		sessionRef.current = id;
+		setError(null);
+		setNotice(null);
+		termRef.current?.reset();
+	}, [attached, connecting, target]);
 
 	const disconnect = useCallback(() => {
 		const id = sessionRef.current;
@@ -266,7 +292,7 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 		}
 		setAttached(false);
 		setConnecting(false);
-		storeSessionId(null);
+		storeSessionId(null, target);
 		setSessionId(null);
 		sessionRef.current = null;
 		lastSizeRef.current = null;
@@ -274,6 +300,13 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 		termRef.current?.write("\r\n[session Core fermée par toi]\r\n");
 	}, []);
 
+	const executorLabel = target === "pc"
+		? state.pcBridgeOnline === null
+			? "pont session PC inconnu (pas de snapshot)"
+			: state.pcBridgeOnline
+				? "pont session PC en ligne (ConPTY, aucune fenetre)"
+				: "pont session PC hors ligne"
+		: null;
 	const agentLabel =
 		state.agentOnline === null
 			? "agent VM inconnu (pas de snapshot)"
@@ -296,17 +329,20 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 			: offline || agentOffline
 				? "error"
 				: "neutral";
-	const canConnect = !attached && !connecting && !offline && !agentOffline;
+	const canConnect = !attached && !connecting && !offline && !executorOffline;
 
 	return (
 		<div className="pty">
 			<p className="muted small vm-note">
-				Shell PTY <strong>réel sur ta VM via Eve Core (shadow)</strong> : canal{" "}
-				<span className="mono">pty</span> du WSS Core, contrôleur unique, ce que tu tapes
-				s'exécute pour de vrai. Le <strong>relay 8767/8768 reste le fallback</strong> (onglet
-				« Shell PTY relay »), v5 intacte, aucun accès iPhone au PTY. Rien n'est ouvert tant
-				que tu n'as pas cliqué Connecter.
+				Shell PTY <strong>{target === "pc" ? "PowerShell reel sur ton PC via ConPTY (pont session, shadow)" : "reel sur ta VM via Eve Core (shadow)"}</strong> : canal{" "}
+				<span className="mono">pty</span> du WSS Core, controleur unique, ce que tu tapes
+				s'execute pour de vrai. {target === "pc" ? "Aucune fenetre visible sur le PC : le terminal vit ici, en arriere-plan cote pont." : "Le relay 8767/8768 reste le fallback (onglet Shell PTY relay)."} v5 intacte, aucun acces iPhone au PTY. Rien n'est ouvert tant
+				que tu n'as pas clique Connecter.
 			</p>
+			<div className="vm-form-row" role="group" aria-label="Cible du terminal PTY">
+				<button type="button" className={target === "vm" ? "btn btn-accent vm-btn" : "btn vm-btn"} disabled={attached || connecting} onClick={() => switchTarget("vm")} aria-pressed={target === "vm"}>Terminal VM</button>
+				<button type="button" className={target === "pc" ? "btn btn-accent vm-btn" : "btn vm-btn"} disabled={attached || connecting} onClick={() => switchTarget("pc")} aria-pressed={target === "pc"}>Terminal PC (ConPTY)</button>
+			</div>
 			{state.subscribed === false && (
 				<p className="alert alert-warning" role="alert">
 					Canal pty refusé : scope pty:read absent pour ce client (provisionnement shadow
@@ -319,10 +355,11 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 					attendant ; une session déjà ouverte survit côté agent pour rattachement.
 				</p>
 			)}
-			{state.connected && agentOffline && (
+			{state.connected && executorOffline && (
 				<p className="alert alert-warning" role="alert">
-					Agent VM hors ligne : aucun nouveau shell Core possible. Relay 8767/8768 conservé
-					en fallback dans l'onglet voisin.
+					{target === "pc"
+						? "Pont session PC hors ligne : aucun shell PC possible (heartbeat absent). Le terminal VM et le relay restent utilisables."
+						: "Agent VM hors ligne : aucun nouveau shell Core possible. Relay 8767/8768 conserve en fallback dans l'onglet voisin."}
 				</p>
 			)}
 			<div className="vm-form-row">
@@ -358,7 +395,7 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 			<p className="pty-status" role="status" aria-live="polite">
 				<ToneBadge tone={statusTone}>{statusLabel}</ToneBadge>
 				<span className="muted small">
-					{agentLabel}
+					{executorLabel ?? agentLabel}
 					{session
 						? ` · session ${session.session_id} (${session.state}`
 							+ `${session.pid !== null ? `, pid ${session.pid}` : ""}, ${session.cols}×${session.rows})`
@@ -394,8 +431,8 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 								<button
 									type="button"
 									className="btn vm-btn"
-									disabled={!canConnect || s.controller_attached}
-									onClick={() => connect(s.session_id)}
+									disabled={attached || connecting || offline || s.controller_attached || (s.target === "pc" ? pcOffline : agentOffline)}
+									onClick={() => connect(s.session_id, s.target === "pc" ? "pc" : "vm")}
 								>
 									Rattacher
 								</button>
@@ -408,7 +445,7 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 				ref={hostRef}
 				className="pty-host"
 				role="application"
-				aria-label="Terminal shell PTY Eve Core shadow. Clique puis tape tes commandes ; Ctrl+C, Ctrl+Z et Ctrl+L sont envoyés au shell VM."
+				aria-label={target === "pc" ? "Terminal PowerShell PC ConPTY Eve Core shadow, sans fenetre visible. Clique puis tape tes commandes." : "Terminal shell PTY Eve Core shadow. Clique puis tape tes commandes ; Ctrl+C, Ctrl+Z et Ctrl+L sont envoyés au shell VM."}
 				onClick={() => termRef.current?.focus()}
 			/>
 			<div className="pty-keys" role="group" aria-label="Touches tactiles du terminal Core">

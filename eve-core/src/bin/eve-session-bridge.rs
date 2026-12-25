@@ -1,5 +1,5 @@
 //! Binaire pont session utilisateur Eve Run shadow (étape 7).
-//! Lancé dans la session interactive de Mathieux, fenêtre minimisée
+//! Lancé dans la session interactive de Mathieux, arriere-plan sans fenetre visible
 //! (lanceur `scripts/run-bridge-launch.ps1`), aucun réseau, aucun
 //! schtasks. Arrêt propre : fichier `bridge.stop` dans la file shadow.
 //!
