@@ -34,6 +34,7 @@ jobs:
           filters: |
             console:
               - 'eve-console-app/**'
+              - 'eve-system-times/**'
               - 'eve-chat/common/**'
               - '.github/workflows/ci.yml'
             chat:
@@ -57,6 +58,7 @@ jobs:
               - '.github/workflows/ci.yml'
             core:
               - 'eve-core/**'
+              - 'eve-system-times/**'
               - '.github/workflows/ci.yml'
             dashboard:
               - 'eve-dashboard/**'
@@ -177,6 +179,9 @@ jobs:
           components: rustfmt, clippy
       - name: Fuseau Europe/Paris (tests horodatage)
         run: Set-TimeZone -Id "Romance Standard Time"
+      - run: cargo fmt --manifest-path eve-system-times/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path eve-system-times/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path eve-system-times/Cargo.toml
       - run: cargo fmt --manifest-path eve-core/Cargo.toml -- --check
       - run: cargo clippy --manifest-path eve-core/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path eve-core/Cargo.toml

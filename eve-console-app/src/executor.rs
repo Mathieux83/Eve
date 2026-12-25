@@ -515,34 +515,10 @@ impl CpuMeter {
     }
 }
 
-/// Échantillon (idle, kernel, user) via GetSystemTimes (Windows).
-#[cfg(windows)]
+/// Échantillon (idle, kernel, user) via GetSystemTimes (Windows),
+/// implémentation partagée `eve-system-times` (audit Nice 9).
 fn cpu_sample() -> Option<CpuSample> {
-    #[repr(C)]
-    #[derive(Default)]
-    struct FileTime {
-        low: u32,
-        high: u32,
-    }
-    extern "system" {
-        fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
-    }
-    let (mut idle, mut kernel, mut user) = (
-        FileTime::default(),
-        FileTime::default(),
-        FileTime::default(),
-    );
-    let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
-    if ok == 0 {
-        return None;
-    }
-    let v = |t: &FileTime| ((t.high as u64) << 32) | t.low as u64;
-    Some((v(&idle), v(&kernel), v(&user)))
-}
-
-#[cfg(not(windows))]
-fn cpu_sample() -> Option<CpuSample> {
-    None
+    eve_system_times::system_times()
 }
 
 /// CPU total % mesuré entre appels (cache 250 ms). `None` tant

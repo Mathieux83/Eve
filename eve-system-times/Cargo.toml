@@ -1,0 +1,6 @@
+[package]
+name = "eve-system-times"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Echantillon CPU systeme partage (GetSystemTimes) pour Eve Console v5 et Eve Core"

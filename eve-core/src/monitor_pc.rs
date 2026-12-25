@@ -230,7 +230,6 @@ mod win {
     #[rustfmt::skip]
     #[link(name = "kernel32")]
     extern "system" {
-        fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
         fn GlobalMemoryStatusEx(status: *mut MemoryStatusEx) -> i32;
         fn GetLogicalDrives() -> u32;
         fn GetDriveTypeW(root: *const u16) -> u32;
@@ -266,17 +265,10 @@ mod win {
     }
 
     fn system_cpu(c: &mut Collector) -> Option<f64> {
-        let read = || {
-            let (mut idle, mut kernel, mut user) = (
-                FileTime::default(),
-                FileTime::default(),
-                FileTime::default(),
-            );
-            if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
-                return None;
-            }
-            Some((idle.ticks(), kernel.ticks() + user.ticks()))
-        };
+        // Échantillon partagé eve-system-times (audit Nice 9) ;
+        // total = kernel + user (kernel inclut idle).
+        let read =
+            || eve_system_times::system_times().map(|(idle, kernel, user)| (idle, kernel + user));
         let (idle, total) = read()?;
         let now = Instant::now();
         let percent = match c.prev_cpu {

@@ -1008,12 +1008,17 @@ dependencies = [
  "eframe",
  "egui",
  "eve-chat-common",
+ "eve-system-times",
  "notify",
  "serde",
  "serde_json",
  "tungstenite",
  "uuid",
 ]
+
+[[package]]
+name = "eve-system-times"
+version = "0.1.0"
 
 [[package]]
 name = "event-listener"
