@@ -1224,7 +1224,30 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<RequestHead> 
     })
 }
 
+/// En-têtes CORS de l'API chat (étape 5) : la WebView dashboard
+/// (http://tauri.localhost) fetch pagination/pièces jointes avec Bearer,
+/// ce qui déclenche un preflight. Écho de l'origine seulement si elle est
+/// dans l'allowlist cfg.origins (déjà exigée par origin_allowed) ; aucune
+/// ouverture aux autres origines, auth et scopes inchangés.
+fn cors_headers(origin: Option<&str>, allowed: &[String]) -> String {
+    match origin {
+        Some(o) if allowed.iter().any(|a| a == o) => {
+            format!("access-control-allow-origin: {o}\r\nvary: Origin\r\n")
+        }
+        _ => String::new(),
+    }
+}
+
 async fn write_json<S: AsyncWrite + Unpin>(stream: &mut S, status: u16, body: &Value) {
+    write_json_h(stream, status, body, "").await;
+}
+
+async fn write_json_h<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    status: u16,
+    body: &Value,
+    extra_headers: &str,
+) {
     let text = body.to_string();
     let reason = match status {
         200 => "OK",
@@ -1240,7 +1263,7 @@ async fn write_json<S: AsyncWrite + Unpin>(stream: &mut S, status: u16, body: &V
         _ => "Internal Server Error",
     };
     let resp = format!(
-        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{extra_headers}connection: close\r\n\r\n{text}",
         text.len()
     );
     let _ = stream.write_all(resp.as_bytes()).await;
@@ -1248,12 +1271,27 @@ async fn write_json<S: AsyncWrite + Unpin>(stream: &mut S, status: u16, body: &V
 }
 
 async fn write_error<S: AsyncWrite + Unpin>(stream: &mut S, err: &ApiError) {
-    write_json(
+    write_error_h(stream, err, "").await;
+}
+
+async fn write_error_h<S: AsyncWrite + Unpin>(stream: &mut S, err: &ApiError, extra_headers: &str) {
+    write_json_h(
         stream,
         err.http_status(),
         &serde_json::to_value(err).unwrap_or(Value::Null),
+        extra_headers,
     )
     .await;
+}
+
+/// Preflight CORS de l'API chat : sans auth (le navigateur n'envoie pas le
+/// Bearer en preflight), la requête réelle reste authentifiée et scopée.
+async fn write_cors_preflight<S: AsyncWrite + Unpin>(stream: &mut S, cors: &str) {
+    let resp = format!(
+        "HTTP/1.1 204 No Content\r\n{cors}access-control-allow-methods: GET, POST, OPTIONS\r\naccess-control-allow-headers: authorization, content-type\r\naccess-control-max-age: 600\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+    );
+    let _ = stream.write_all(resp.as_bytes()).await;
+    let _ = stream.flush().await;
 }
 
 async fn write_text<S: AsyncWrite + Unpin>(
@@ -1270,18 +1308,19 @@ async fn write_text<S: AsyncWrite + Unpin>(
     let _ = stream.flush().await;
 }
 
-async fn write_bytes<S: AsyncWrite + Unpin>(
+async fn write_bytes_h<S: AsyncWrite + Unpin>(
     stream: &mut S,
     content_type: &str,
     filename: &str,
     bytes: &[u8],
+    extra_headers: &str,
 ) {
     let safe_name: String = filename
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .collect();
     let resp = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\ncontent-disposition: attachment; filename=\"{safe_name}\"\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\ncontent-disposition: attachment; filename=\"{safe_name}\"\r\n{extra_headers}connection: close\r\n\r\n",
         bytes.len()
     );
     let _ = stream.write_all(resp.as_bytes()).await;
@@ -1335,6 +1374,14 @@ where
         return;
     }
     let path_only = head.path.split('?').next().unwrap_or("").to_string();
+    if head.method == "OPTIONS" && path_only.starts_with("/api/v1/chat/") {
+        let cors = cors_headers(
+            head.headers.get("origin").map(|s| s.as_str()),
+            &state.cfg.origins,
+        );
+        write_cors_preflight(&mut stream, &cors).await;
+        return;
+    }
     let is_ws = head
         .headers
         .get("upgrade")
@@ -1399,6 +1446,14 @@ async fn handle_http<S: AsyncWrite + Unpin>(
     path: &str,
     peer: SocketAddr,
 ) {
+    let cors = if path.starts_with("/api/v1/chat/") {
+        cors_headers(
+            head.headers.get("origin").map(|s| s.as_str()),
+            &state.cfg.origins,
+        )
+    } else {
+        String::new()
+    };
     let token = bearer(head);
     let principal = match state.auth.authenticate(token.as_deref(), None) {
         Ok(p) => p,
@@ -1409,7 +1464,7 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                 peer.ip(),
                 e.code
             ));
-            write_error(stream, &e).await;
+            write_error_h(stream, &e, &cors).await;
             return;
         }
     };
@@ -1420,9 +1475,10 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             let body: Value = match serde_json::from_slice(&head.body) {
                 Ok(v) => v,
                 Err(_) => {
-                    write_error(
+                    write_error_h(
                         stream,
                         &ApiError::new("validation_failed", "Corps JSON illisible"),
+                        &cors,
                     )
                     .await;
                     return;
@@ -1468,9 +1524,10 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             let body: Value = match serde_json::from_slice(&head.body) {
                 Ok(v) => v,
                 Err(_) => {
-                    write_error(
+                    write_error_h(
                         stream,
                         &ApiError::new("validation_failed", "Corps JSON illisible"),
+                        &cors,
                     )
                     .await;
                     return;
@@ -1498,9 +1555,10 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             let body: Value = match serde_json::from_slice(&head.body) {
                 Ok(v) => v,
                 Err(_) => {
-                    write_error(
+                    write_error_h(
                         stream,
                         &ApiError::new("validation_failed", "Corps JSON illisible"),
+                        &cors,
                     )
                     .await;
                     return;
@@ -1527,9 +1585,10 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             let body: Value = match serde_json::from_slice(&head.body) {
                 Ok(v) => v,
                 Err(_) => {
-                    write_error(
+                    write_error_h(
                         stream,
                         &ApiError::new("validation_failed", "Corps JSON illisible"),
+                        &cors,
                     )
                     .await;
                     return;
@@ -1541,7 +1600,7 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             Err(ApiError::new("not_found", "Endpoint inconnu"))
         };
         match result {
-            Ok(body) => write_json(stream, 200, &body).await,
+            Ok(body) => write_json_h(stream, 200, &body, &cors).await,
             Err(e) => {
                 log(&format!(
                     "refus HTTP POST {} client {} depuis {}: {}",
@@ -1550,7 +1609,7 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                     peer.ip(),
                     e.code
                 ));
-                write_error(stream, &e).await;
+                write_error_h(stream, &e, &cors).await;
             }
         }
         return;
@@ -1570,14 +1629,14 @@ async fn handle_http<S: AsyncWrite + Unpin>(
         // GET /api/v1/chat/{channel}/messages?limit&cursor&before_id
         // GET /api/v1/chat/attachments/{file_id}[/meta]
         if let Err(e) = principal.require("chat:read") {
-            write_error(stream, &e).await;
+            write_error_h(stream, &e, &cors).await;
             return;
         }
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
         if path == "/api/v1/chat/channels" {
             let mut body = state.chat.read().unwrap().channels();
             body["seq_head"] = json!(state.hub.head_seq());
-            write_json(stream, 200, &body).await;
+            write_json_h(stream, 200, &body, &cors).await;
             return;
         }
         if parts.len() == 5 && parts[2] == "chat" && parts[4] == "messages" {
@@ -1594,9 +1653,9 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             match result {
                 Ok(mut body) => {
                     body["seq_head"] = json!(state.hub.head_seq());
-                    write_json(stream, 200, &body).await;
+                    write_json_h(stream, 200, &body, &cors).await;
                 }
-                Err(e) => write_error(stream, &e).await,
+                Err(e) => write_error_h(stream, &e, &cors).await,
             }
             return;
         }
@@ -1604,17 +1663,19 @@ async fn handle_http<S: AsyncWrite + Unpin>(
             match state.chat_attachment(parts[4]) {
                 Ok((meta, bytes)) => {
                     if parts.get(5).copied() == Some("meta") {
-                        write_json(
+                        write_json_h(
                             stream,
                             200,
                             &json!({"ok": true, "attachment": meta, "shadow": true}),
+                            &cors,
                         )
                         .await;
                     } else {
-                        write_bytes(stream, &meta.content_type, &meta.filename, &bytes).await;
+                        write_bytes_h(stream, &meta.content_type, &meta.filename, &bytes, &cors)
+                            .await;
                     }
                 }
-                Err(e) => write_error(stream, &e).await,
+                Err(e) => write_error_h(stream, &e, &cors).await,
             }
             return;
         }
@@ -1632,7 +1693,7 @@ async fn handle_http<S: AsyncWrite + Unpin>(
                 Some(md) => write_text(stream, 200, "text/markdown; charset=utf-8", &md).await,
                 None => write_error(stream, &ApiError::new("not_found", "Plan inconnu")).await,
             },
-            Err(e) => write_error(stream, &e).await,
+            Err(e) => write_error_h(stream, &e, &cors).await,
         }
         return;
     }
@@ -2522,6 +2583,15 @@ mod tests {
             &json!({"agent_id": 1, "name": "Bob", "role": "superviseur"}),
             "cmd-persist-1",
         )
+    }
+
+    #[test]
+    fn cors_chat_echo_origine_allowlistee_seulement() {
+        let allowed = vec!["http://tauri.localhost".to_string()];
+        let cors = cors_headers(Some("http://tauri.localhost"), &allowed);
+        assert!(cors.contains("access-control-allow-origin: http://tauri.localhost"));
+        assert_eq!(cors_headers(Some("https://evil.example"), &allowed), "");
+        assert_eq!(cors_headers(None, &allowed), "");
     }
 
     #[test]

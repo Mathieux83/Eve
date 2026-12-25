@@ -33,6 +33,7 @@ import {
 	PanelSection,
 } from "./sections";
 import { Plans } from "./CorePlans";
+import { CoreChat } from "./CoreChat";
 import type { AgentFilter } from "./sections";
 import { SidebarStatus } from "./CoreOverview";
 import {
@@ -734,6 +735,9 @@ function Chat({ messages, setMessages, onClose, asideRef, detail, presence, eveT
 	eveTyping: boolean;
 }) {
 	const [draft, setDraft] = useState('');
+	// Étape 5 : v5 prod par défaut, Core shadow en onglet explicite.
+	// La bascule (étape 9) décidera du défaut ; ici rien ne remplace la v5.
+	const [chatTab, setChatTab] = useState<'v5' | 'core'>('v5');
 	const listRef = useRef<HTMLDivElement>(null);
 	useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }); }, [messages, eveTyping]);
 	const send = () => {
@@ -758,8 +762,13 @@ function Chat({ messages, setMessages, onClose, asideRef, detail, presence, eveT
 		? `Eve ${presence.eve ? 'en ligne' : 'hors ligne'} · client ${presence.client ? 'connecté' : 'absent'}`
 		: null;
 	return <aside id="chat-eve" ref={asideRef} className="chat" aria-label="Chat avec Eve">
-		<div className="chat-head"><strong>Chat avec Eve</strong><span className="muted small" title={presenceLabel ? `${detail} · ${presenceLabel}` : detail}>{detail}{presenceLabel ? ` · ${presenceLabel}` : ''}</span>
+		<div className="chat-head"><strong>Chat avec Eve</strong>{chatTab === 'v5' && <span className="muted small" title={presenceLabel ? `${detail} · ${presenceLabel}` : detail}>{detail}{presenceLabel ? ` · ${presenceLabel}` : ''}</span>}
 			<button type="button" className="btn btn-ghost" aria-label="Fermer le chat" onClick={onClose}><X size={18} aria-hidden="true" /></button></div>
+		<div className="chat-tabs" role="tablist" aria-label="Canal de chat">
+			<button type="button" role="tab" aria-selected={chatTab === 'v5'} className={`chat-tab${chatTab === 'v5' ? ' active' : ''}`} onClick={() => setChatTab('v5')} data-testid="chat-tab-v5">v5 prod</button>
+			<button type="button" role="tab" aria-selected={chatTab === 'core'} className={`chat-tab${chatTab === 'core' ? ' active' : ''}`} onClick={() => setChatTab('core')} data-testid="chat-tab-core">Core shadow</button>
+		</div>
+		{chatTab === 'core' ? <CoreChat /> : <>
 		<div className="chat-list" role="log" aria-live="polite" aria-label="Messages du chat" ref={listRef}>{messages.map(m => <div key={m.id} className={`msg msg-${m.author === 'Eve' ? 'eve' : 'user'}`}>
 			<p className="msg-meta"><strong>{m.author}</strong> <span className="muted num">{m.time}</span>{m.pending ? <span className="muted small"> · envoi…</span> : null}{m.failed ? <span className="muted small"> · échec d'envoi (non renvoyé automatiquement)</span> : null}</p><p>{m.text}</p></div>)}
 			{eveTyping && <p className="muted small" role="status">Eve écrit…</p>}
@@ -769,5 +778,6 @@ function Chat({ messages, setMessages, onClose, asideRef, detail, presence, eveT
 			<input id="chat-input" value={draft} onChange={e => { setDraft(e.target.value); if (isTauri()) eveClient.chatTyping().catch(() => { /* frappe non critique */ }); }} placeholder="Écrire à Eve…" autoComplete="off" />
 			<button type="submit" className="btn btn-accent" aria-label="Envoyer le message"><Send size={16} aria-hidden="true" /> Envoyer</button>
 		</form>
+		</>}
 	</aside>;
 }

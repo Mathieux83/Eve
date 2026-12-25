@@ -1968,3 +1968,119 @@ ul {
 	font-size: var(--h2-size);
 	text-transform: capitalize;
 }
+
+/* Chat Core shadow (étape 5) : onglets v5 prod / Core shadow + panneau. */
+.chat-tabs {
+	display: flex;
+	gap: 6px;
+	padding: 8px 16px 0;
+}
+.chat-tab {
+	flex: 1;
+	height: var(--btn-h);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-control);
+	background: var(--bg);
+	color: var(--text-muted);
+	cursor: pointer;
+	font: inherit;
+}
+.chat-tab.active {
+	color: var(--text);
+	border-color: var(--accent);
+	background: color-mix(in srgb, var(--accent) var(--badge-alpha), var(--surface));
+}
+.core-chat {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	min-height: 0;
+}
+.core-chat-banner {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 10px 16px;
+	border-bottom: 1px solid var(--border);
+}
+.core-chat-alert,
+.core-chat-notice {
+	margin: 8px 16px 0;
+	padding: 8px 10px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-control);
+	font-size: 13px;
+}
+.core-chat-list {
+	min-height: 0;
+}
+.core-chat-older {
+	align-self: center;
+}
+.core-chat-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 6px;
+}
+.core-chat-danger {
+	border-color: var(--error);
+	color: var(--error);
+}
+.core-chat-edit textarea,
+.core-chat-form textarea {
+	flex: 1;
+	background: var(--bg);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-control);
+	padding: 8px 12px;
+	color: var(--text);
+	font: inherit;
+	resize: vertical;
+}
+.core-chat-edit textarea {
+	width: 100%;
+	box-sizing: border-box;
+}
+.core-chat-attachment {
+	margin-top: 6px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	align-items: flex-start;
+}
+.core-chat-attachment img {
+	max-width: 100%;
+	border-radius: var(--radius-control);
+}
+.core-chat-attachment audio {
+	max-width: 100%;
+}
+.core-chat-attached {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 8px 12px 0;
+}
+.core-chat-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-control);
+	padding: 2px 6px;
+	font-size: 13px;
+}
+.core-chat-pending {
+	opacity: 0.75;
+}
+.core-chat-foot {
+	padding: 0 12px 8px;
+}
+.btn-small {
+	height: auto;
+	min-height: 28px;
+	padding: 2px 8px;
+	font-size: 13px;
+}

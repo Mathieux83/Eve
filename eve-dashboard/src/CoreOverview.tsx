@@ -29,6 +29,7 @@ import {
 	type VmSnapshot,
 } from "./lib/eve-core-monitor";
 import { publishCorePlansState } from "./lib/eve-core-plans";
+import { publishCoreChatState } from "./lib/eve-core-chat";
 import { eveClient, formatPickup, isTauri, type EveRunHistoryEntry } from "./lib/eve-client";
 import { requestNavTarget } from "./lib/nav-target";
 
@@ -59,6 +60,11 @@ function useCoreMonitor(): {
 	useEffect(() => {
 		publishCorePlansState(state.plans);
 	}, [state.plans]);
+	// Chat Core shadow (étape 5) : même connexion, état publié pour
+	// l'onglet Core shadow du panneau chat. Zéro polling, v5 inchangée.
+	useEffect(() => {
+		publishCoreChatState(state.chat);
+	}, [state.chat]);
 	// Horloge d'affichage de la fraîcheur uniquement (aucune requête réseau).
 	useEffect(() => {
 		const timer = window.setInterval(() => setNow(Date.now()), 5000);

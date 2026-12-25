@@ -467,3 +467,8 @@ du data_dir shadow, dédupliqués par id avant tout réimport éventuel.
 - **Scopes shadow à provisionner** (clients.json, sans rotation de jeton) :
   dashboard-pc `chat:read,chat:write`, agent-vm `chat:read,chat:write`,
   iphone `chat:read` seul.
+- **CORS API chat** : preflight `OPTIONS /api/v1/chat/*` sans auth et écho
+  `Access-Control-Allow-Origin` seulement pour une origine de l'allowlist
+  `EVE_CORE_ORIGINS` (WebView dashboard `http://tauri.localhost`) ; la
+  requête réelle reste Bearer + scopes. Sans lui, pagination et pièces
+  jointes fetchées depuis l'exe échouent en preflight.
