@@ -396,7 +396,7 @@ Superviseur PTY. Bloquée par étapes 1 et 7 si session bridge partagée.
 
 Superviseur Bascule. Bloquée par étapes 2 à 8 selon périmètre retenu.
 
-- Point 9.1 : service Windows moindre privilège, récupération, logs, pare-feu, ACL Tailscale, rotation secrets. PREPARE 25/12/2026 (Otto ID10) : install/uninstall NSSM moindre privilege testes verts hors admin (18/18), binaire release pret, rollback pret, EN ATTENTE clic UAC Mathieux, service absent, prod intacte.
+- Point 9.1 : service Windows moindre privilège, récupération, logs, pare-feu, ACL Tailscale, rotation secrets. PREPARE 25/12/2026 (Otto ID10) : install/uninstall NSSM moindre privilege testes verts hors admin (35/35 apres correction des 2 Must Standards Vera : aucune IP/chemin reel en dur, parametres lanceur obligatoires, propagation stricte + rollback verifie), binaire release pret, EN ATTENTE re-revue Vera puis clic UAC Mathieux, service absent, prod intacte.
 - Point 9.2 : coexistence observée durée convenue, métriques, incidents, rollback final testé.
 - Point 9.3 : retrait v5, relay, anciens ports et règles seulement sur go explicite, archivage sans suppression non prouvée.
 - Critère sortie : un backend, un port, une connexion frontend, aucun polling, aucun double executor, nettoyage prouvé.

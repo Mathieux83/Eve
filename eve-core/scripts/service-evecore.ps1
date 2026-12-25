@@ -11,7 +11,8 @@
 #
 # Codes sortie : 0 ok | 2 refus validation/go absent | 3 UAC requis
 # (session non elevee, aucun geste fait) | 4 preflight | 5 echec install
-# (rollback tente : regle pare-feu + service retires, donnees preservees).
+# (rollback verifie : regle + service retires, binaire restaure,
+# donnees preservees ; ROLLBACK INCOMPLET signale sinon).
 #
 # Install cree le service ARRETE, start=demand par defaut : aucun conflit
 # avec le shadow session utilisateur sur le port 2027, aucun demarrage au
@@ -41,7 +42,7 @@ param(
   [string]$RegistrySeed = '',
   [string]$PlansFiles = ''
 )
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 $ServiceName = 'EveCore'
 $RuleName = 'EveCore 2027 tailnet'
 $Account = 'NT SERVICE\EveCore'
@@ -81,10 +82,52 @@ function ConvertTo-AllowList([string]$Raw) {
   if ($out.Count -eq 0) { return $null }
   return ($out -join ',')
 }
+# Un seul ordre natif par etape (teste par AST) : un echec intermediaire
+# ne peut pas etre masque par un succes suivant. Erreur cmdlet = throw
+# via ErrorActionPreference Stop ; erreur native = LASTEXITCODE verifie.
 function Invoke-Step([string]$Label, [scriptblock]$Cmd) {
   ">> $Label"
+  $global:LASTEXITCODE = 0
   & $Cmd
   if ($LASTEXITCODE -ne 0) { throw "etape en echec ($LASTEXITCODE) : $Label" }
+}
+# Restauration binaire du rollback : backup restaure si present, sinon
+# binaire copie retire s'il etait absent avant l'install. Throw si echec.
+function Restore-BinaryBackup([string]$Bin, [string]$Backup, [bool]$WasPresent, [bool]$Copied) {
+  if ($Backup -and (Test-Path -LiteralPath $Backup)) {
+    Copy-Item -LiteralPath $Backup -Destination $Bin -Force -ErrorAction Stop
+    return "binaire precedent restaure depuis $Backup"
+  }
+  if ($Copied -and -not $WasPresent -and (Test-Path -LiteralPath $Bin)) {
+    Remove-Item -LiteralPath $Bin -Force -ErrorAction Stop
+    return "binaire copie retire (absent avant install) : $Bin"
+  }
+  return $null
+}
+# Rollback install : retire regle + service, restaure le binaire, puis
+# VERIFIE l'absence reelle de la regle et du service. Retourne la liste
+# des problemes (vide = rollback prouve). Donnees/logs preserves.
+function Invoke-InstallRollback([bool]$Created, [string]$Bin, [string]$Backup, [bool]$WasPresent, [bool]$Copied) {
+  $problems = @()
+  netsh advfirewall firewall delete rule name="$RuleName" | Out-Null
+  if (Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue) {
+    $problems += 'regle pare-feu toujours presente'
+  }
+  if ($Created) {
+    & $NssmPath remove $ServiceName confirm
+    if ($LASTEXITCODE -ne 0) { $problems += "nssm remove en echec ($LASTEXITCODE)" }
+    Start-Sleep -Seconds 1
+  }
+  if (Get-Service $ServiceName -ErrorAction SilentlyContinue) {
+    $problems += 'service EveCore toujours present'
+  }
+  try {
+    $msg = Restore-BinaryBackup -Bin $Bin -Backup $Backup -WasPresent $WasPresent -Copied $Copied
+    if ($msg) { Write-Host $msg }
+  } catch {
+    $problems += "restauration binaire en echec : $($_.Exception.Message)"
+  }
+  return $problems
 }
 
 $modes = @($Plan, $Check, $Install, $Uninstall | Where-Object { $_ }).Count
@@ -94,7 +137,7 @@ if ($modes -gt 1) { 'REFUS : un seul mode a la fois (-Plan/-Check/-Install/-Unin
 $allowNorm = $null
 if ($Install -or ($Plan -and ($TailnetIp -or $Allow))) {
   if (-not (Test-TailnetIp $TailnetIp)) {
-    "REFUS : -TailnetIp '$TailnetIp' invalide (IP tailnet 100.64.0.0/10 requise, jamais LAN/public)."
+    "REFUS : -TailnetIp '$TailnetIp' invalide (IP tailnet requise, plage CGNAT second octet 64-127, jamais LAN/public)."
     exit 2
   }
   $allowNorm = ConvertTo-AllowList $Allow
@@ -174,7 +217,11 @@ if ($Uninstall) {
     }
   }
   netsh advfirewall firewall delete rule name="$RuleName" | Out-Null
-  'regle pare-feu retiree (ou deja absente)'
+  if (Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue) {
+    'ECHEC : regle pare-feu EveCore toujours presente apres retrait.'
+    exit 5
+  }
+  'regle pare-feu retiree (verifiee absente)'
   if ($svc) {
     if (Test-Path -LiteralPath $NssmPath) { & $NssmPath remove $ServiceName confirm }
     else { sc.exe delete $ServiceName }
@@ -259,18 +306,21 @@ if ($StartNow) {
 }
 
 $created = $false
+$backupPath = ''
+$binCopied = $false
 try {
   if ($srcOk -and ($SourceBin -ne $BinPath)) {
     if ($binOk) {
-      $bak = "$BinPath.bak-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
-      Copy-Item -LiteralPath $BinPath -Destination $bak
-      "backup binaire precedent : $bak"
+      $backupPath = "$BinPath.bak-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
+      Copy-Item -LiteralPath $BinPath -Destination $backupPath -ErrorAction Stop
+      "backup binaire precedent : $backupPath"
     }
-    Copy-Item -LiteralPath $SourceBin -Destination $BinPath -Force
+    Copy-Item -LiteralPath $SourceBin -Destination $BinPath -Force -ErrorAction Stop
+    $binCopied = $true
     "binaire copie : $SourceBin -> $BinPath"
   }
   "binaire sha256=" + (Get-FileHash -LiteralPath $BinPath -Algorithm SHA256).Hash
-  New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+  New-Item -ItemType Directory -Force -Path $LogDir -ErrorAction Stop | Out-Null
 
   Invoke-Step 'nssm install' { & $NssmPath install $ServiceName $BinPath }
   $created = $true
@@ -282,16 +332,12 @@ try {
   Invoke-Step 'nssm AppDirectory' { & $NssmPath set $ServiceName AppDirectory $DataDir }
   Invoke-Step 'nssm AppStdout' { & $NssmPath set $ServiceName AppStdout "$LogDir\evecore-out.log" }
   Invoke-Step 'nssm AppStderr' { & $NssmPath set $ServiceName AppStderr "$LogDir\evecore-err.log" }
-  Invoke-Step 'nssm rotation logs' {
-    & $NssmPath set $ServiceName AppRotateFiles 1
-    & $NssmPath set $ServiceName AppRotateOnline 1
-    & $NssmPath set $ServiceName AppRotateBytes 10485760
-    & $NssmPath set $ServiceName AppRotateSeconds 86400
-  }
-  Invoke-Step 'nssm restart/throttle' {
-    & $NssmPath set $ServiceName AppRestartDelay 5000
-    & $NssmPath set $ServiceName AppThrottle 10000
-  }
+  Invoke-Step 'nssm AppRotateFiles' { & $NssmPath set $ServiceName AppRotateFiles 1 }
+  Invoke-Step 'nssm AppRotateOnline' { & $NssmPath set $ServiceName AppRotateOnline 1 }
+  Invoke-Step 'nssm AppRotateBytes' { & $NssmPath set $ServiceName AppRotateBytes 10485760 }
+  Invoke-Step 'nssm AppRotateSeconds' { & $NssmPath set $ServiceName AppRotateSeconds 86400 }
+  Invoke-Step 'nssm AppRestartDelay' { & $NssmPath set $ServiceName AppRestartDelay 5000 }
+  Invoke-Step 'nssm AppThrottle' { & $NssmPath set $ServiceName AppThrottle 10000 }
   $envExtra = @(
     "EVE_CORE_BIND=127.0.0.1,$TailnetIp",
     "EVE_CORE_PORT=$Port",
@@ -316,15 +362,21 @@ try {
   $binDir = Split-Path -Parent $BinPath
   Invoke-Step 'ACL dossier binaires RX' { icacls $binDir /grant "$Account`:(OI)(CI)RX" }
   netsh advfirewall firewall delete rule name="$RuleName" | Out-Null
+  if (Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue) {
+    throw 'ancienne regle pare-feu toujours presente apres delete'
+  }
   Invoke-Step 'regle pare-feu' {
     netsh advfirewall firewall add rule name="$RuleName" dir=in action=allow program="$BinPath" protocol=TCP localport=$Port remoteip=$allowNorm profile=any enable=yes
   }
 } catch {
   "ECHEC install : $($_.Exception.Message)"
-  if ($created) {
-    'Rollback automatique : retrait regle pare-feu + service, donnees preservees.'
-    netsh advfirewall firewall delete rule name="$RuleName" | Out-Null
-    & $NssmPath remove $ServiceName confirm
+  'Rollback automatique verifie : regle + service retires, binaire restaure, donnees preservees.'
+  $problems = @(Invoke-InstallRollback -Created $created -Bin $BinPath -Backup $backupPath -WasPresent $binOk -Copied $binCopied)
+  if ($problems.Count -gt 0) {
+    "ROLLBACK INCOMPLET : $($problems -join ' ; ')"
+    'Geste manuel eleve : service-evecore.ps1 -Uninstall -ConfirmGoMathieux puis -Check.'
+  } else {
+    'Rollback verifie : service et regle absents.'
   }
   exit 5
 }
@@ -336,8 +388,14 @@ Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue |
   Select-Object DisplayName, Enabled, Direction, Action | Format-List
 icacls $DataDir
 if ($StartNow) {
-  Invoke-Step 'sc start' { sc.exe start $ServiceName }
-  'Service demarre (-StartNow) : porte sante a prouver separement.'
+  try {
+    Invoke-Step 'sc start' { sc.exe start $ServiceName }
+    'Service demarre (-StartNow) : porte sante a prouver separement.'
+  } catch {
+    "ECHEC demarrage : $($_.Exception.Message)"
+    'Service cree mais non demarre, aucun rollback auto : relire -Check, demarrer en eleve ou -Uninstall.'
+    exit 5
+  }
 } else {
   "OK install : service EveCore cree ARRETE (start=$StartType), pare-feu /32 + ACL poses."
   'Demarrage/bascule = etape 9.2, go separe (shadow 2027 a arreter, TLS/clients a brancher).'

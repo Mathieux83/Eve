@@ -102,14 +102,15 @@ sur bind tailnet, journal corrompu, v5 instable, secret à rotater non planifié
 
 ## Preparation UAC point 9.1 (25/12/2026, Otto ID10)
 
-Statut : **tout est pret jusqu'au clic UAC de Mathieux, rien installe.**
+Statut : **pret jusqu'au clic UAC de Mathieux, apres re-revue
+Standards Vera (2 Must corriges le 25/12/2026), rien installe.**
 Service EveCore absent, regle pare-feu absente, prod v5 et shadow
 intacts (verifie par `-Check` lecture seule).
 
 - `scripts/service-evecore.ps1` : `-Plan`/`-Check` lecture seule ;
   `-Install`/`-Uninstall` exigent `-ConfirmGoMathieux` (sinon exit 2)
   ET session elevee (sinon exit 3 UAC, aucun geste). Validation avant
-  tout geste : IP tailnet 100.64.0.0/10, allow pairs /32 seulement,
+  tout geste : IP tailnet (plage CGNAT, second octet 64-127), allow pairs /32,
   port prod v5 8765-8768 refuse, TLS cert/key ensemble.
 - Mecanisme NSSM (eve-core.exe sans dispatcher SCM), modele prod
   EveChatServer : `C:\Program Files\Eve\nssm.exe` v2.24, 331264 octets,
@@ -125,8 +126,13 @@ intacts (verifie par `-Check` lecture seule).
   rotation 10 Mio/24 h ; ACL donnees heritage coupe (EveCore M,
   SYSTEM/Administrators F, aucun Users/Everyone) ; pare-feu programme
   exact TCP 2027 remoteip /32.
-- Echec install = rollback automatique (regle + service retires,
-  donnees preservees, exit 5). Rollback manuel :
+- Propagation stricte : `ErrorActionPreference Stop`, un seul ordre
+  natif par etape (aucun echec masque par un succes suivant),
+  Copy/New-Item en `-ErrorAction Stop`.
+- Echec install = rollback automatique verifie (regle + service
+  retires et verifies absents, binaire precedent restaure ou copie
+  retiree, donnees preservees, exit 5 ; `ROLLBACK INCOMPLET` signale
+  sinon). Rollback manuel :
   `service-evecore.ps1 -Uninstall -ConfirmGoMathieux` en session
   elevee (idempotent, donnees/logs/binaire preserves).
 - Binaire pret : `worktrees\etape9-service-otto\eve-core\target\release\eve-core.exe`
@@ -134,16 +140,21 @@ intacts (verifie par `-Check` lecture seule).
   729F0B848F993094E2CE684D78571CD2EFCED9DA620DF82BEC0A248B2DF768DA,
   `--help` exit 0). L'install le copie vers
   `C:\Program Files\Eve\eve-core.exe` (backup date si existant).
-- Tests hors admin : `scripts/test-service-evecore.ps1` 18/18 OK
+- Tests hors admin : `scripts/test-service-evecore.ps1` 35/35 OK
   (plan NSSM/compte/recovery/rotation/pare-feu /32/ACL, refus go,
   refus allow /10 et bind LAN, refus UAC exit 3 install/uninstall,
-  aucun service cree, check lecture seule).
-- Geste Mathieux (une seule invite UAC) : lancer
-  `scripts\lancer-install-evecore-uac.ps1` (ou Eve le lance visible),
-  cliquer **Oui** sur l'invite UAC Windows PowerShell, attendre
-  30 a 60 s, relire le code sortie (0 = OK) puis `-Check`.
-  Allow prepare : PC 100.108.146.3 + VM 100.81.239.8 ; ajouter l'IP
-  tailnet iPhone a `-Allow` avant lancement si voulu des l'install.
+  aucun service cree, check lecture seule, aucune IP/chemin reel en
+  dur, lanceur parametres obligatoires + refus avant UAC,
+  Invoke-Step un seul ordre + propagation, rollback binaire en temp).
+- Geste Mathieux (une seule invite UAC) : Eve lance visible
+  `scripts\lancer-install-evecore-uac.ps1 -TailnetIp <IP tailnet PC> -Allow <IP tailnet PC>,<IP tailnet VM>`
+  (parametres obligatoires, valeurs reelles fournies au lancement
+  depuis la config locale, jamais commitees ; `-SourceBin` optionnel,
+  defaut relatif `..\target\release\eve-core.exe` ; validation avant
+  invite, un parametre invalide refuse sans UAC), Mathieux clique
+  **Oui** sur l'invite UAC Windows PowerShell, attendre 30 a 60 s,
+  relire le code sortie (0 = OK) puis `-Check`. Ajouter l'IP tailnet
+  iPhone a `-Allow` avant lancement si voulu des l'install.
 - Apres install : service arrete, demarrage/bascule = etape 9.2
   (arret shadow 2027, TLS/clients/seed/plans a brancher par chemin,
   porte sante), go separe. Rotation secrets toujours courte liste.
