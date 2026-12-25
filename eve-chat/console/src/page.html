@@ -42,14 +42,18 @@
 </div>
 
 <script>
-const token = new URLSearchParams(location.search).get('token') || '';
+// Token via fragment (#token=...) : jamais envoyé au serveur ni en
+// query string. Retiré de la barre d'adresse dès lecture, gardé en
+// mémoire seulement (recharger = rouvrir le lien avec fragment).
+const token = new URLSearchParams(location.hash.slice(1)).get('token') || '';
+if (location.hash) history.replaceState(null, '', location.pathname);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hhmm = ts => { const d = new Date(ts); return isNaN(d) ? '--:--' : d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}); };
 const elapsed = ts => { const s = Math.max(0,(Date.now()-new Date(ts))/1000); return s<90 ? Math.round(s)+' s' : Math.round(s/60)+' min'; };
 
 async function refresh(){
   try {
-    const r = await fetch('/api/status?token='+encodeURIComponent(token));
+    const r = await fetch('/api/status', {headers: {'Authorization': 'Bearer ' + token}});
     if(!r.ok) throw new Error(r.status);
     const s = await r.json();
     const p = document.getElementById('presence');

@@ -21,7 +21,7 @@ Une page web unique, servie depuis son PC sur le tailnet (port 8766), auto-rafra
 ## Implementation Decisions
 
 - New `console` crate in the existing workspace, binary `eve-console`, reusing tokio/serde/serde_json/chrono already present. HTTP/1.1 hand-rolled minimal (GET only, two routes) — no new web-framework dependency, justified by the tiny surface (one page + one JSON endpoint) and the "no heavy dependencies" constraint.
-- Binds `EVE_CONSOLE_BIND`, default at the time the PC tailnet IP (`<ip-tailnet-pc>:8766`, tailnet only; current default is `127.0.0.1:8766`, tailnet bind is explicit). Same token as the chat, passed as `?token=`, 403 otherwise.
+- Binds `EVE_CONSOLE_BIND`, default at the time the PC tailnet IP (`<ip-tailnet-pc>:8766`, tailnet only; current default is `127.0.0.1:8766`, tailnet bind is explicit). Same token as the chat: page opened with `#token=<token>` fragment (never sent to the server), `/api/status` requires `Authorization: Bearer <token>` header (constant-time compare), 403 otherwise; query-string tokens are refused.
 - `GET /` serves an embedded single-page HTML (inline CSS/JS, no external assets) that polls `GET /api/status` every 3 s.
 - `GET /api/status` aggregates three local sources: `status.json` (Eve snapshot), `commands.jsonl` + `results/` (last 10 Eve Run commands), `chat.jsonl` (last 15 messages). Snapshot older than 15 s is flagged stale.
 - Status channel (ADR 0001): bridge daemon publishes a `status` envelope every ~5 s over its existing WebSocket; eve-chat-server persists it atomically to `status.json`. The snapshot wraps an Eve-maintained source file (agent runs + tasks) with bridge facts (generated_at, inbox last message time).
