@@ -21,6 +21,7 @@ import { eveClient, isTauri, mapChatMessage } from "./lib/eve-client";
 import type { ChatEvent } from "./lib/eve-client";
 import { Overview } from "./sections/Overview";
 import { forgetIphoneToken, IPHONE_UNAUTHORIZED_EVENT, isIphoneMode, normalizeIphoneTokenInput, storeIphoneToken, storedIphoneToken } from "./lib/iphone-mode";
+import { installVisualViewportSync } from "./lib/visual-viewport";
 import { SidebarStatus } from "./CoreOverview";
 import {
 	blockedCoreAgents,
@@ -143,6 +144,12 @@ export default function App() {
 		};
 		window.addEventListener(IPHONE_UNAUTHORIZED_EVENT, onUnauthorized);
 		return () => window.removeEventListener(IPHONE_UNAUTHORIZED_EVENT, onUnauthorized);
+	}, [iphone]);
+	// Clavier iOS : app bornee au visual viewport, jamais 100dvh seul
+	// (layout viewport inchange clavier ouvert, voir visual-viewport.ts).
+	useEffect(() => {
+		if (!iphone) return;
+		return installVisualViewportSync(window, document.documentElement);
 	}, [iphone]);
 	const visibleSections = iphone ? sections : sections.filter((s) => s.id !== "chat");
 	const [theme, setTheme] = useState<Theme>(initialTheme);

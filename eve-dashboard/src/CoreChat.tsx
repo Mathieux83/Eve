@@ -201,6 +201,23 @@ export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 		stickToBottom.current = true;
 	}, [pending.length]);
 
+	// Clavier iOS : le visual viewport retrecit, la liste aussi ; si colle
+	// en bas, les derniers messages restent visibles sur le composer.
+	useEffect(() => {
+		if (!iphone) return;
+		const vv = window.visualViewport;
+		if (!vv) return;
+		const onResize = () => {
+			if (!stickToBottom.current) return;
+			requestAnimationFrame(() => {
+				const el = listRef.current;
+				if (el) el.scrollTo({ top: el.scrollHeight });
+			});
+		};
+		vv.addEventListener("resize", onResize);
+		return () => vv.removeEventListener("resize", onResize);
+	}, [iphone]);
+
 	const sendTyping = (typing: boolean) => {
 		sendCoreChatCommand("chat.typing", { channel: "main", typing }, newChatId("chatcmd"));
 	};
@@ -324,11 +341,13 @@ export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 			<div className="core-chat-banner" role="status">
 				<strong>{iphone ? "Chat Eve" : "Core shadow"}</strong>
 				<span className="muted small">
-					{statusLabel} · {iphone ? "envoi, édition et suppression de tes messages" : "v5 prod inchangée (autre onglet), bascule étape 9"} ·{" "}
+					{iphone ? `${statusLabel} · Eve ${eveOnline ? "en ligne" : "hors ligne"} · ${state.counts.total} messages` : <>
+					{statusLabel} · v5 prod inchangée (autre onglet), bascule étape 9 ·{" "}
 					{state.counts.total} messages ({state.counts.imported} importés v5,{" "}
 					{state.counts.core_shadow} shadow, {state.counts.deleted} supprimés) ·{" "}
 					Eve {eveOnline ? "en ligne" : "hors ligne"}
 					{lastMessage && state.reads["agent-vm"] === lastMessage.id ? " · Eve a lu jusqu'au dernier message" : ""}
+					</>}
 				</span>
 			</div>
 			{!state.connected && (
