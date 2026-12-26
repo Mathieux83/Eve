@@ -5,7 +5,6 @@ import { Toggle } from "../components";
 import { ToneBadge } from "../components";
 import { CorePanel } from "../CorePanel";
 import { useCoreMonitor } from "../CoreOverview";
-import { isTauri } from "../lib/eve-client";
 import {
 	getCoreRegistryCards,
 	registrySkills,
@@ -20,7 +19,7 @@ import { match } from "./shared";
  * Réglages interface | Réglages, puis Skills | Outils.
  * Skills = union réelle du registre Core ; Outils = versions mesurées
  * publiées par l'agent VM dans le snapshot monitor. Aucune valeur
- * template, aucun doublon : la colonne lecture montre l'état réel,
+ * fictive, aucun doublon : la colonne lecture montre l'état réel,
  * la colonne Réglages le modifie.
  */
 export function PanelSection({
@@ -59,16 +58,20 @@ export function PanelSection({
 		!shownEntries.length && !shownSkills.length && !shownTools.length;
 	return (
 		<div className='stack'>
-			<p className='alert alert-info'>
-				{isTauri()
-					? "Panneau Eve branché Eve Core shadow : les 7 fichiers de configuration ci-dessous sont réels (agent VM, diff + confirmation avant écriture, write-queue v5 fallback conservée). Skills = registre Core, outils = versions mesurées par l'agent VM."
-					: "Template navigateur : le panneau Core shadow ci-dessous tente la connexion réelle ; skills et outils viennent de Core quand il répond, rien n'est inventé sinon."}
-			</p>
+			{!readOnly && (
+				<p className='alert alert-info'>
+					Panneau Eve branché à Eve Core : les 7 fichiers de configuration
+					ci-dessous sont réels (agent VM, diff + confirmation avant
+					écriture, write-queue v5 en secours conservée). Skills = registre
+					Core, outils = versions mesurées par l'agent VM.
+				</p>
+			)}
 			{readOnly ? (
 				<p className='alert' role='alert'>
-					Panneau Eve refuse sur iPhone (scopes lecture Dashboard uniquement) :
-					aucun canal panel demande, aucune requete envoyee, aucune donnee affichee.
-					Les reglages ci-dessous restent locaux a cet appareil.
+					Panneau Eve refusé sur iPhone : accès en lecture seule au
+					Dashboard, aucun canal Panneau n'est demandé à Eve Core et
+					aucune donnée de configuration n'est affichée ici. Les
+					réglages ci-dessous restent locaux à cet appareil.
 				</p>
 			) : (
 				<CorePanel query={query} toast={toast} readOnly={readOnly} />

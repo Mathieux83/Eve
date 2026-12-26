@@ -114,11 +114,14 @@ impl AppState {
         let chat_v5_meta = import_chat_v5(&mut chat, &v5_paths.chat);
         // Eve Run shadow étape 7 : file dédiée sous data_dir, jamais la
         // file prod v5 ; projection `run` relue (reprise sans doublon).
-        let run = RunExecutor::new(
+        let mut run = RunExecutor::new(
             cfg.data_dir.join("run-shadow"),
             crate::run_executor::lanes_from_env(),
             hub.store().clone(),
         );
+        // Pont lecture seule file Eve Run v5 : commandes agents en
+        // direct sur le canal run (push), executor v5 inchange.
+        run.set_v5_commands_path(v5_paths.commands.clone());
         let plan_sources = crate::plans_source::PlanSourceFiles::new(
             cfg.plans_files.clone(),
             cfg.data_dir.join("plans-source-writes.jsonl"),

@@ -1,12 +1,12 @@
 /**
- * Section Panneau Eve branchée Eve Core shadow (étape 6, UI Jade).
+ * Section Panneau Eve branchée à Eve Core (étape 6, UI Jade).
  * Liste/lecture/écriture des 7 fichiers de configuration via l'API Core
  * (agent VM exécutant), canal WSS panel pour snapshot/événements.
  * Garde-fous UI : diff montré avant toute écriture, confirmation
  * explicite séparée, CAS base_sha256 (conflit 409 = recharge + diff,
  * brouillon jamais perdu en silence), backup .bak + journal retournés,
  * état offline honnête, write-queue v5 fallback étiquetée conservée.
- * Shadow uniquement : la prod v5 n'est ni remplacée ni fermée.
+ * Eve Core est en production depuis le 26/12/2026 ; v5 reste en secours.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Panel, ToneBadge } from "./components";
@@ -187,10 +187,10 @@ export function CorePanel({ query, toast, readOnly = false }: { query: string; t
 			ownWriteShaRef.current = result.new_sha256;
 			setLastWrite(result);
 			commandIdRef.current = null;
-			toast(`Panneau shadow : ${loaded.file_name} écrit, backup ${result.backup_name ?? "aucun"}.`);
+			toast(`Panneau Eve : ${loaded.file_name} écrit, backup ${result.backup_name ?? "aucun"}.`);
 			await openFile(loaded.path_key);
 			await refreshList();
-			setNotice(`Écriture shadow confirmée par l'agent VM. Backup : ${result.backup_name ?? "aucun (fichier créé)"} · Journal : eve-file-writes.jsonl · Nouveau sha : ${shortSha(result.new_sha256)} · ${formatPanelBytes(result.size)}${result.replayed ? " · rejoué (idempotence, aucune réécriture)" : ""}.`);
+			setNotice(`Écriture confirmée par l'agent VM. Backup : ${result.backup_name ?? "aucun (fichier créé)"} · Journal : eve-file-writes.jsonl · Nouveau sha : ${shortSha(result.new_sha256)} · ${formatPanelBytes(result.size)}${result.replayed ? " · rejoué (idempotence, aucune réécriture)" : ""}.`);
 		} catch (e) {
 			if (e instanceof PanelApiError && e.status === 409) {
 				// Conflit CAS : rien n'a été écrit. Recharge + diff, brouillon gardé.
@@ -222,7 +222,7 @@ export function CorePanel({ query, toast, readOnly = false }: { query: string; t
 	return (
 		<div className='stack' data-testid='core-panel'>
 			<Panel
-				title='Panneau Eve — fichiers de configuration (Core shadow)'
+				title='Panneau Eve — fichiers de configuration'
 				action={(
 					<button type='button' className='btn panel-action' data-testid='core-panel-refresh'
 						onClick={() => void refreshList()} disabled={listLoading}>
@@ -231,7 +231,7 @@ export function CorePanel({ query, toast, readOnly = false }: { query: string; t
 				)}
 			>
 				<div className='core-panel-badges'>
-					<ToneBadge tone='info'>Core shadow — pas la prod v5</ToneBadge>
+					<ToneBadge tone='info'>Eve Core (production)</ToneBadge>
 					<span data-testid='core-panel-agent'><ToneBadge tone={agentBadge.tone}>{agentBadge.label}</ToneBadge></span>
 					<ToneBadge tone={panel.connected ? "success" : "error"}>
 						{panel.connected ? "Core connecté (WSS panel)" : "Core déconnecté"}
@@ -239,15 +239,15 @@ export function CorePanel({ query, toast, readOnly = false }: { query: string; t
 					<ToneBadge tone='warning'>write-queue v5 : fallback conservé</ToneBadge>
 				</div>
 				<p className='muted small'>
-					7 fichiers exacts de l'allowlist, lus/écrits par l'agent VM via Eve Core shadow.
+					7 fichiers exacts de l'allowlist, lus/écrits par l'agent VM via Eve Core.
 					Écriture seulement après diff montré + confirmation, CAS sur le sha lu,
 					backup .bak daté et journal eve-file-writes.jsonl côté VM, UTF-8 explicite.
 					Le retrait de la write-queue v5 attend une preuve complète et le go de Mathieux.
 				</p>
 				{panel.subscribed === false && (
 					<p className='alert' role='alert'>
-						Canal panel non accorde par Eve Core (scopes de cet appareil) : lecture panneau indisponible, aucune donnee inventee.
-						{panel.lastError ? ` (${panel.lastError})` : ""}. Provisionnement shadow requis, aucune donnée inventée.
+						Canal panel non accordé par Eve Core (scopes de cet appareil) : lecture panneau indisponible, aucune donnée inventée.
+						{panel.lastError ? ` (${panel.lastError})` : ""}. Vérifie les scopes de cet appareil, aucune donnée inventée.
 					</p>
 				)}
 				{offline && panel.subscribed !== false && (
@@ -301,7 +301,7 @@ export function CorePanel({ query, toast, readOnly = false }: { query: string; t
 			)}
 			{lastWrite && (
 				<p className='muted small' data-testid='core-panel-result'>
-					Dernière écriture shadow : {lastWrite.path_key} · backup {lastWrite.backup_name ?? "aucun"}
+					Dernière écriture : {lastWrite.path_key} · backup {lastWrite.backup_name ?? "aucun"}
 					{" "}· journal eve-file-writes.jsonl · sha {shortSha(lastWrite.base_sha256)} → {shortSha(lastWrite.new_sha256)}
 					{" "}· {formatPanelBytes(lastWrite.size)}{lastWrite.replayed ? " · rejouée sans réécriture" : ""}
 				</p>
@@ -390,7 +390,7 @@ export function CorePanel({ query, toast, readOnly = false }: { query: string; t
 							{phase === "diff" && (
 								<>
 									<p className='muted small'>
-										Confirmation séparée : l'écriture part en shadow via l'agent VM,
+										Confirmation séparée : l'écriture part via l'agent VM,
 										backup .bak daté avant écriture, journal eve-file-writes.jsonl,
 										refus 409 si le fichier a changé depuis la lecture (base sha {shortSha(diffBase?.sha256 ?? null)}).
 									</p>
@@ -400,7 +400,7 @@ export function CorePanel({ query, toast, readOnly = false }: { query: string; t
 										</button>
 										<button type='button' className='btn btn-accent' data-testid='core-panel-confirm'
 											onClick={() => void confirmWrite()} disabled={readOnly || busy || offline}>
-											{busy ? "Écriture…" : "Confirmer l'écriture (shadow)"}
+											{busy ? "Écriture…" : "Confirmer l'écriture"}
 										</button>
 									</div>
 									{offline && <p className='muted small'>Écriture désactivée hors ligne : reconnecte Core / l'agent VM puis reconfirme.</p>}

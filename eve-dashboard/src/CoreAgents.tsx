@@ -20,12 +20,22 @@ import {
 	filterCoreAgents,
 	initialCoreAgentsState,
 	searchCoreAgents,
+	visibleAgentCards,
 	type CoreAgentCard,
 	type CoreAgentFilters,
+	type CoreJournalEntry,
 	type CoreAgentsState,
 	type CoreRegistryGroup,
 	type CoreRegistrySubgroup,
 } from "./lib/eve-core-agents";
+import {
+	agentRunCommands,
+	getCoreRunState,
+	runStatusLabel,
+	subscribeCoreRun,
+	type CoreRun,
+	type CoreRunState,
+} from "./lib/eve-core-run";
 
 /**
  * Configuration Core provisionnée par Rust (`core_config`, fichier
@@ -70,13 +80,39 @@ function startedLabel(card: CoreAgentCard): string {
 	});
 }
 
+function fmtRunTime(iso: string | null): string {
+	if (!iso) return "-";
+	const date = new Date(iso);
+	return Number.isNaN(date.getTime())
+		? iso
+		: date.toLocaleString("fr-FR", {
+				timeZone: "Europe/Paris",
+				day: "2-digit",
+				month: "2-digit",
+				hour: "2-digit",
+				minute: "2-digit",
+			});
+}
+
+type CardExtras = {
+	journalOpen: boolean;
+	journalEntries: CoreJournalEntry[];
+	commands: CoreRun[];
+};
+
 /** Carte complète §6.3, rendue à l'identique en Liste et en Pyramide. */
 export function CoreAgentCardView({
 	card,
 	onJournal,
+	journalOpen = false,
+	journalEntries = [],
+	commands = [],
 }: {
 	card: CoreAgentCard;
 	onJournal?: (card: CoreAgentCard) => void;
+	journalOpen?: boolean;
+	journalEntries?: CoreJournalEntry[];
+	commands?: CoreRun[];
 }) {
 	const official = card.progress_official_pct;
 	return (
@@ -139,9 +175,10 @@ export function CoreAgentCardView({
 						type='button'
 						className='btn btn-ghost'
 						onClick={() => onJournal(card)}
-						aria-label={`Voir le journal Core de ${card.name} (ID ${card.agent_id})`}
+						aria-expanded={journalOpen}
+					aria-label={`${journalOpen ? "Fermer" : "Voir"} le journal Core de ${card.name} (ID ${card.agent_id})`}
 					>
-						Voir le journal
+						{journalOpen ? "Fermer le journal" : "Voir le journal"}
 					</button>
 				</span>
 			)}
@@ -151,11 +188,55 @@ export function CoreAgentCardView({
 					{card.sub_workers.map((w) => `${w.name} (${w.status})`).join(", ")}
 				</span>
 			)}
+
+			<span className='agent-commands-wrap'>
+				<span className='muted small'>
+					<strong>Commandes Eve Run ({commands.length})</strong> · voie {card.name}, flux Core en direct
+				</span>
+				{commands.length ? (
+					<span className='agent-commands' role='list' aria-label={`Commandes Eve Run de ${card.name}`}>
+						{commands.map((run) => (
+							<span key={run.id} role='listitem' className='agent-command-row'>
+								<span className='mono ellipsis' title={run.cmd_redacted}>{run.cmd_redacted}</span>
+								<span className='muted small num'>
+									{runStatusLabel(run.status)} · {fmtRunTime(run.submitted_at)}
+									{run.exit_code !== null ? ` · code ${run.exit_code}` : ""}
+								</span>
+							</span>
+						))}
+					</span>
+				) : (
+					<span className='muted small'>
+						Aucune commande Eve Run liée à cet agent (voie = nom de l'agent).
+					</span>
+				)}
+			</span>
+			{journalOpen && (
+				<span className='agent-journal-wrap' role='region' aria-label={`Journal Core de ${card.name}`}>
+					<span className='muted small'>
+						<strong>Journal de {card.name} (ID {card.agent_id})</strong>
+					</span>
+					{journalEntries.length ? (
+						<span className='agent-journal'>
+							{journalEntries.map((entry, i) => (
+								<span key={`${entry.ts}-${i}`} className='agent-journal-row'>
+									<span className='muted num nowrap'>{fmtRunTime(entry.ts)}</span>
+									<span>{entry.text}</span>
+								</span>
+							))}
+						</span>
+					) : (
+						<span className='muted small'>
+							Aucune entrée de journal Core pour cet agent pour l'instant.
+						</span>
+					)}
+				</span>
+			)}
 		</span>
 	);
 }
 
-function RegistryCardRow({ card, highlight, onJournal }: { card: CoreAgentCard; highlight: string | null; onJournal: (c: CoreAgentCard) => void }) {
+function RegistryCardRow({ card, highlight, onJournal, cardExtras }: { card: CoreAgentCard; highlight: string | null; onJournal: (c: CoreAgentCard) => void; cardExtras: (c: CoreAgentCard) => CardExtras }) {
 	return (
 		<li className='pyramid-node'>
 			<div
@@ -166,7 +247,7 @@ function RegistryCardRow({ card, highlight, onJournal }: { card: CoreAgentCard; 
 				tabIndex={-1}
 			>
 				<span className='pyramid-toggle-spacer' aria-hidden='true' />
-				<CoreAgentCardView card={card} onJournal={onJournal} />
+				<CoreAgentCardView card={card} onJournal={onJournal} {...cardExtras(card)} />
 			</div>
 		</li>
 	);
@@ -179,6 +260,7 @@ function RegistrySubgroupView({
 	highlight,
 	forceOpen,
 	onJournal,
+	cardExtras,
 }: {
 	subgroup: CoreRegistrySubgroup;
 	collapsed: Set<string>;
@@ -186,6 +268,7 @@ function RegistrySubgroupView({
 	highlight: string | null;
 	forceOpen: boolean;
 	onJournal: (c: CoreAgentCard) => void;
+	cardExtras: (c: CoreAgentCard) => CardExtras;
 }) {
 	const open = forceOpen || !collapsed.has(subgroup.key);
 	return (
@@ -213,7 +296,7 @@ function RegistrySubgroupView({
 			{open && (
 				<ul className='pyramid-children' id={`core-sub-${subgroup.key.replace(/[^a-z0-9]+/gi, "-")}`}>
 					{subgroup.cards.map((card) => (
-						<RegistryCardRow key={card.agent_id} card={card} highlight={highlight} onJournal={onJournal} />
+						<RegistryCardRow key={card.agent_id} card={card} highlight={highlight} onJournal={onJournal} cardExtras={cardExtras} />
 					))}
 				</ul>
 			)}
@@ -228,6 +311,7 @@ function RegistryGroupView({
 	highlight,
 	forceOpen,
 	onJournal,
+	cardExtras,
 }: {
 	group: CoreRegistryGroup;
 	collapsed: Set<string>;
@@ -235,6 +319,7 @@ function RegistryGroupView({
 	highlight: string | null;
 	forceOpen: boolean;
 	onJournal: (c: CoreAgentCard) => void;
+	cardExtras: (c: CoreAgentCard) => CardExtras;
 }) {
 	const open = forceOpen || !collapsed.has(group.key);
 	return (
@@ -270,6 +355,7 @@ function RegistryGroupView({
 							highlight={highlight}
 							forceOpen={forceOpen}
 							onJournal={onJournal}
+							cardExtras={cardExtras}
 						/>
 					))}
 				</ul>
@@ -290,7 +376,10 @@ export function CoreAgents({
 	const [highlight, setHighlight] = useState<string | null>(null);
 	const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 	const [navTick, setNavTick] = useState(0);
-	const [journalCard, setJournalCard] = useState<CoreAgentCard | null>(null);
+	const [journalOpenId, setJournalOpenId] = useState<number | null>(null);
+	const [showInactive, setShowInactive] = useState(false);
+	const [runState, setRunState] = useState<CoreRunState>(() => getCoreRunState());
+	useEffect(() => subscribeCoreRun(setRunState), []);
 	const [filters, setFilters] = useState<CoreAgentFilters>({});
 	useEffect(() => subscribeNavTarget(() => setNavTick((n) => n + 1)), []);
 	const { config, configError } = useCoreConfig();
@@ -318,13 +407,26 @@ export function CoreAgents({
 	// Même source push pour Liste et Pyramide, filtres 3bis.6 inclus.
 	const matched = useMemo(
 		() => filterCoreAgents(
-			searching ? searchCoreAgents(state.cards, query) : state.cards.filter((c) => !c.archived),
+			visibleAgentCards(
+				searching ? searchCoreAgents(state.cards, query) : state.cards,
+				showInactive,
+			),
 			filters,
 		),
-		[state.cards, query, searching, filters],
+		[state.cards, query, searching, filters, showInactive],
 	);
 	const groups = useMemo(() => buildCoreRegistryPyramid(matched), [matched]);
-	const listCards = searching || filtering ? matched : state.cards;
+	const listCards = matched;
+	const inactiveCount = state.cards.filter((c) => !c.archived && c.status === "idle").length;
+	const toggleJournal = (card: CoreAgentCard) =>
+		setJournalOpenId((prev) => (prev === card.agent_id ? null : card.agent_id));
+	const cardExtras = (card: CoreAgentCard): CardExtras => ({
+		journalOpen: journalOpenId === card.agent_id,
+		journalEntries: journalOpenId === card.agent_id
+			? agentJournal(card.agent_id, state.assignments, state.memory)
+			: [],
+		commands: agentRunCommands(runState.runs, card.name, card.agent_id),
+	});
 	// Navigation ciblée (Vue d'ensemble, recherche globale) : vue Pyramide,
 	// famille/sous-catégorie dépliées, scroll, surbrillance, focus.
 	useEffect(() => {
@@ -333,6 +435,7 @@ export function CoreAgents({
 		const target = state.cards.find((c) => String(c.agent_id) === id);
 		if (!target) return;
 		if (query.trim() && setQuery) setQuery("");
+		if (target.status === "idle") setShowInactive(true);
 		setView("pyramid");
 		const family = target.family?.trim() || target.category?.trim() || target.role;
 		const sub = target.subcategory?.trim() || target.role;
@@ -377,9 +480,7 @@ export function CoreAgents({
 		>
 			<p className='muted small'>
 				Même source Core pour Liste et Pyramide : snapshot + deltas poussés, aucune
-				progression calculée par l'interface. Pyramide du registre permanent : toutes les
-				identités par famille et sous-catégorie, libres comprises (état honnête), ID
-				permanent ; les affectations actives s'affichent sur leur carte, journal réel par agent.
+				progression calculée par l'interface. Agents actifs seuls par défaut (pyramide et liste) ; les inactifs se montrent via le filtre explicite. Commandes Eve Run en direct et journal réel en bas de chaque carte.
 				{state.writePolicy === "loopback_only_tls_pending"
 					? " — écritures loopback authentifiées uniquement, certificat Tailscale en attente (D2)."
 					: "."}
@@ -423,8 +524,16 @@ export function CoreAgents({
 						>
 							Liste Core
 						</button>
+						<button
+							type='button'
+							className={`chip${showInactive ? " active" : ""}`}
+							aria-pressed={showInactive}
+							onClick={() => setShowInactive((v) => !v)}
+						>
+							{showInactive ? "Masquer les inactifs" : `Afficher les inactifs (${inactiveCount})`}
+						</button>
 						<span className='muted small num' role='status'>
-							{state.cards.length} identités · {active.length} affectation(s) active(s)
+							{active.length} actif(s) affiché(s) · {inactiveCount} inactif(s) {showInactive ? "affiché(s)" : "masqué(s)"} · {state.cards.length} identités
 							{archived ? ` · ${archived} archivée(s) (Liste)` : ""}
 							{searching
 								? ` · ${matched.length} résultat(s) registre Core pour « ${query.trim()} »`
@@ -473,43 +582,6 @@ export function CoreAgents({
 							</>
 						)}
 					</div>
-					{journalCard && (
-						<div className='detail' role='region' aria-label={`Journal Core de ${journalCard.name}`}>
-							<div className='row-between'>
-								<strong>
-									Journal de {journalCard.name} (ID {journalCard.agent_id}) — Eve Core
-									{state.connected ? "" : " (déconnecté, derniers reçus)"}
-								</strong>
-								<button type='button' className='btn btn-ghost' onClick={() => setJournalCard(null)}>
-									Fermer le journal
-								</button>
-							</div>
-							{(() => {
-								const entries = agentJournal(journalCard.agent_id, state.assignments, state.memory);
-								return entries.length ? (
-									<ul className='rows'>
-										{entries.map((entry, i) => (
-											<li key={`${entry.ts}-${i}`} className='row'>
-												<span className='muted num nowrap'>
-													{new Date(entry.ts).toLocaleString("fr-FR", {
-														timeZone: "Europe/Paris",
-														day: "2-digit", month: "2-digit",
-														hour: "2-digit", minute: "2-digit",
-													})}
-												</span>
-												<span>{entry.text}</span>
-											</li>
-										))}
-									</ul>
-								) : (
-									<p className='muted'>
-										Aucune entrée de journal Core pour cet agent pour l’instant
-										(historique assignments/mémoire vide, aucune donnée fictive).
-									</p>
-								);
-							})()}
-						</div>
-					)}
 					{view === "pyramid" ? (
 						groups.length ? (
 							<ul className='pyramid-tree'>
@@ -521,7 +593,7 @@ export function CoreAgents({
 										toggle={toggle}
 										highlight={highlight}
 										forceOpen={searching || filtering}
-										onJournal={setJournalCard}
+										onJournal={toggleJournal} cardExtras={cardExtras}
 									/>
 								))}
 							</ul>
@@ -541,7 +613,7 @@ export function CoreAgents({
 									data-nav-target={`core-agent:${card.agent_id}`}
 									tabIndex={-1}
 								>
-									<CoreAgentCardView card={card} onJournal={setJournalCard} />
+									<CoreAgentCardView card={card} onJournal={toggleJournal} {...cardExtras(card)} />
 								</li>
 							))}
 						</ul>

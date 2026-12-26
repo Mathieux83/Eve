@@ -639,7 +639,7 @@ export default function App() {
 					</button>
 					)}
 				</header>
-				<main id='contenu' className='content' tabIndex={-1}>
+				<main id='contenu' className={iphone && section === "chat" ? "content content-chat-iphone" : "content"} tabIndex={-1}>
 					<Suspense fallback={<SectionFallback />}>
 						{section === "overview" && <Overview {...props} />}
 						{section === "agents" && <Agents {...props} />}
