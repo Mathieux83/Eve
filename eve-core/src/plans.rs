@@ -225,6 +225,19 @@ impl Plans {
         let (proven, _, total) = self.progress_counts(node);
         !(total > 0 && proven >= total)
     }
+    /// Statut effectif affiche, derive des points prouves : parent
+    /// a_faire/en_cours/actif tous points prouves => termine ; a_faire
+    /// partiellement prouve => en_cours. Les statuts explicites (bloque,
+    /// parque, a_trancher, failed, en_attente_decision, termine) sont
+    /// preserves. Le statut stocke n'est jamais modifie : seule la vue
+    /// (et le filtre list, aligne dessus) derive.
+    fn effective_status(status: &str, proven: u64, total: u64) -> &str {
+        match status {
+            "a_faire" | "en_cours" | "actif" if total > 0 && proven >= total => "termine",
+            "a_faire" if proven > 0 => "en_cours",
+            other => other,
+        }
+    }
     fn node_view(&self, node: &PlanNode, tree: bool) -> Value {
         let (proven, unproven, total) = self.progress_counts(node);
         let pct = if total == 0 {
@@ -236,6 +249,10 @@ impl Plans {
         };
         let mut view = serde_json::to_value(node).unwrap_or(Value::Null);
         if let Some(obj) = view.as_object_mut() {
+            obj.insert(
+                "status".into(),
+                json!(Self::effective_status(&node.status, proven, total)),
+            );
             obj.insert("progress_official_pct".into(), pct);
             obj.insert("proven_points".into(), json!(proven));
             obj.insert("unproven_points".into(), json!(unproven));
@@ -275,7 +292,13 @@ impl Plans {
             .values()
             .filter(|n| cursor.is_empty() || n.id.as_str() > cursor)
             .filter(|n| project.is_empty() || n.project_id.as_deref() == Some(project))
-            .filter(|n| status.is_empty() || n.status == status)
+            .filter(|n| {
+                if status.is_empty() {
+                    return true;
+                }
+                let (proven, _, total) = self.progress_counts(n);
+                Self::effective_status(&n.status, proven, total) == status
+            })
             .filter(|n| {
                 q.is_empty()
                     || n.title.to_lowercase().contains(&q)
@@ -1106,6 +1129,148 @@ mod tests {
             vec!["vieux".to_string()]
         );
         assert!(plans.tree("recent").is_some());
+    }
+    #[test]
+    fn statut_effectif_parent_derive_des_points_prouves() {
+        // Parent a_faire/en_cours/actif dont tous les points sont prouves :
+        // la vue affiche termine, le statut stocke ne bouge pas.
+        for raw in ["a_faire", "en_cours", "actif"] {
+            let mut plans = Plans::default();
+            plans
+                .import_nodes(
+                    "src",
+                    &[json!({
+                    "id": "p", "title": "P", "status": raw, "children": [
+                        {"id": "e", "title": "E", "status": raw, "children": [
+                            {"id": "a", "title": "A", "status": "termine", "proof": "tests"},
+                            {"id": "b", "title": "B", "status": "termine", "proof": "tests"}
+                        ]}]})],
+                    None,
+                )
+                .unwrap();
+            let tree = plans.tree("p").unwrap();
+            assert_eq!(tree["status"], "termine", "plan {raw}");
+            assert_eq!(tree["children"][0]["status"], "termine", "etape {raw}");
+            assert_eq!(plans.nodes["p"].status, raw);
+            assert_eq!(plans.nodes["e"].status, raw);
+        }
+    }
+    #[test]
+    fn statut_effectif_a_faire_partiel_devient_en_cours() {
+        let mut plans = Plans::default();
+        plans
+            .import_nodes(
+                "src",
+                &[json!({
+                "id": "p", "title": "P", "status": "a_faire", "children": [
+                    {"id": "e", "title": "E", "status": "a_faire", "children": [
+                        {"id": "a", "title": "A", "status": "termine", "proof": "tests"},
+                        {"id": "b", "title": "B", "status": "a_faire"}
+                    ]}]})],
+                None,
+            )
+            .unwrap();
+        let tree = plans.tree("p").unwrap();
+        assert_eq!(tree["status"], "en_cours");
+        assert_eq!(tree["children"][0]["status"], "en_cours");
+        assert_eq!(tree["children"][0]["children"][1]["status"], "a_faire");
+        // Aucun point prouve (termine sans preuve ne compte pas) : a_faire reste.
+        let mut plans = Plans::default();
+        plans
+            .import_nodes(
+                "src",
+                &[json!({
+                "id": "p", "title": "P", "status": "a_faire", "children": [
+                    {"id": "e", "title": "E", "status": "a_faire", "children": [
+                        {"id": "a", "title": "A", "status": "termine"},
+                        {"id": "b", "title": "B", "status": "en_cours"}
+                    ]}]})],
+                None,
+            )
+            .unwrap();
+        assert_eq!(plans.tree("p").unwrap()["status"], "a_faire");
+    }
+    #[test]
+    fn statut_effectif_preserve_les_statuts_explicites() {
+        // bloque/parque/a_trancher/failed (et en_attente_decision) ne sont
+        // jamais ecrases par la derivation, meme points tous prouves.
+        for raw in [
+            "bloque",
+            "parque",
+            "a_trancher",
+            "failed",
+            "en_attente_decision",
+        ] {
+            let mut plans = Plans::default();
+            plans
+                .import_nodes(
+                    "src",
+                    &[json!({
+                    "id": "p", "title": "P", "status": raw, "children": [
+                        {"id": "e", "title": "E", "status": "a_faire", "children": [
+                            {"id": "a", "title": "A", "status": "termine", "proof": "tests"}
+                        ]}]})],
+                    None,
+                )
+                .unwrap();
+            let tree = plans.tree("p").unwrap();
+            assert_eq!(tree["status"], raw, "{raw} preserve");
+            assert_eq!(tree["children"][0]["status"], "termine", "etape derivee");
+        }
+        // Parent vide (total 0) : pas de termine derive.
+        let mut plans = Plans::default();
+        plans
+            .import_nodes(
+                "src",
+                &[json!({"id": "p", "title": "P", "status": "a_faire"})],
+                None,
+            )
+            .unwrap();
+        assert_eq!(plans.tree("p").unwrap()["status"], "a_faire");
+    }
+    #[test]
+    fn list_filtre_sur_statut_effectif() {
+        let mut plans = Plans::default();
+        plans
+            .import_nodes(
+                "src",
+                &[
+                    json!({"id": "plein", "title": "Plein", "status": "a_faire", "children": [
+                    {"id": "plein-e", "title": "E", "status": "en_cours", "children": [
+                        {"id": "plein-a", "title": "A", "status": "termine", "proof": "tests"}
+                    ]}]}),
+                    json!({"id": "partiel", "title": "Partiel", "status": "a_faire", "children": [
+                    {"id": "partiel-e", "title": "E", "status": "a_faire", "children": [
+                        {"id": "partiel-a", "title": "A", "status": "termine", "proof": "tests"},
+                        {"id": "partiel-b", "title": "B", "status": "a_faire"}
+                    ]}]}),
+                    json!({"id": "bloque", "title": "Bloque", "status": "bloque", "children": [
+                    {"id": "bloque-e", "title": "E", "status": "a_faire", "children": [
+                        {"id": "bloque-a", "title": "A", "status": "termine", "proof": "tests"}
+                    ]}]}),
+                ],
+                None,
+            )
+            .unwrap();
+        let ids = |status: &str| -> Vec<String> {
+            plans.list("", status, "", "", 100)["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|n| n["id"].as_str().map(str::to_string))
+                .collect()
+        };
+        assert!(
+            ids("termine").contains(&"plein".to_string()),
+            "termine ids: {:?}",
+            ids("termine")
+        );
+        assert!(!ids("termine").contains(&"partiel".to_string()));
+        assert!(!ids("termine").contains(&"bloque".to_string()));
+        assert!(ids("en_cours").contains(&"partiel".to_string()));
+        assert!(!ids("a_faire").contains(&"plein".to_string()));
+        assert!(!ids("a_faire").contains(&"partiel".to_string()));
+        assert!(ids("bloque").contains(&"bloque".to_string()));
     }
     #[test]
     fn termine_sans_preuve_refuse_en_commande() {
