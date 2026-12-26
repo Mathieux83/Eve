@@ -29,7 +29,15 @@ test('mappe un agent réel en cours vers le type Agent du template', () => {
   assert.equal(a.branch, 'feat/mix-tauri-console');
   assert.equal(a.parent, '—');
   assert.equal(a.lastStep, 'Étape 1.1 en cours (40 %)');
-  assert.equal(a.started, '14:50');
+  // Heure locale utilisateur (produit : toLocaleTimeString fr-FR sans
+  // timeZone, eve-client.ts) : l'attendu est calculé dans le fuseau local
+  // explicite du processus, jamais supposé Europe/Paris — vert en UTC
+  // (runner CI, 13:50 pour cet instant) comme à Paris (14:50).
+  const expectedStarted = new Intl.DateTimeFormat('fr-FR', {
+    hour: '2-digit', minute: '2-digit',
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }).format(new Date('2026-12-24T14:50:00+01:00'));
+  assert.equal(a.started, expectedStarted);
 });
 
 test('statut inconnu et champs absents : fallback honnête, aucun crash', () => {
