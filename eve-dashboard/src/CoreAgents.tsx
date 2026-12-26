@@ -19,6 +19,7 @@ import {
 	coreAgentMetaLine,
 	filterCoreAgents,
 	initialCoreAgentsState,
+	isActiveAgentCard,
 	searchCoreAgents,
 	visibleAgentCards,
 	type CoreAgentCard,
@@ -405,19 +406,24 @@ export function CoreAgents({
 		[state.cards],
 	);
 	// Même source push pour Liste et Pyramide, filtres 3bis.6 inclus.
-	const matched = useMemo(
+	const searchedFiltered = useMemo(
 		() => filterCoreAgents(
-			visibleAgentCards(
-				searching ? searchCoreAgents(state.cards, query) : state.cards,
-				showInactive,
-			),
+			searching ? searchCoreAgents(state.cards, query) : state.cards,
 			filters,
 		),
-		[state.cards, query, searching, filters, showInactive],
+		[state.cards, query, searching, filters],
+	);
+	const matched = useMemo(
+		() => visibleAgentCards(searchedFiltered, showInactive),
+		[searchedFiltered, showInactive],
 	);
 	const groups = useMemo(() => buildCoreRegistryPyramid(matched), [matched]);
 	const listCards = matched;
-	const inactiveCount = state.cards.filter((c) => !c.archived && c.status === "idle").length;
+	// Compteur coherent sous recherche/filtre : affiches comptes sur
+	// matched, masques sur le resultat recherche/filtre.
+	const displayedActive = matched.filter((c) => isActiveAgentCard(c)).length;
+	const displayedInactive = matched.filter((c) => !c.archived && c.status === "idle").length;
+	const hiddenInactive = searchedFiltered.filter((c) => !c.archived && c.status === "idle").length;
 	const toggleJournal = (card: CoreAgentCard) =>
 		setJournalOpenId((prev) => (prev === card.agent_id ? null : card.agent_id));
 	const cardExtras = (card: CoreAgentCard): CardExtras => ({
@@ -459,7 +465,6 @@ export function CoreAgents({
 			window.clearTimeout(timer);
 		};
 	}, [state.cards, view, query, navTick, setQuery]);
-	const active = state.cards.filter((c) => c.status !== "idle" && !c.archived);
 	const archived = state.cards.filter((c) => c.archived).length;
 	const toggle = (key: string) =>
 		setCollapsed((prev) => {
@@ -530,10 +535,10 @@ export function CoreAgents({
 							aria-pressed={showInactive}
 							onClick={() => setShowInactive((v) => !v)}
 						>
-							{showInactive ? "Masquer les inactifs" : `Afficher les inactifs (${inactiveCount})`}
+							{showInactive ? "Masquer les inactifs" : `Afficher les inactifs (${hiddenInactive})`}
 						</button>
 						<span className='muted small num' role='status'>
-							{active.length} actif(s) affiché(s) · {inactiveCount} inactif(s) {showInactive ? "affiché(s)" : "masqué(s)"} · {state.cards.length} identités
+							{`${displayedActive} actif(s) affich\u00e9(s) \u00b7 ${showInactive ? `${displayedInactive} inactif(s) affich\u00e9(s)` : `${hiddenInactive} inactif(s) masqu\u00e9(s)`} \u00b7 ${state.cards.length} identit\u00e9s`}
 							{archived ? ` · ${archived} archivée(s) (Liste)` : ""}
 							{searching
 								? ` · ${matched.length} résultat(s) registre Core pour « ${query.trim()} »`
