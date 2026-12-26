@@ -15,6 +15,7 @@ mod ui_commands;
 mod ui_eve;
 mod ui_logic;
 mod ui_system;
+mod user_env;
 mod widgets;
 
 use chat_ws::{spawn_chat, ChatCmd, ChatEvent};
@@ -63,7 +64,7 @@ fn resolve_eve_dir(console_env: Option<&str>, chat_env: Option<&str>, debug: boo
 fn eve_dir() -> PathBuf {
     resolve_eve_dir(
         std::env::var("EVE_CONSOLE_EVE_DIR").ok().as_deref(),
-        std::env::var("EVE_CHAT_DIR").ok().as_deref(),
+        crate::user_env::user_env_var("EVE_CHAT_DIR").as_deref(),
         cfg!(debug_assertions),
     )
 }
@@ -127,7 +128,7 @@ fn isolated_dev() -> bool {
 pub(crate) fn data_path(name: &str) -> PathBuf {
     resolve_data_path(
         name,
-        std::env::var("EVE_DATA_DIR").ok().as_deref(),
+        crate::user_env::user_env_var("EVE_DATA_DIR").as_deref(),
         Path::new(PROGRAM_DATA_DIR),
         &eve_dir(),
         !isolated_dev(),
@@ -141,7 +142,7 @@ pub(crate) fn data_path(name: &str) -> PathBuf {
 /// la migration T16 relance l'app, le dossier existera alors.
 fn data_dirs_to_watch() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Ok(d) = std::env::var("EVE_DATA_DIR") {
+    if let Some(d) = crate::user_env::user_env_var("EVE_DATA_DIR") {
         if !d.trim().is_empty() {
             dirs.push(PathBuf::from(d.trim()));
         }
@@ -197,7 +198,8 @@ fn api_host_from(raw: Option<&str>) -> String {
 }
 
 fn api_host() -> String {
-    api_host_from(std::env::var("EVE_CONSOLE_WEB_HOST").ok().as_deref())
+    // Processus, sinon HKCU\Environment (voir user_env).
+    api_host_from(crate::user_env::user_env_var("EVE_CONSOLE_WEB_HOST").as_deref())
 }
 
 use theme::{
@@ -6520,7 +6522,9 @@ mod tests_t10_hooks {
         // Sans variable de test dans l'environnement du processus,
         // les défauts production s'appliquent (en release : toujours,
         // aucune lecture d'environnement — voir les cfg ci-dessus).
-        if std::env::var("EVE_CONSOLE_EVE_DIR").is_err() && std::env::var("EVE_CHAT_DIR").is_err() {
+        if std::env::var("EVE_CONSOLE_EVE_DIR").is_err()
+            && crate::user_env::user_env_var("EVE_CHAT_DIR").is_none()
+        {
             assert_eq!(eve_dir(), PathBuf::from(EVE_DIR));
         }
         if std::env::var("EVE_CONSOLE_WINDOW").is_err() {
