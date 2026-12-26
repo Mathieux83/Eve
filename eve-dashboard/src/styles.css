@@ -1874,7 +1874,13 @@ ul {
    safe-area, appairage, lecture seule. Desktop/Tauri inchanges. */
 .mobile-tabs { display: none; }
 .iphone-pairing {
-  min-height: 100dvh;
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: var(--vv-height, 100dvh);
+  transform: translateY(var(--vv-offset-top, 0px));
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -1896,11 +1902,29 @@ ul {
   color: var(--text);
 }
 .iphone-pairing .btn { min-height: 52px; justify-content: center; font-size: 16px; }
-/* Chat iPhone borne au viewport (100dvh via .app) : la page ne scrolle
-   plus, seule la liste des messages scrolle en interne, composer visible
-   au-dessus des onglets bas (safe-area reservee par le padding contenu). */
+/* Chat iPhone borne au VISUAL viewport (clavier iOS, visual-viewport.ts) :
+   --vv-height/--vv-offset-top suivent la zone reellement visible, le
+   layout viewport (100dvh) ne retrecit pas clavier ouvert. App fixe
+   translatee sur l'offset : aucun vide noir, aucun scroll de page,
+   seule la liste des messages scrolle en interne, composer colle au
+   bas de la zone visible (juste au-dessus du clavier, ou au-dessus
+   des onglets bas clavier ferme via le padding contenu safe-area). */
+html[data-keyboard], html[data-keyboard] body { overflow: hidden; overscroll-behavior: none; }
+.app[data-iphone] { position: fixed; left: 0; right: 0; top: 0; height: var(--vv-height, 100dvh); transform: translateY(var(--vv-offset-top, 0px)); }
 .app[data-iphone] .main-col { min-width: 0; min-height: 0; }
-.app[data-iphone] .content-chat-iphone { overflow: hidden; display: flex; flex-direction: column; min-height: 0; padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+.app[data-iphone] .content-chat-iphone { overflow: hidden; display: flex; flex-direction: column; min-height: 0; padding: 12px 12px calc(76px + env(safe-area-inset-bottom)); }
+/* Clavier ouvert : nav bas masquee (elle flottait au milieu de l'ecran),
+   reserve d'onglets liberee, recherche topbar masquee : toute la hauteur
+   visible va aux messages + composer. */
+html[data-keyboard="open"] .app[data-iphone] .mobile-tabs { display: none; }
+html[data-keyboard="open"] .app[data-iphone] .content-chat-iphone { padding-bottom: 0; }
+html[data-keyboard="open"] .app[data-iphone] .content { padding-bottom: 12px; }
+html[data-keyboard="open"] .app[data-iphone] .search-wrap { display: none; }
+/* Statut compact mobile : banniere une ligne ellipsee, pied verbeux masque. */
+.app[data-iphone] .core-chat-banner { flex-direction: row; align-items: baseline; gap: 8px; padding: 8px 12px; white-space: nowrap; overflow: hidden; }
+.app[data-iphone] .core-chat-banner strong { flex: none; }
+.app[data-iphone] .core-chat-banner .muted { overflow: hidden; text-overflow: ellipsis; }
+.app[data-iphone] .core-chat-foot { display: none; }
 .iphone-chat-section { flex: 1 1 auto; min-height: 0; }
 .iphone-chat-section .core-chat { flex: 1 1 auto; min-height: 0; height: 100%; }
 /* Composer chat iPhone 390px : texte 16px anti-zoom Safari, cibles 44px,
