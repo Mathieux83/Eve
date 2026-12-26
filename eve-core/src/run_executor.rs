@@ -54,6 +54,15 @@ const MAX_CMD_BYTES: usize = 32 * 1024;
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const OUTPUT_CHUNK_BYTES: u64 = 16 * 1024;
 const MAX_HISTORY: usize = 200;
+/// Bornes champs exposes, communes submit Core / miroir v5 / vue API.
+const MAX_CWD_BYTES: usize = 1024;
+const MAX_LANE_CHARS: usize = 64;
+const MAX_TAGS: usize = 8;
+const MAX_TAG_CHARS: usize = 64;
+/// Pont v5 lecture seule : queue .txt et fenetre delta plafonnees,
+/// jamais de lecture entiere d'un fichier v5.
+const V5_OUTPUT_TAIL_BYTES: u64 = 64 * 1024;
+const V5_DELTA_MAX_BYTES: u64 = 512 * 1024;
 /// Heartbeat pont frais si âge inférieur (le pont écrit chaque seconde).
 const BRIDGE_FRESH: Duration = Duration::from_secs(3);
 /// Pont absent en continu au-delà : une commande en cours est
@@ -334,6 +343,53 @@ fn redact_key_values(text: &str) -> String {
 }
 
 // ---------------------------------------------------------------------
+// Bornes + redaction des champs exposes (cwd/lane/tags/cmd miroir).
+fn truncate_bytes(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_string()
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+/// Borne avant redaction (travail borne), re-borne apres (la forme
+/// redigee peut grandir, ex. token=a -> token=<redacted>).
+fn exposed_bytes(text: &str, max: usize) -> String {
+    truncate_bytes(&redact(&truncate_bytes(text, max)), max)
+}
+
+fn exposed_chars(text: &str, max: usize) -> String {
+    truncate_chars(&redact(&truncate_chars(text, max)), max)
+}
+
+/// Label voie/tag expose : sans caracteres de controle, redige, borne.
+fn clean_label(text: &str, max: usize) -> String {
+    let cleaned: String = text.chars().filter(|c| !c.is_control()).collect();
+    exposed_chars(cleaned.trim(), max)
+}
+
+/// Lecture queue bornee reelle : seek + take, jamais le fichier entier.
+fn read_file_tail(path: &Path, max: u64) -> Option<(Vec<u8>, bool)> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(max);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    file.take(max).read_to_end(&mut buf).ok()?;
+    Some((buf, start > 0))
+}
+
+fn read_capped_text(path: &Path, max: u64) -> Option<String> {
+    read_file_tail(path, max).map(|(buf, _)| String::from_utf8_lossy(&buf).into_owned())
+}
+
 // Faits commande : heavy, gh, clés mutex git (miroir simplifié v5)
 // ---------------------------------------------------------------------
 
@@ -600,10 +656,11 @@ impl RunRecord {
         };
         let mut v = json!({
             "id": self.id,
-            "cmd_redacted": self.cmd_redacted,
-            "cwd": self.cwd,
-            "lane": self.lane,
-            "tags": self.tags,
+            "cmd_redacted": truncate_bytes(&self.cmd_redacted, MAX_CMD_BYTES),
+            "cwd": self.cwd.as_deref().map(|c| exposed_bytes(c, MAX_CWD_BYTES)),
+            "lane": self.lane.as_deref().map(|l| clean_label(l, MAX_LANE_CHARS)),
+            "tags": self.tags.iter().take(MAX_TAGS)
+                .map(|t| clean_label(t, MAX_TAG_CHARS)).collect::<Vec<_>>(),
             "heavy": self.heavy,
             "gh": self.gh,
             "git_keys": self.git_keys,
@@ -710,10 +767,12 @@ fn parse_v5_command_line(line: &str) -> Option<RunRecord> {
     if cmd.is_empty() {
         return None;
     }
+    // Memes bornes que submit Core, en troncature : la commande v5 a
+    // deja tourne, le miroir borne l'exposition au lieu de la perdre.
     let lane = raw
         .get("lane")
         .and_then(|v| v.as_str())
-        .map(|v| v.trim().chars().take(64).collect::<String>())
+        .map(|v| clean_label(v, MAX_LANE_CHARS))
         .filter(|v| !v.is_empty());
     let tags = raw
         .get("tags")
@@ -721,17 +780,22 @@ fn parse_v5_command_line(line: &str) -> Option<RunRecord> {
         .map(|a| {
             a.iter()
                 .filter_map(|t| t.as_str())
-                .map(|t| t.chars().take(64).collect::<String>())
-                .take(8)
+                .map(|t| clean_label(t, MAX_TAG_CHARS))
+                .filter(|t| !t.is_empty())
+                .take(MAX_TAGS)
                 .collect()
         })
         .unwrap_or_default();
-    let redacted = redact(&cmd);
+    let redacted = exposed_bytes(&cmd, MAX_CMD_BYTES);
     Some(RunRecord {
         id,
         cmd: redacted.clone(),
         cmd_redacted: redacted,
-        cwd: raw.get("cwd").and_then(|v| v.as_str()).map(str::to_string),
+        cwd: raw
+            .get("cwd")
+            .and_then(|v| v.as_str())
+            .map(|v| exposed_bytes(v.trim(), MAX_CWD_BYTES))
+            .filter(|v| !v.is_empty()),
         lane,
         tags,
         heavy: raw.get("heavy").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -743,7 +807,8 @@ fn parse_v5_command_line(line: &str) -> Option<RunRecord> {
         submitted_at: raw
             .get("ts")
             .and_then(|v| v.as_str())
-            .map(str::to_string)
+            .map(|v| truncate_chars(v.trim(), 64))
+            .filter(|v| !v.is_empty())
             .unwrap_or_else(now_iso),
         started_at: None,
         finished_at: None,
@@ -761,28 +826,33 @@ fn parse_v5_command_line(line: &str) -> Option<RunRecord> {
 /// Statut miroir depuis results/ : .exit = termine, .claim = en cours,
 /// sinon en file. Sortie relue bornee et redigee, meta pour les heures.
 fn refresh_v5_record(record: &mut RunRecord, results: &Path) {
-    if let Ok(text) = std::fs::read(results.join(format!("{}.txt", record.id))) {
-        let start = text.len().saturating_sub(64 * 1024);
-        record.output_truncated = start > 0;
-        record.output = redact(&String::from_utf8_lossy(&text[start..]));
+    if let Some((text, truncated)) = read_file_tail(
+        &results.join(format!("{}.txt", record.id)),
+        V5_OUTPUT_TAIL_BYTES,
+    ) {
+        record.output_truncated = truncated;
+        record.output = truncate_bytes(
+            &redact(&String::from_utf8_lossy(&text)),
+            V5_OUTPUT_TAIL_BYTES as usize,
+        );
     }
-    if let Ok(meta) = std::fs::read_to_string(results.join(format!("{}.meta", record.id))) {
+    if let Some(meta) = read_capped_text(&results.join(format!("{}.meta", record.id)), 16 * 1024) {
         if let Ok(meta) = serde_json::from_str::<Value>(&meta) {
             if record.started_at.is_none() {
                 record.started_at = meta
                     .get("start_ts")
                     .and_then(|v| v.as_str())
-                    .map(str::to_string);
+                    .map(|v| truncate_chars(v.trim(), 64));
             }
             if record.finished_at.is_none() {
                 record.finished_at = meta
                     .get("end_ts")
                     .and_then(|v| v.as_str())
-                    .map(str::to_string);
+                    .map(|v| truncate_chars(v.trim(), 64));
             }
         }
     }
-    if let Ok(exit) = std::fs::read_to_string(results.join(format!("{}.exit", record.id))) {
+    if let Some(exit) = read_capped_text(&results.join(format!("{}.exit", record.id)), 1024) {
         if let Ok(code) = exit.trim().parse::<i32>() {
             record.exit_code = Some(code);
             record.status = if code == 0 { "finished" } else { "failed" }.into();
@@ -906,17 +976,23 @@ impl RunExecutor {
             return;
         };
         let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-        let start = len.saturating_sub(512 * 1024);
+        let start = len.saturating_sub(V5_DELTA_MAX_BYTES);
         if file.seek(SeekFrom::Start(start)).is_err() {
             return;
         }
         let mut buf = Vec::new();
-        if file.read_to_end(&mut buf).is_err() {
+        if file.take(V5_DELTA_MAX_BYTES).read_to_end(&mut buf).is_err() {
             return;
         }
         self.v5_offset = len;
         let text = String::from_utf8_lossy(&buf);
-        let mut seeded: Vec<RunRecord> = text.lines().filter_map(parse_v5_command_line).collect();
+        // Amorce au milieu d'une ligne : fragment ignore, pas parse.
+        let body: &str = if start > 0 {
+            text.split_once('\n').map(|(_, rest)| rest).unwrap_or("")
+        } else {
+            &text
+        };
+        let mut seeded: Vec<RunRecord> = body.lines().filter_map(parse_v5_command_line).collect();
         let excess = seeded.len().saturating_sub(50);
         seeded.drain(..excess);
         if let Some(results) = path.parent().map(|d| d.join("results")) {
@@ -939,15 +1015,19 @@ impl RunExecutor {
                 self.v5_offset = 0;
             }
             if len > self.v5_offset && file.seek(SeekFrom::Start(self.v5_offset)).is_ok() {
+                // Delta plafonne par tick : jamais le fichier entier.
+                let window = (len - self.v5_offset).min(V5_DELTA_MAX_BYTES);
                 let mut buf = Vec::new();
-                if file.read_to_end(&mut buf).is_ok() {
+                if file.take(window).read_to_end(&mut buf).is_ok() {
                     // Lignes completes seulement : une ligne en cours
-                    // d'ecriture est relue au tick suivant.
-                    let consumed = buf
-                        .iter()
-                        .rposition(|b| *b == b'\n')
-                        .map(|i| i + 1)
-                        .unwrap_or(0);
+                    // d'ecriture est relue au tick suivant. Une ligne
+                    // plus longue que la fenetre est ignoree par
+                    // morceaux (jamais chargee entiere, pas de blocage).
+                    let consumed = match buf.iter().rposition(|b| *b == b'\n') {
+                        Some(i) => i + 1,
+                        None if buf.len() as u64 >= V5_DELTA_MAX_BYTES => buf.len(),
+                        None => 0,
+                    };
                     self.v5_offset += consumed as u64;
                     let text = String::from_utf8_lossy(&buf[..consumed]).to_string();
                     for line in text.lines() {
@@ -1032,7 +1112,7 @@ impl RunExecutor {
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        if cwd.as_ref().is_some_and(|c| c.len() > 1024) {
+        if cwd.as_ref().is_some_and(|c| c.len() > MAX_CWD_BYTES) {
             return Err(ApiError::new("validation_failed", "cwd trop long"));
         }
         let lane = payload
@@ -1040,10 +1120,9 @@ impl RunExecutor {
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        if lane
-            .as_ref()
-            .is_some_and(|l| l.chars().count() > 64 || l.chars().any(|c| c.is_control()))
-        {
+        if lane.as_ref().is_some_and(|l| {
+            l.chars().count() > MAX_LANE_CHARS || l.chars().any(|c| c.is_control())
+        }) {
             return Err(ApiError::new(
                 "validation_failed",
                 "lane invalide (64 caractères max, sans contrôle)",
@@ -1059,7 +1138,7 @@ impl RunExecutor {
                     .collect()
             })
             .unwrap_or_default();
-        if tags.len() > 8 || tags.iter().any(|t| t.chars().count() > 64) {
+        if tags.len() > MAX_TAGS || tags.iter().any(|t| t.chars().count() > MAX_TAG_CHARS) {
             return Err(ApiError::new(
                 "validation_failed",
                 "tags invalides (8 max, 64 caractères chacun)",
@@ -1922,6 +2001,166 @@ ok-live
         assert_eq!(got["run"]["status"], "finished");
         assert_eq!(got["run"]["exit_code"], 0);
         assert!(got["run"]["output"].as_str().unwrap().contains("ok-live"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pont_v5_bornes_redaction_annulation_refusee_et_non_ecriture() {
+        let (mut exec, dir) = executor();
+        let v5 = dir.join("v5");
+        std::fs::create_dir_all(v5.join("results")).unwrap();
+        let commands = v5.join("commands.jsonl");
+        std::fs::write(&commands, "").unwrap();
+        exec.set_v5_commands_path(commands.clone());
+        let tags: Vec<String> = std::iter::once("token=secret-tag-xyz".to_string())
+            .chain((0..10).map(|i| format!("tag-{i}-{}", "d".repeat(100))))
+            .collect();
+        std::fs::write(
+            &commands,
+            json!({
+                "id": "cmd-borne-1", "ts": "2026-12-26T11:30:00.000Z",
+                "cmd": format!("Write-Output token=secret-v5-xyz {}", "a".repeat(40_000)),
+                "lane": format!("Jade token=secret-lane-xyz {}", "c".repeat(100)),
+                "tags": tags,
+                "cwd": format!("C:/repo/token=secret-cwd-xyz/{}", "b".repeat(2_000))
+            })
+            .to_string()
+                + "\n",
+        )
+        .unwrap();
+        std::fs::write(v5.join("results/cmd-borne-1.claim"), "x").unwrap();
+        std::fs::write(
+            v5.join("results/cmd-borne-1.txt"),
+            format!(
+                "DEBUT-INTROUVABLE {} token=secret-out-xyz fin\n",
+                "x".repeat(200_000)
+            ),
+        )
+        .unwrap();
+        let stamp = |path: &Path| {
+            (
+                std::fs::read(path).unwrap(),
+                std::fs::metadata(path).unwrap().modified().unwrap(),
+            )
+        };
+        let listing = |root: &Path| {
+            let mut names: Vec<String> = std::fs::read_dir(root)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let before = (
+            stamp(&commands),
+            stamp(&v5.join("results/cmd-borne-1.txt")),
+            stamp(&v5.join("results/cmd-borne-1.claim")),
+            listing(&v5),
+            listing(&v5.join("results")),
+        );
+        exec.tick_with_cpu(Some(10.0));
+        let dash = principal("dashboard-pc", &["run:read", "run:write"]);
+        let got = exec.get(&dash, "cmd-borne-1").unwrap();
+        let run = &got["run"];
+        assert_eq!(run["status"], "running");
+        let cmd = run["cmd_redacted"].as_str().unwrap();
+        assert!(cmd.len() <= 32 * 1024, "cmd v5 borne: {}", cmd.len());
+        assert!(!cmd.contains("secret-v5-xyz") && cmd.contains("<redacted>"));
+        let cwd = run["cwd"].as_str().unwrap();
+        assert!(cwd.len() <= 1024, "cwd v5 borne: {}", cwd.len());
+        assert!(!cwd.contains("secret-cwd-xyz") && cwd.contains("<redacted>"));
+        let lane = run["lane"].as_str().unwrap();
+        assert!(lane.chars().count() <= 64, "lane v5 bornee: {lane}");
+        assert!(!lane.contains("secret-lane-xyz") && lane.contains("<redacted>"));
+        let tags = run["tags"].as_array().unwrap();
+        assert!(tags.len() <= 8, "tags v5 bornes: {}", tags.len());
+        assert!(tags
+            .iter()
+            .all(|t| t.as_str().unwrap().chars().count() <= 64));
+        assert!(!tags
+            .iter()
+            .any(|t| t.as_str().unwrap().contains("secret-tag-xyz")));
+        let output = run["output"].as_str().unwrap();
+        assert!(
+            output.len() <= 64 * 1024,
+            "sortie v5 bornee: {}",
+            output.len()
+        );
+        assert!(!output.contains("secret-out-xyz") && output.contains("<redacted>"));
+        assert!(!output.contains("DEBUT-INTROUVABLE"), "queue seule lue");
+        assert_eq!(run["output_truncated"], true);
+        let err = exec
+            .cancel(&dash, peer(), true, &json!({ "id": "cmd-borne-1" }))
+            .unwrap_err();
+        assert_eq!(err.code, "validation_failed");
+        assert!(err.message.contains("lecture seule"), "{}", err.message);
+        exec.tick_with_cpu(Some(10.0));
+        assert_eq!(exec.find("cmd-borne-1").unwrap().status, "running");
+        let after = (
+            stamp(&commands),
+            stamp(&v5.join("results/cmd-borne-1.txt")),
+            stamp(&v5.join("results/cmd-borne-1.claim")),
+            listing(&v5),
+            listing(&v5.join("results")),
+        );
+        assert_eq!(before, after, "le pont v5 ne doit rien ecrire cote v5");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn pont_v5_delta_plafonne_ligne_geante_ignoree() {
+        let (mut exec, dir) = executor();
+        let v5 = dir.join("v5");
+        std::fs::create_dir_all(v5.join("results")).unwrap();
+        let commands = v5.join("commands.jsonl");
+        std::fs::write(&commands, "").unwrap();
+        exec.set_v5_commands_path(commands.clone());
+        let giant = json!({
+            "id": "cmd-geant", "cmd": "a".repeat(700_000), "lane": "Jade"
+        })
+        .to_string();
+        let small = json!({
+            "id": "cmd-petit", "cmd": "Write-Output ok", "lane": "Jade"
+        })
+        .to_string();
+        std::fs::write(&commands, format!("{giant}\n{small}\n")).unwrap();
+        for _ in 0..6 {
+            exec.tick_with_cpu(Some(10.0));
+        }
+        assert!(
+            exec.find("cmd-petit").is_some(),
+            "delta relu par fenetres bornees"
+        );
+        assert!(
+            exec.find("cmd-geant").is_none(),
+            "ligne geante ignoree, pas chargee"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vue_core_cwd_lane_tags_rediges() {
+        let (mut exec, dir) = executor();
+        let dash = principal("dashboard-pc", &["run:read", "run:write"]);
+        let (body, _) = exec
+            .submit(
+                &dash,
+                peer(),
+                true,
+                &json!({
+                    "cmd": "Write-Output ok",
+                    "cwd": "C:/repo/token=secret-cwd-core",
+                    "lane": "Jade token=secret-lane-core",
+                    "tags": ["token=secret-tag-core"]
+                }),
+                "r-champs-secret",
+            )
+            .unwrap();
+        let run = &body["run"];
+        assert!(!run["cwd"].as_str().unwrap().contains("secret-cwd-core"));
+        assert!(!run["lane"].as_str().unwrap().contains("secret-lane-core"));
+        assert!(!run["tags"][0].as_str().unwrap().contains("secret-tag-core"));
+        let record = exec.find("r-champs-secret").unwrap();
+        assert!(record.cwd.as_deref().unwrap().contains("secret-cwd-core"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

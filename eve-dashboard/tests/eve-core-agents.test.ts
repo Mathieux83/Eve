@@ -276,3 +276,9 @@ test('carte agent: journal et commandes en bas, cartes scrollables bornees, filt
   assert.match(css, /\.agent-commands \{[^}]*overflow-y: auto/);
 });
 
+test('compteur Agents coherent sous recherche/filtre: affiches comptes sur matched', () => {
+  const agents = readFileSync(new URL('../src/CoreAgents.tsx', import.meta.url), 'utf8');
+  assert.match(agents, /displayedActive/);
+  assert.match(agents, /displayedInactive/);
+  assert.doesNotMatch(agents, /\{active\.length\} actif/);
+});
