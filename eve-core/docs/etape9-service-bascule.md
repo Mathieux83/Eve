@@ -210,10 +210,18 @@ le service lui-meme, logs, arret propre, rollback final.
 
 ## Bascule prod preparee, UAC gare (25/12/2026, Otto ID10)
 
-Statut : **preparee, non executee**. Attente : feu Bob, preuves Adam
-(manifeste migration data) et Tim (ConPTY 8.2 integre), go Mathieux
-nomme + clic UAC (Mathieux absent, aucun contournement). Service
-`EveCore` toujours Stopped/Manual, shadow 2027 et v5 8765-8768 intacts.
+Statut : **tentee le 26/12, rollback complet, correctif pret pour
+unique relance UAC (non relancee)**. Tentative 09:55-09:56 : bascule
+fonctionnelle (service demarre, TLS 2027 en ecoute) mais porte sante
+code 5 : `-SkipCertificateCheck` absent de Windows PowerShell 5.1
+(ParameterBindingException avalee par le catch, boucle 60 s).
+Rollback automatique : service Stopped/Manual, binaire prod ancien
+restaure, env restaure, backup `core-bascule-backup-20261226-095615`
+ACL SYSTEM/Administrators seuls, v5 intacte. Shadow non revenu seul
+(rollback superviseur ArgumentList tableau non quote, chemin profil a
+espace) : restaure non-eleve pid 22872. Data prod = copie shadow du
+26/12, non restauree par le rollback : la prochaine bascule la
+re-copie en `/E` idempotent depuis le shadow courant (aucun `/MIR`).
 
 - `scripts/bascule-prod-evecore.ps1` : `-Plan` texte, `-Check` lecture
   seule, `-Execute -ConfirmGoMathieux` eleve uniquement (sans go
@@ -233,14 +241,23 @@ nomme + clic UAC (Mathieux absent, aucun contournement). Service
   data shadow sous `C:\ProgramData\Eve\core-bascule-backup-<date>`,
   `supervisor.stop` + arret eve-core shadow verifie nom/session,
   port 2027 libre prouve, copie binaire final vers Program Files,
-  copie data complete (events/chat/plans/registry/clients.json/tls/
-  run, hors logs/pid/stop/QR), seed+snapshot+plans sous
+  copie data complete en re-copie `/E` idempotente a chaque Execute
+  (prod deja migree ecrasee par le shadow courant, snapshot data prod
+  avant copie, jamais de `/MIR` ; events/chat/plans/registry/
+  clients.json/tls/run, hors logs/pid/stop/QR), seed+snapshot+plans sous
   `data\reference`, ACL cle TLS (EveCore R seul), ACL data heritage
   coupe, env complet, `start= delayed-auto`, recovery reaffirmee,
-  demarrage, porte sante HTTPS sans jeton 401 fail-closed 60 s.
+  demarrage, porte sante Windows PowerShell 5.1 HTTPS sans jeton 401
+  fail-closed 60 s (`ServerCertificateValidationCallback` delegue
+  compile Add-Type - un scriptblock n'a pas de Runspace sur le thread
+  TLS, prouve statut 0 - plus `Invoke-WebRequest -UseBasicParsing`,
+  catch 401 ; aucun parametre PS 7). `-HealthCheck` rejoue la meme
+  porte en lecture seule contre le shadow (preflight avant UAC).
 - Rollback auto si echec : stop, start=demand, registre restaure
   depuis snapshot, binaire restaure, supervisor.stop retire,
-  superviseur shadow relance. Rollback manuel post-bascule : meme
+  superviseur shadow relance en ArgumentList chaine unique quotee
+  (chemins a espaces), retour shadow prouve (ecoute + sante PS 5.1,
+  60 s) sinon `ROLLBACK INCOMPLET`. Rollback manuel post-bascule : meme
   sequence elevee ; divergence events post-bascule a arbitrer (Adam),
   rollback final apres bascule reelle toujours non teste (9.2 partiel).
 - Ouverts avant Execute : mode plans (copies reference = divergence
@@ -252,6 +269,14 @@ nomme + clic UAC (Mathieux absent, aucun contournement). Service
   token eve-chat v5) ; rotation = courte liste, invalide les
   appairages existants (re-scan QR iPhone, re-emission clients),
   a faire avec Mathieux present, non faite, aucun secret affiche.
+- Preuves correctif 26/12 (Otto ID10) : `test-bascule-prod-evecore.ps1`
+  rouge 10/23 puis 23/25 (delegue compile) -> vert 25/25 sous
+  powershell.exe 5.1.26100, repro quoting tableau echoue / chaine
+  quotee passe (dossier a espaces), porte sante reelle contre shadow
+  2027 pid 22872 = 401 exact puis `-HealthCheck` exit 0, wrapper
+  `lancer-bascule-prod-uac-20261226.ps1 -PreflightOnly` non-eleve
+  exit 0 log `bascule-prod-uac-20261226-100942.log` (invariants
+  script + sante shadow prouves avant UAC), aucune invite UAC.
 - Preuves 25/12 : -Plan exit 0, -Check exit 0 (service Stopped/
   Manual, recovery 5/30/60 reset 86400, pare-feu actif /32,
   env manquants listes, shadow pid 20136), refus sans go exit 2,

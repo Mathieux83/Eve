@@ -9,16 +9,23 @@
 #   -Check   lecture seule : service, binaire Program Files vs source,
 #            env NSSM (cles seulement, secrets jamais affiches), data
 #            prod, shadow sur le port, pare-feu, ACL.
+#   -HealthCheck lecture seule : porte sante PS 5.1 contre -TailnetIp
+#            (200 ou 401 fail-closed = exit 0, sinon exit 4). Sert au
+#            preflight wrapper contre le shadow avant toute invite UAC.
 #   -Execute exige -ConfirmGoMathieux ET session elevee (UAC Mathieux,
 #            sinon exit 3, aucun geste). Ordre : snapshot, arret shadow
-#            superviseur, copie binaire + data complete, env complet
-#            (TLS/clients/seed/plans), delayed-auto, demarrage, porte
-#            sante ; echec = rollback automatique verifie (exit 5).
+#            superviseur, copie binaire + data complete (re-copie /E
+#            idempotente a chaque Execute, data prod deja migree ou
+#            non : le shadow courant ecrase, jamais de /MIR), env
+#            complet (TLS/clients/seed/plans), delayed-auto,
+#            demarrage, porte sante PS 5.1 ; echec = rollback
+#            automatique verifie (exit 5).
 # Rotation secrets : hors script, courte liste separee (voir doc etape9).
 # Retrait v5 : hors script, go separe. Aucun schtasks, aucun main/tag.
 param(
   [switch]$Plan,
   [switch]$Check,
+  [switch]$HealthCheck,
   [switch]$Execute,
   [switch]$ConfirmGoMathieux,
   [string]$TailnetIp = '',
@@ -60,7 +67,46 @@ function Get-EnvKeys {
   return @($v.AppEnvironmentExtra | ForEach-Object { ($_ -split '=', 2)[0] } | Where-Object { $_ })
 }
 
-if ($Plan -or (-not $Check -and -not $Execute)) {
+function Test-HealthGate([string]$Uri) {
+  # Windows PowerShell 5.1 : -SkipCertificateCheck n'existe pas (PS 7+),
+  # c'est la cause du code 5 du 26/12 (ParameterBindingException avalee
+  # par le catch, boucle 60 s, rollback). Certificat auto-signe tailnet :
+  # callback permissif pose le temps de l'appel, restaure en finally.
+  # Delegue compile Add-Type, jamais un scriptblock : le thread TLS n'a
+  # pas de Runspace PowerShell (PSInvalidOperationException prouvee
+  # contre le shadow le 26/12, statut 0 au lieu du 401 attendu).
+  # 200 = sante repond ; 401 = TLS + auth fail-closed prouves.
+  $prevCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
+  $prevProtocol = [Net.ServicePointManager]::SecurityProtocol
+  try {
+    if (-not ('EveCoreTrustAllCerts' -as [type])) {
+      Add-Type -TypeDefinition @'
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+public static class EveCoreTrustAllCerts {
+  public static readonly RemoteCertificateValidationCallback Callback =
+    delegate(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors errors) { return true; };
+}
+'@
+    }
+    [Net.ServicePointManager]::ServerCertificateValidationCallback =
+      [EveCoreTrustAllCerts]::Callback
+    [Net.ServicePointManager]::SecurityProtocol =
+      $prevProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try {
+      Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec 5 | Out-Null
+      return $true
+    } catch {
+      $response = $_.Exception.Response
+      return ($null -ne $response -and [int]$response.StatusCode -eq 401)
+    }
+  } finally {
+    [Net.ServicePointManager]::ServerCertificateValidationCallback = $prevCallback
+    [Net.ServicePointManager]::SecurityProtocol = $prevProtocol
+  }
+}
+
+if ($Plan -or (-not $Check -and -not $HealthCheck -and -not $Execute)) {
   '== Plan bascule prod EveCore (aucun geste) =='
   "Service existant $ServiceName reconfigure, jamais recree : binaire $BinPath"
   "  (backup date), data $DataDir (ACL $Account M, heritage coupe),"
@@ -70,16 +116,21 @@ if ($Plan -or (-not $Check -and -not $Execute)) {
   'Env complet pose : BIND loopback+tailnet, PORT, ALLOW (+127.0.0.1),'
   '  DATA_DIR, TLS_CERT/KEY, CLIENTS_FILE, REGISTRY_SEED,'
   '  PLANS_SNAPSHOT, PLANS_FILES (chemins seulement, aucun secret).'
-  'Data prod complete : copie shadow (events, chat, plans, registry,'
-  '  clients.json, tls/, run) hors logs/pid/stop ; seed + snapshot +'
+  'Data prod complete : re-copie /E idempotente shadow -> prod a'
+  '  chaque Execute (prod deja migree ou non, shadow courant ecrase,'
+  '  jamais de /MIR) : events, chat, plans, registry, clients.json,'
+  '  tls/, run hors logs/pid/stop ; seed + snapshot +'
   '  plans copies sous data\reference (lisibles par le compte service).'
   '  ATTENTION plans : copies = divergence possible avec le plan racine'
   '  du repo ; mode definitif a trancher par Bob/Adam avant Execute.'
   'Shadow : fichier supervisor.stop, arret eve-core shadow verifie'
   '  (nom+chemin), port libre prouve ; bridge session laisse en place'
   '  (relance superviseur coupee : a rebrancher cote prod).'
-  'Porte sante : SCM Running session 0, ecoute loopback+tailnet,'
-  '  HTTPS sans jeton = 401 fail-closed (TLS+auth), v5 8765-8768 intacte.'
+  'Porte sante Windows PowerShell 5.1 : SCM Running session 0, ecoute'
+  '  loopback+tailnet, HTTPS sans jeton = 401 fail-closed (TLS+auth,'
+  '  ServerCertificateValidationCallback + UseBasicParsing, aucun'
+  '  parametre PS 7), v5 8765-8768 intacte. -HealthCheck la rejoue'
+  '  en lecture seule contre le shadow (preflight avant UAC).'
   'Rollback auto si echec : stop service, env/start/binaire restaures'
   '  depuis snapshot, supervisor.stop retire, superviseur shadow'
   '  relance, retour shadow 2027 prouve, exit 5.'
@@ -116,6 +167,9 @@ if ($Check) {
   icacls $DataDir 2>$null
   $icaclsCode = $LASTEXITCODE; $ErrorActionPreference = $prevEap
   if ($icaclsCode -ne 0) { 'ACL data : lecture refusee en session utilisateur (attendu)'; $global:LASTEXITCODE = 0 }
+  're-copie /E idempotente shadow -> prod a chaque Execute : data prod'
+  '  deja migree ecrasee par le shadow courant, aucun /MIR, backup'
+  '  data prod snapshot avant copie (rollback = snapshot, pas la copie).'
   $listen = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue
   foreach ($l in $listen) { "ecoute $Port : $($l.LocalAddress) pid $($l.OwningProcess)" }
   if (-not $listen) { "ecoute $Port : aucune" }
@@ -124,6 +178,18 @@ if ($Check) {
   else { "pare-feu '$RuleName' : ABSENTE" }
   'Check termine, aucun geste.'
   exit 0
+}
+
+if ($HealthCheck) {
+  # Lecture seule, aucun geste : rejoue la porte sante exacte de
+  # l'Execute (meme fonction) contre le shadow ou le service.
+  if (-not $TailnetIp) { 'PREFLIGHT : -TailnetIp obligatoire, rien fait.'; exit 4 }
+  if (Test-HealthGate "https://${TailnetIp}:$Port/api/v1/health") {
+    "OK porte sante PS 5.1 : HTTPS 200/401 fail-closed port $Port (adresse non affichee)."
+    exit 0
+  }
+  "KO porte sante PS 5.1 : aucune reponse 200/401 port $Port."
+  exit 4
 }
 
 # --- Execute : gardes avant tout geste ---
@@ -150,6 +216,9 @@ $key = Get-ChildItem $tlsDir -Filter *.key -ErrorAction SilentlyContinue | Selec
 if (-not $cert -or -not $key) { 'PREFLIGHT : TLS cert/key absents dans DataSource\tls, rien fait.'; exit 4 }
 $svc = Get-Service $ServiceName -ErrorAction SilentlyContinue
 if (-not $svc -or $svc.Status -ne 'Stopped') { 'PREFLIGHT : service absent ou non arrete, rien fait.'; exit 4 }
+'PREFLIGHT OK : re-copie /E idempotente shadow -> prod prevue (data prod'
+'  deja migree ecrasee par le shadow courant, aucun /MIR, snapshot avant).'
+'PREFLIGHT OK : porte sante Windows PowerShell 5.1 (callback + 401).'
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = "C:\ProgramData\Eve\core-bascule-backup-$stamp"
@@ -186,7 +255,12 @@ try {
 
   Copy-Item -LiteralPath $SourceBin -Destination $BinPath -Force -ErrorAction Stop
   "binaire prod sha256=" + (Get-FileHash -LiteralPath $BinPath -Algorithm SHA256).Hash
+  # Re-copie /E idempotente : executee a chaque bascule, y compris si
+  # la data prod est deja la copie shadow du 26/12 non restauree par le
+  # rollback. /E ecrase les fichiers presents, ne supprime rien (/MIR
+  # interdit) ; le snapshot backup data prod precede toujours la copie.
   Invoke-Robocopy 'copie data complete' @($DataSource, $DataDir, '/E', '/XF', '*.log', '*.pid', 'supervisor.stop', 'iphone-qr-dashboard.png', '/NFL', '/NDL', '/NJH', '/NJS')
+  'data prod re-copiee /E depuis le shadow courant (idempotent).'
   $ref = Join-Path $DataDir 'reference'
   New-Item -ItemType Directory -Force -Path $ref | Out-Null
   Copy-Item -LiteralPath $SeedFile -Destination "$ref\registry-seed.json" -Force -ErrorAction Stop
@@ -225,13 +299,8 @@ try {
   $ok = $false
   while ((Get-Date) -lt $deadline) {
     $l = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue
-    if ($l) {
-      try {
-        Invoke-WebRequest -Uri "https://${TailnetIp}:$Port/api/v1/health" -SkipCertificateCheck -TimeoutSec 5 | Out-Null
-        $ok = $true; break
-      } catch {
-        if ($_.Exception.Response.StatusCode.value__ -eq 401) { $ok = $true; break }
-      }
+    if ($l -and (Test-HealthGate "https://${TailnetIp}:$Port/api/v1/health")) {
+      $ok = $true; break
     }
     Start-Sleep -Seconds 2
   }
@@ -251,9 +320,25 @@ try {
     Copy-Item -LiteralPath "$backup\eve-core.exe.bak" -Destination $BinPath -Force -ErrorAction Stop
     if ($shadowStopped) {
       Remove-Item -LiteralPath $stopFile -Force -ErrorAction SilentlyContinue
-      Start-Process powershell.exe -ArgumentList '-NoProfile','-File',$SupervisorScript -WindowStyle Hidden
+      # ArgumentList tableau : Start-Process PS 5.1 joint sans quoter,
+      # le chemin profil a espace coupe -File (shadow non revenu le
+      # 26/12, restaure a la main). Chaine unique, chemin entre
+      # guillemets, comme le wrapper UAC.
+      $supervisorArgString = '-NoProfile -File "' + $SupervisorScript + '"'
+      Start-Process powershell.exe -ArgumentList $supervisorArgString -WindowStyle Hidden
+      $deadline = (Get-Date).AddSeconds(60)
+      $shadowBack = $false
+      while ((Get-Date) -lt $deadline) {
+        if ((Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) -and
+            (Test-HealthGate "https://${TailnetIp}:$Port/api/v1/health")) {
+          $shadowBack = $true; break
+        }
+        Start-Sleep -Seconds 2
+      }
+      if (-not $shadowBack) { throw "retour shadow $Port non prouve en 60 s" }
+      "Rollback : retour shadow $Port prouve (ecoute + sante PS 5.1)."
     }
-    'Rollback lance : verifier retour shadow 2027 et service Stopped/Manual par -Check.'
+    'Rollback termine : service Stopped/Manual a confirmer par -Check.'
   } catch {
     "ROLLBACK INCOMPLET : $($_.Exception.Message) - geste manuel eleve requis, snapshot $backup"
   }
