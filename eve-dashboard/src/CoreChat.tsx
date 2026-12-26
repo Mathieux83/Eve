@@ -1,6 +1,6 @@
 /**
- * Onglet Chat Core shadow (étape 5) + section Chat iPhone : historique importé v5 + messages
- * shadow, pagination before_id, envoi/édition/suppression douce par
+ * Onglet Chat Core prod + section Chat iPhone : historique importé v5 + messages
+ * Core, pagination before_id, envoi/édition/suppression douce par
  * l'auteur (mathieux), typing/présence/lecture, pièces jointes API.
  * Étiqueté shadow partout : le chat v5 prod (autre onglet) reste la source
  * de production, rien n'est écrit vers la v5, bascule à l'étape 9.
@@ -339,12 +339,12 @@ export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 	return (
 		<div className="core-chat" data-testid="core-chat-pane">
 			<div className="core-chat-banner" role="status">
-				<strong>{iphone ? "Chat Eve" : "Core shadow"}</strong>
+				<strong>{iphone ? "Chat Eve" : "Core prod"}</strong>
 				<span className="muted small">
 					{iphone ? `${statusLabel} · Eve ${eveOnline ? "en ligne" : "hors ligne"} · ${state.counts.total} messages` : <>
-					{statusLabel} · v5 prod inchangée (autre onglet), bascule étape 9 ·{" "}
+					{statusLabel} · v5 en secours (autre onglet) ·{" "}
 					{state.counts.total} messages ({state.counts.imported} importés v5,{" "}
-					{state.counts.core_shadow} shadow, {state.counts.deleted} supprimés) ·{" "}
+					{state.counts.core_shadow} Core, {state.counts.deleted} supprimés) ·{" "}
 					Eve {eveOnline ? "en ligne" : "hors ligne"}
 					{lastMessage && state.reads["agent-vm"] === lastMessage.id ? " · Eve a lu jusqu'au dernier message" : ""}
 					</>}
@@ -357,14 +357,14 @@ export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 			)}
 			{state.lastError && <p className="core-chat-alert" role="alert">{chatErrorLabel(state.lastError)}</p>}
 			{notice && <p className="core-chat-notice" role="status">{notice}</p>}
-			<div className="chat-list core-chat-list" role="log" aria-live="polite" aria-label="Messages du chat Core shadow" ref={listRef} onScroll={(e) => { const el = e.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} data-testid="core-chat-list">
+			<div className="chat-list core-chat-list" role="log" aria-live="polite" aria-label="Messages du chat Core prod" ref={listRef} onScroll={(e) => { const el = e.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} data-testid="core-chat-list">
 				{canLoadOlder && (
 					<button type="button" className="btn btn-ghost btn-small core-chat-older" onClick={loadOlder} disabled={loadingOlder} data-testid="core-chat-older">
 						{loadingOlder ? "Chargement…" : `Charger plus ancien (${messages.length}/${state.counts.total})`}
 					</button>
 				)}
 				{state.snapshotReceived && messages.length === 0 && (
-					<p className="muted small">Aucun message dans le canal shadow pour l'instant.</p>
+					<p className="muted small">Aucun message dans le canal Core pour l'instant.</p>
 				)}
 				{!state.snapshotReceived && (
 					<p className="muted small">En attente du snapshot Core (100 derniers messages)…</p>
@@ -381,7 +381,7 @@ export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 						<p className="msg-meta">
 							<strong>{chatAuthorLabel(m.author)}</strong>{" "}
 							<span className="muted num">{fmtTime(m.created_at)}</span>
-							<span className="muted small"> · {m.source === "v5-import" ? "importé v5" : "shadow"}</span>
+							<span className="muted small"> · {m.source === "v5-import" ? "importé v5" : "Core"}</span>
 							{m.edited_at && !m.deleted ? <span className="muted small"> · modifié</span> : null}
 						</p>
 						{m.deleted ? (
@@ -441,7 +441,7 @@ export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 				))}
 				{pending.map((p) => (
 					<div key={p.id} className="msg msg-user core-chat-pending" data-testid="core-chat-pending" data-message-id={p.id}>
-						<p className="msg-meta"><strong>Mathieux</strong> <span className="muted small">· shadow · {p.queued ? "en file (déconnecté)" : "envoi…"}</span></p>
+						<p className="msg-meta"><strong>Mathieux</strong> <span className="muted small">· Core · {p.queued ? "en file (déconnecté)" : "envoi…"}</span></p>
 						<p>{p.text}</p>
 						<button type="button" className="btn btn-ghost btn-small" onClick={() => retryPending(p)} data-testid="core-chat-retry">
 							Réessayer (même id)
@@ -480,7 +480,7 @@ export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 							send();
 						}
 					}}
-					placeholder={iphone ? "Écrire à Eve…" : "Écrire à Eve (shadow)…"}
+					placeholder="Écrire à Eve…"
 					autoComplete="off"
 					enterKeyHint="send"
 					data-testid="core-chat-input"
@@ -512,7 +512,7 @@ export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 			<p className="muted small core-chat-foot">
 				{iphone
 					? "Chat iPhone : envoi, édition et suppression douce de tes messages. Autres sections en lecture seule ; Panneau, PTY et lancement Run jamais actionnables ici."
-					: "Shadow uniquement : ce message ne part pas dans le chat v5 prod."} {draft.length}/8000
+					: "Core prod : ce message part dans Eve Core, pas dans le chat v5 (secours)."} {draft.length}/8000
 			</p>
 		</div>
 	);

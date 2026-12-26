@@ -359,8 +359,8 @@ export default function App() {
 	const runShadowCounts = runCounts(runState.runs);
 	const runShadowActive = runShadowCounts.queued + runShadowCounts.running;
 	const runCountLabel = runState.snapshotReceived
-		? `Eve Run Core shadow, ${runShadowActive} commandes actives (${runShadowCounts.queued} en file, ${runShadowCounts.running} en cours), pont ${runState.bridgeOnline ? "en ligne" : "hors ligne"}, executor v5 prod intacte`
-		: "Eve Run, pas encore de snapshot Core shadow reçu, aucun compteur inventé";
+		? `Eve Run Core prod, ${runShadowActive} commandes actives (${runShadowCounts.queued} en file, ${runShadowCounts.running} en cours), pont ${runState.bridgeOnline ? "en ligne" : "hors ligne"}`
+		: "Eve Run, pas encore de snapshot Core prod reçu, aucun compteur inventé";
 	const props = {
 		query,
 		setQuery,
@@ -421,7 +421,7 @@ export default function App() {
 					</span>
 					<span className='brand-text'>
 						<strong>Eve Console</strong>
-						<span className="muted small">{iphone ? "iPhone - chat + lecture" : "Eve Core shadow"}</span>
+						<span className="muted small">{iphone ? "iPhone - chat + lecture" : "Eve Core prod"}</span>
 					</span>
 					<button
 						type='button'
@@ -706,7 +706,7 @@ function Chat({ messages, setMessages, onClose, asideRef, detail, presence, eveT
 	eveTyping: boolean;
 }) {
 	const [draft, setDraft] = useState('');
-	// Étape 5 : v5 prod par défaut, Core shadow en onglet explicite.
+	// Étape 5 : v5 en secours, Core prod en onglet explicite.
 	// La bascule (étape 9) décidera du défaut ; ici rien ne remplace la v5.
 	const [chatTab, setChatTab] = useState<'v5' | 'core'>('v5');
 	const listRef = useRef<HTMLDivElement>(null);
@@ -736,8 +736,8 @@ function Chat({ messages, setMessages, onClose, asideRef, detail, presence, eveT
 		<div className="chat-head"><strong>Chat avec Eve</strong>{chatTab === 'v5' && <span className="muted small chat-head-detail" title={presenceLabel ? `${detail} · ${presenceLabel}` : detail}>{detail}{presenceLabel ? ` · ${presenceLabel}` : ''}</span>}
 			<button type="button" className="btn btn-ghost" aria-label="Fermer le chat" onClick={onClose}><X size={18} aria-hidden="true" /></button></div>
 		<div className="chat-tabs" role="tablist" aria-label="Canal de chat">
-			<button type="button" role="tab" aria-selected={chatTab === 'v5'} className={`chat-tab${chatTab === 'v5' ? ' active' : ''}`} onClick={() => setChatTab('v5')} data-testid="chat-tab-v5">v5 prod</button>
-			<button type="button" role="tab" aria-selected={chatTab === 'core'} className={`chat-tab${chatTab === 'core' ? ' active' : ''}`} onClick={() => setChatTab('core')} data-testid="chat-tab-core">Core shadow</button>
+			<button type="button" role="tab" aria-selected={chatTab === 'v5'} className={`chat-tab${chatTab === 'v5' ? ' active' : ''}`} onClick={() => setChatTab('v5')} data-testid="chat-tab-v5">v5 (secours)</button>
+			<button type="button" role="tab" aria-selected={chatTab === 'core'} className={`chat-tab${chatTab === 'core' ? ' active' : ''}`} onClick={() => setChatTab('core')} data-testid="chat-tab-core">Core prod</button>
 		</div>
 		{chatTab === 'core' ? <Suspense fallback={<SectionFallback />}><CoreChat /></Suspense> : <>
 		<div className="chat-list" role="log" aria-live="polite" aria-label="Messages du chat" ref={listRef}>{messages.map(m => <div key={m.id} className={`msg msg-${m.author === 'Eve' ? 'eve' : 'user'}`}>

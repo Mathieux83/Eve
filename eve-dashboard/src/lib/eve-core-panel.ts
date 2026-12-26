@@ -154,7 +154,7 @@ export function reduceCorePanel(state: CorePanelState, env: CoreEnvelope): CoreP
           ...state,
           seqHead: seq,
           subscribed: required === 'panel:read' ? false : state.subscribed,
-          lastError: `forbidden_scope : scope ${required ?? 'panel'} absent (provisionnement shadow requis)`,
+          lastError: `forbidden_scope : scope ${required ?? 'panel'} absent (provisionnement Core prod requis)`,
         };
       }
       return { ...state, seqHead: seq };

@@ -195,3 +195,16 @@ test('Nice UI Noah : recherche mobile seconde ligne topbar, cible tactile 44px m
   assert.match(mobile, /\.search-wrap\s*\{[^}]*order:\s*7;[^}]*flex:\s*1 1 120px;[^}]*max-width:\s*none;/s);
   assert.match(mobile, /\.search\s*\{[^}]*height:\s*44px;/s);
 });
+
+test('prod labels : aucun shadow visible Dashboard, Core prod affiche', () => {
+  const visible = ['App.tsx', 'CoreChat.tsx', 'CorePty.tsx', 'CoreRun.tsx', 'sections/Monitoring.tsx']
+    .map((f) => src(f)).join('\n');
+  assert.doesNotMatch(visible, /Core shadow|Eve Core shadow|canal shadow|Shadow uniquement|\(shadow\)| shadow,|provisionnement shadow|PTY Core shadow|Eve Run Core shadow|snapshot Core shadow|run-shadow/i);
+  const lib = ['lib/eve-core-panel.ts', 'lib/eve-core-pty.ts', 'lib/eve-core-run.ts']
+    .map((f) => src(f)).join('\n');
+  assert.doesNotMatch(lib, /provisionnement shadow|shadow hors ligne/i);
+  assert.match(src('App.tsx'), /Eve Core prod/);
+  assert.match(src('App.tsx'), />Core prod</);
+  assert.match(src('CoreChat.tsx'), /"Core prod"/);
+  assert.match(src('sections/Monitoring.tsx'), />Core prod</);
+});
