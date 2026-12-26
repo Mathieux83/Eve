@@ -61,7 +61,7 @@ export function VmConsole({ theme }: { theme: "dark" | "light" }) {
 			title='Console VM'
 			action={
 				tab === "pty-core" ? (
-					<ToneBadge tone='info'>Core shadow</ToneBadge>
+					<ToneBadge tone='info'>Core prod</ToneBadge>
 				) : (
 					<ToneBadge tone='success'>Relay fallback</ToneBadge>
 				)

@@ -161,7 +161,7 @@ export function CoreRun({ query, toast, readOnly = false }: { query: string; toa
 			const run = await submitRun(cmd, newRunId());
 			setSelectedId(run.id);
 			followRef.current = true;
-			setNotice(`Commande Core soumise (${run.id}) : ${runStatusLabel(run.status)}${run.deferred_reason ? `, différée : ${deferredLabel(run.deferred_reason)}` : ""}. Executor v5 prod inchangé.`);
+			setNotice(`Commande Core soumise (${run.id}) : ${runStatusLabel(run.status)}${run.deferred_reason ? `, différée : ${deferredLabel(run.deferred_reason)}` : ""}. Executor Core prod.`);
 			toast("Commande Eve Run Core soumise.");
 		} catch (e) {
 			const message = e instanceof RunApiError ? `${e.code} : ${e.message}` : "Soumission Core échouée.";
@@ -252,7 +252,7 @@ export function CoreRun({ query, toast, readOnly = false }: { query: string; toa
 				<>
 					<ToneBadge
 						tone="warning"
-						title="Executor Core en parallèle de la v5 prod : bascule préparée, non appliquée, executor v5 intacte et jamais fermée."
+						title="Executor Core prod ; v5 conservée en secours."
 					>
 						Core — parallèle v5
 					</ToneBadge>{" "}
@@ -261,7 +261,7 @@ export function CoreRun({ query, toast, readOnly = false }: { query: string; toa
 			)}
 		>
 			<p className="muted small vm-note">
-				Commandes agents en direct : la file Eve Run (send-command, voie = nom de l'agent) est republiée par Eve Core en push, sans rechargement. Executor Core en parallèle, executor v5 intact. Commandes et sorties affichées rédigées uniquement.
+				Commandes agents en direct : la file Eve Run (send-command, voie = nom de l'agent) est republiée par Eve Core en push, sans rechargement. Executor Core prod, v5 en secours. Commandes et sorties affichées rédigées uniquement.
 			</p>
 			<p className="muted small" aria-live="polite" data-testid="core-run-status">
 				{offline
@@ -308,7 +308,7 @@ export function CoreRun({ query, toast, readOnly = false }: { query: string; toa
 					</p>
 					<pre
 						ref={outputRef}
-						className="vm-output run-shadow-output" data-testid="core-run-output"
+						className="vm-output core-run-output" data-testid="core-run-output"
 						role="log"
 						aria-live="polite"
 						aria-label={`Sortie live Core de ${selected.cmd_redacted}`}

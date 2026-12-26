@@ -243,7 +243,7 @@ export function reduceCorePty(state: CorePtyState, env: CoreEnvelope): CorePtySt
         subscribed: required === 'pty:read' ? false : state.subscribed,
         agentOnline: code === 'pty_agent_offline' ? false : state.agentOnline,
         lastError: required
-          ? `forbidden_scope : scope ${required} absent (provisionnement shadow requis)`
+          ? `forbidden_scope : scope ${required} absent (provisionnement Core prod requis)`
           : `${code} : ${str(p.message) ?? 'erreur PTY'}`,
         lastErrorCode: code,
       };
@@ -400,7 +400,7 @@ type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
  */
 export async function fetchPtySnapshot(fetchFn?: FetchFn): Promise<CorePtySnapshot> {
   if (!transport) {
-    throw new Error('Transport Core indisponible (connexion non provisionnée) : PTY shadow hors ligne.');
+    throw new Error('Transport Core indisponible (connexion non provisionnée) : PTY Core prod hors ligne.');
   }
   const doFetch = fetchFn ?? fetch;
   let response: Response;

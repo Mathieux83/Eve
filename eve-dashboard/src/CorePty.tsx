@@ -1,5 +1,5 @@
 /**
- * Shell PTY branché Eve Core shadow (étape 8, UI Jade).
+ * Shell PTY branché Eve Core prod (UI Jade).
  * Canal WSS `pty` sur la connexion monitor existante (connexion
  * contrôleur unique, sortie unicast directe vers xterm hors état
  * React), commandes pty.open/input/resize/close, rattachement par
@@ -205,7 +205,7 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 				(state.lastReattached
 					? `Session rattachée (même shell, pid ${session.pid ?? "?"}, scrollback rejoué).`
 					: `Session Core ouverte (pid ${session.pid ?? "?"}).`)
-					+ " Shadow : relay fallback conservé, v5 intacte.",
+					+ " Core prod : relay fallback conservé, v5 en secours.",
 			);
 			termRef.current?.focus();
 			fitAndNotify();
@@ -266,7 +266,7 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 				setConnecting(false);
 				setError(
 					"Transport Core indisponible (WSS fermé ou non provisionné) : "
-						+ "PTY Core shadow hors ligne, relay fallback dans l'onglet voisin.",
+						+ "PTY Core prod hors ligne, relay fallback dans l'onglet voisin.",
 				);
 			}
 		},
@@ -314,7 +314,7 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 				? `agent VM en ligne${state.agentClientId ? ` (${state.agentClientId})` : ""}`
 				: "agent VM hors ligne";
 	const statusLabel = attached
-		? "Connecté (Core shadow)"
+		? "Connecté (Core prod)"
 		: connecting
 			? "Connexion…"
 			: offline
@@ -334,9 +334,9 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 	return (
 		<div className="pty">
 			<p className="muted small vm-note">
-				Shell PTY <strong>{target === "pc" ? "PowerShell reel sur ton PC via ConPTY (pont session, shadow)" : "reel sur ta VM via Eve Core (shadow)"}</strong> : canal{" "}
+				Shell PTY <strong>{target === "pc" ? "PowerShell reel sur ton PC via ConPTY (pont session, Core prod)" : "reel sur ta VM via Eve Core (prod)"}</strong> : canal{" "}
 				<span className="mono">pty</span> du WSS Core, controleur unique, ce que tu tapes
-				s'execute pour de vrai. {target === "pc" ? "Aucune fenetre visible sur le PC : le terminal vit ici, en arriere-plan cote pont." : "Le relay 8767/8768 reste le fallback (onglet Shell PTY relay)."} v5 intacte, aucun acces iPhone au PTY. Rien n'est ouvert tant
+				s'execute pour de vrai. {target === "pc" ? "Aucune fenetre visible sur le PC : le terminal vit ici, en arriere-plan cote pont." : "Le relay 8767/8768 reste le fallback (onglet Shell PTY relay)."} v5 en secours, aucun acces iPhone au PTY. Rien n'est ouvert tant
 				que tu n'as pas clique Connecter.
 			</p>
 			<div className="vm-form-row" role="group" aria-label="Cible du terminal PTY">
@@ -345,7 +345,7 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 			</div>
 			{state.subscribed === false && (
 				<p className="alert alert-warning" role="alert">
-					Canal pty refusé : scope pty:read absent pour ce client (provisionnement shadow
+					Canal pty refusé : scope pty:read absent pour ce client (provisionnement Core prod
 					requis, sans rotation de jeton). Le relay fallback reste utilisable.
 				</p>
 			)}
@@ -371,7 +371,7 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 						onClick={() => connect()}
 					>
 						<Plug size={16} aria-hidden="true" />
-						{sessionId ? "Reconnecter / rattacher (Core shadow)" : "Connecter (Core shadow)"}
+						{sessionId ? "Reconnecter / rattacher (Core prod)" : "Connecter (Core prod)"}
 					</button>
 				)}
 				{(attached || connecting) && (
@@ -445,7 +445,7 @@ export function CorePty({ theme, active }: { theme: PtyTheme; active: boolean })
 				ref={hostRef}
 				className="pty-host"
 				role="application"
-				aria-label={target === "pc" ? "Terminal PowerShell PC ConPTY Eve Core shadow, sans fenetre visible. Clique puis tape tes commandes." : "Terminal shell PTY Eve Core shadow. Clique puis tape tes commandes ; Ctrl+C, Ctrl+Z et Ctrl+L sont envoyés au shell VM."}
+				aria-label={target === "pc" ? "Terminal PowerShell PC ConPTY Eve Core prod, sans fenetre visible. Clique puis tape tes commandes." : "Terminal shell PTY Eve Core prod. Clique puis tape tes commandes ; Ctrl+C, Ctrl+Z et Ctrl+L sont envoyés au shell VM."}
 				onClick={() => termRef.current?.focus()}
 			/>
 			<div className="pty-keys" role="group" aria-label="Touches tactiles du terminal Core">

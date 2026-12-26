@@ -206,7 +206,7 @@ export function reduceCoreRun(state: CoreRunState, env: CoreEnvelope): CoreRunSt
           ...state,
           seqHead: seq,
           subscribed: required === 'run:read' ? false : state.subscribed,
-          lastError: `forbidden_scope : scope ${required ?? 'run'} absent (provisionnement shadow requis)`,
+          lastError: `forbidden_scope : scope ${required ?? 'run'} absent (provisionnement Core prod requis)`,
         };
       }
       return { ...state, seqHead: seq };
@@ -389,7 +389,7 @@ async function runCommand(
 ): Promise<CoreRun> {
   if (!transport) {
     throw new RunApiError(0, 'transport_indisponible',
-      'Transport Core indisponible (connexion non provisionnée) : Eve Run shadow hors ligne.');
+      'Transport Core indisponible (connexion non provisionnée) : Eve Run Core prod hors ligne.');
   }
   const doFetch = fetchFn ?? fetch;
   let response: Response;
