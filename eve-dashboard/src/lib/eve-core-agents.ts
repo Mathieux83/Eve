@@ -601,3 +601,14 @@ export function registrySkills(cards: CoreAgentCard[]): RegistrySkill[] {
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/** Agent actif = affectation en cours (pas libre, pas archive). */
+export function isActiveAgentCard(card: CoreAgentCard): boolean {
+  return card.status !== 'idle' && !card.archived;
+}
+
+/** Pyramide/Liste : actifs seuls par defaut ; inactifs (libres) seulement
+ * sur demande explicite. Archives jamais affiches ici. */
+export function visibleAgentCards(cards: CoreAgentCard[], showInactive: boolean): CoreAgentCard[] {
+  return cards.filter((c) => !c.archived && (showInactive || isActiveAgentCard(c)));
+}

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -7,6 +8,8 @@ import {
   coreAgentMetaLine,
   filterCoreAgents,
   initialCoreAgentsState,
+  isActiveAgentCard,
+  visibleAgentCards,
   reduceCoreAgents,
   type CoreAgentCard,
 } from '../src/lib/eve-core-agents.ts';
@@ -243,3 +246,33 @@ test('badges famille/sous-categorie 3bis.6', async () => {
   );
   assert.deepEqual(coreAgentBadges(card({})), ['coordinateurs']);
 });
+
+test('agents visibles: actifs seuls par defaut, inactifs sur demande explicite', () => {
+  const cards = [
+    card({ agent_id: 19, name: 'Jade', status: 'running' }),
+    card({ agent_id: 20, name: 'Max', status: 'idle' }),
+    card({ agent_id: 21, name: 'Zoe', status: 'blocked' }),
+    card({ agent_id: 22, name: 'Eli', status: 'idle', archived: true }),
+  ];
+  assert.equal(isActiveAgentCard(cards[0]), true);
+  assert.equal(isActiveAgentCard(cards[1]), false);
+  assert.deepEqual(visibleAgentCards(cards, false).map((c) => c.agent_id), [19, 21]);
+  assert.deepEqual(visibleAgentCards(cards, true).map((c) => c.agent_id), [19, 20, 21]);
+});
+
+test('carte agent: journal et commandes en bas, cartes scrollables bornees, filtre inactifs', () => {
+  const src = (rel: string) => readFileSync(new URL('../src/' + rel, import.meta.url), 'utf8');
+  const agents = src('CoreAgents.tsx');
+  assert.match(agents, /showInactive/);
+  assert.match(agents, /Afficher les inactifs/);
+  assert.match(agents, /agent-journal/);
+  assert.match(agents, /agent-commands/);
+  assert.match(agents, /agentRunCommands/);
+  assert.doesNotMatch(agents, /Journal de \{journalCard\.name\}/);
+  const css = src('styles.css');
+  assert.match(css, /\.agent-journal \{[^}]*max-height:/);
+  assert.match(css, /\.agent-journal \{[^}]*overflow-y: auto/);
+  assert.match(css, /\.agent-commands \{[^}]*max-height:/);
+  assert.match(css, /\.agent-commands \{[^}]*overflow-y: auto/);
+});
+

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   RunApiError,
   activeRunLanes,
+  agentRunCommands,
   cancelRun,
   deferredLabel,
   groupRunsPyramid,
@@ -173,3 +174,29 @@ test('historique Eve Run allege : groupes execute-par > tache, file/en cours exc
   ]);
   assert.deepEqual(runHistoryGroups([]), []);
 });
+
+test('commandes agent: liees par voie nom ou tag agent, recentes dabord, bornees', () => {
+  let state = reduceCoreRun(initialCoreRunState, env('run.snapshot', { runs: [
+    run('r1', 'finished', { lane: 'Jade', submitted_by: 'eve-run-v5', submitted_at: '2026-12-26T10:00:00+01:00', exit_code: 0 }),
+    run('r2', 'running', { lane: 'Bob', submitted_by: 'eve-run-v5', submitted_at: '2026-12-26T10:05:00+01:00' }),
+    run('r3', 'queued', { lane: null, tags: ['agent:19'], submitted_by: 'eve-run-v5', submitted_at: '2026-12-26T10:10:00+01:00' }),
+    run('r4', 'finished', { lane: 'jade', submitted_by: 'eve-run-v5', submitted_at: '2026-12-26T09:00:00+01:00', exit_code: 1 }),
+  ] }, 1));
+  const cmds = agentRunCommands(state.runs, 'Jade', 19);
+  assert.deepEqual(cmds.map((r) => r.id), ['r3', 'r1', 'r4']);
+  assert.equal(agentRunCommands(state.runs, 'Jade', 19, 2).length, 2);
+  assert.deepEqual(agentRunCommands(state.runs, 'Kevin', 2), []);
+});
+
+test('run live: delta queued puis finished sans reload, statut a jour', () => {
+  let state = reduceCoreRun(initialCoreRunState, env('run.snapshot', { runs: [] }, 1));
+  state = reduceCoreRun(state, env('run.queued', { run: run('live1', 'queued', { lane: 'Jade', submitted_by: 'eve-run-v5' }) }, 2));
+  assert.equal(state.runs[0].status, 'queued');
+  state = reduceCoreRun(state, env('run.started', { run: run('live1', 'running', { lane: 'Jade', submitted_by: 'eve-run-v5' }) }, 3));
+  assert.equal(state.runs[0].status, 'running');
+  state = reduceCoreRun(state, env('run.finished', { run: run('live1', 'finished', { lane: 'Jade', submitted_by: 'eve-run-v5', exit_code: 0, output_tail: 'ok-live' }) }, 4));
+  assert.equal(state.runs[0].status, 'finished');
+  assert.equal(state.runs[0].exit_code, 0);
+  assert.match(state.runs[0].output, /ok-live/);
+});
+

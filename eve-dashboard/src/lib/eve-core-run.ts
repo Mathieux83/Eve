@@ -216,6 +216,20 @@ export function reduceCoreRun(state: CoreRunState, env: CoreEnvelope): CoreRunSt
   }
 }
 
+/** Commandes Eve Run liees a un agent : voie = nom de l'agent (label
+ * worker send-command --lane) ou tag agent:<id>. Aucun lien invente :
+ * sans voie ni tag, la commande n'est attribuee a personne. */
+export function agentRunCommands(
+  runs: CoreRun[], agentName: string, agentId: number, limit = 8,
+): CoreRun[] {
+  const name = agentName.trim().toLowerCase();
+  return runs
+    .filter((r) => (r.lane ?? '').trim().toLowerCase() === name
+      || r.tags.some((t) => t === 'agent:' + agentId || t.toLowerCase() === 'agent:' + name))
+    .sort((a, b) => (b.submitted_at ?? '').localeCompare(a.submitted_at ?? ''))
+    .slice(0, limit);
+}
+
 export interface RunCounts { queued: number; running: number; deferred: number; finished: number }
 
 export function runCounts(runs: CoreRun[]): RunCounts {

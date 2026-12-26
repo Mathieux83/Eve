@@ -1896,17 +1896,23 @@ ul {
   color: var(--text);
 }
 .iphone-pairing .btn { min-height: 52px; justify-content: center; font-size: 16px; }
-.iphone-chat-section .core-chat { min-height: 60dvh; }
+/* Chat iPhone borne au viewport (100dvh via .app) : la page ne scrolle
+   plus, seule la liste des messages scrolle en interne, composer visible
+   au-dessus des onglets bas (safe-area reservee par le padding contenu). */
+.app[data-iphone] .main-col { min-width: 0; min-height: 0; }
+.app[data-iphone] .content-chat-iphone { overflow: hidden; display: flex; flex-direction: column; min-height: 0; padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+.iphone-chat-section { flex: 1 1 auto; min-height: 0; }
+.iphone-chat-section .core-chat { flex: 1 1 auto; min-height: 0; height: 100%; }
 /* Composer chat iPhone 390px : texte 16px anti-zoom Safari, cibles 44px,
    formulaire colle au-dessus des onglets bas (safe-area incluse). */
-.app[data-iphone] .core-chat-form { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); background: var(--surface); z-index: 5; }
+.app[data-iphone] .core-chat-form { position: sticky; bottom: 0; flex: none; background: var(--surface); z-index: 5; }
 .app[data-iphone] .core-chat-form textarea,
 .app[data-iphone] .core-chat-edit textarea { font-size: 16px; min-width: 0; }
 .app[data-iphone] .core-chat-form .btn { min-height: 48px; flex: none; }
 .app[data-iphone] .core-chat-actions .btn-small,
 .app[data-iphone] .core-chat-older,
 .app[data-iphone] .core-chat-pending .btn-small { min-height: 44px; padding: 8px 14px; }
-.app[data-iphone] .core-chat-list { padding: 12px; }
+.app[data-iphone] .core-chat-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 12px; }
 .app[data-iphone] .msg { max-width: 94%; }
 .app[data-iphone] .search input { font-size: 16px; }
 @media (max-width: 640px) {
@@ -1944,3 +1950,11 @@ ul {
   .mobile-tab.active { background: var(--surface-hover); color: var(--text); }
   .mobile-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
+
+/* Carte agent : commandes Eve Run + journal en bas de carte, petites
+   zones scrollables bornees (jamais toute la page). */
+.agent-commands-wrap, .agent-journal-wrap { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.agent-commands { display: flex; flex-direction: column; gap: 2px; max-height: 132px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: var(--radius-control); padding: 6px 8px; background: var(--bg); }
+.agent-command-row { display: flex; flex-direction: column; min-width: 0; }
+.agent-journal { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: var(--radius-control); padding: 6px 8px; background: var(--bg); }
+.agent-journal-row { display: flex; gap: 8px; align-items: baseline; }

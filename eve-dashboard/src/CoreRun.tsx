@@ -183,7 +183,7 @@ export function CoreRun({ query, toast, readOnly = false }: { query: string; toa
 	};
 
 	const runRow = (run: CoreRunRecord) => (
-		<li key={run.id} className="agent-item">
+		<li key={run.id} className="agent-item" data-testid="core-run-row" data-run-id={run.id}>
 			<div className="row">
 				<button
 					type="button"
@@ -204,7 +204,7 @@ export function CoreRun({ query, toast, readOnly = false }: { query: string; toa
 					{run.exit_code !== null && run.status !== "queued" && run.status !== "running"
 						? ` · code ${run.exit_code}` : ""}
 				</ToneBadge>
-				{!readOnly && (run.status === "queued" || run.status === "running") && (
+				{!readOnly && run.submitted_by !== "eve-run-v5" && (run.status === "queued" || run.status === "running") && (
 					<button
 						type="button"
 						className="btn btn-ghost"
@@ -261,11 +261,7 @@ export function CoreRun({ query, toast, readOnly = false }: { query: string; toa
 			)}
 		>
 			<p className="muted small vm-note">
-				Executor Core <strong>en parallèle de la v5</strong> (pont session, voies parallèles
-				{state.lanes !== null ? ` : ${state.lanes}` : ""}) : bascule préparée,
-				<strong> non appliquée</strong>. L'executor <strong>v5 prod</strong> reste
-				intact, jamais fermé. Commandes et sorties affichées
-				rédigées uniquement.
+				Commandes agents en direct : la file Eve Run (send-command, voie = nom de l'agent) est republiée par Eve Core en push, sans rechargement. Executor Core en parallèle, executor v5 intact. Commandes et sorties affichées rédigées uniquement.
 			</p>
 			<p className="muted small" aria-live="polite" data-testid="core-run-status">
 				{offline
@@ -292,7 +288,7 @@ export function CoreRun({ query, toast, readOnly = false }: { query: string; toa
 						onChange={(e) => setInput(e.target.value)}
 						autoComplete="off"
 						spellCheck={false}
-						placeholder="Commande PowerShell (Core shadow)"
+						placeholder="Commande PowerShell (Eve Core)"
 					/>
 					<button type="submit" data-testid="core-run-submit" className="btn btn-accent vm-btn" disabled={offline || busy || !input.trim()}>
 						<Play size={16} aria-hidden="true" /> Soumettre (Core)

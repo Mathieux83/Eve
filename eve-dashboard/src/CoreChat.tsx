@@ -119,6 +119,9 @@ export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 	const typingStop = useRef<number>(0);
 	const lastReadSent = useRef<string | null>(null);
 	const scrollAdjust = useRef<{ height: number; top: number } | null>(null);
+	// Collé au bas tant que l'utilisateur y est : nouveau message = scroll
+	// seulement si déjà en bas (ou message propre), jamais si remonté.
+	const stickToBottom = useRef(true);
 
 	useEffect(() => subscribeCoreChat(setState), []);
 	useEffect(() => {
@@ -180,13 +183,23 @@ export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 			return;
 		}
 		if (messages.length > prevCount.current) {
-			const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 240;
-			if (prevCount.current === 0 || nearBottom || lastMessage?.author === "mathieux") {
+			if (prevCount.current === 0 || stickToBottom.current || lastMessage?.author === "mathieux") {
 				el.scrollTo({ top: el.scrollHeight });
+				stickToBottom.current = true;
 			}
+		} else if (eveTyping && stickToBottom.current) {
+			el.scrollTo({ top: el.scrollHeight });
 		}
 		prevCount.current = messages.length;
 	}, [messages.length, lastMessage?.author, eveTyping]);
+
+	// Envoi propre : l'écho en attente ramène toujours en bas.
+	useEffect(() => {
+		const el = listRef.current;
+		if (!el || pending.length === 0) return;
+		el.scrollTo({ top: el.scrollHeight });
+		stickToBottom.current = true;
+	}, [pending.length]);
 
 	const sendTyping = (typing: boolean) => {
 		sendCoreChatCommand("chat.typing", { channel: "main", typing }, newChatId("chatcmd"));
@@ -325,7 +338,7 @@ export function CoreChat({ iphone = false }: { iphone?: boolean } = {}) {
 			)}
 			{state.lastError && <p className="core-chat-alert" role="alert">{chatErrorLabel(state.lastError)}</p>}
 			{notice && <p className="core-chat-notice" role="status">{notice}</p>}
-			<div className="chat-list core-chat-list" role="log" aria-live="polite" aria-label="Messages du chat Core shadow" ref={listRef} data-testid="core-chat-list">
+			<div className="chat-list core-chat-list" role="log" aria-live="polite" aria-label="Messages du chat Core shadow" ref={listRef} onScroll={(e) => { const el = e.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} data-testid="core-chat-list">
 				{canLoadOlder && (
 					<button type="button" className="btn btn-ghost btn-small core-chat-older" onClick={loadOlder} disabled={loadingOlder} data-testid="core-chat-older">
 						{loadingOlder ? "Chargement…" : `Charger plus ancien (${messages.length}/${state.counts.total})`}

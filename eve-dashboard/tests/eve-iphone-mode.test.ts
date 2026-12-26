@@ -98,7 +98,7 @@ test("shell iphone: sections completes, chat Core actionnable, aucun PTY ni acti
   const panel = src("CorePanel.tsx");
   assert.match(panel, /readOnly/);
   const panelSection = src("sections/PanelSection.tsx");
-  assert.match(panelSection, /Panneau Eve refuse sur iPhone/);
+  assert.match(panelSection, /Panneau Eve refus\u00e9 sur iPhone/);
   const plans = src("CorePlans.tsx");
   assert.match(plans, /isIphoneMode\(\) \?/);
   assert.match(plans, /fichiers source non demandes/);
@@ -177,4 +177,33 @@ test("erreurs chat iPhone: unauthorized et scope refuses en francais actionnable
   assert.match(chatErrorLabel("forbidden_scope (chat:write)"), /chat:write/);
   assert.match(chatErrorLabel("forbidden_scope (chat:write) (not_author)"), /propres messages/);
   assert.match(chatErrorLabel("internal"), /internal/);
+});
+
+test("chat iPhone: vue bornee viewport, liste scroll interne, composer sticky safe-area", () => {
+  const css = src("styles.css");
+  assert.match(css, /\.app \{[^}]*height: 100dvh/);
+  assert.match(css, /\.app\[data-iphone\] \.content-chat-iphone \{[^}]*overflow: hidden/);
+  assert.match(css, /\.app\[data-iphone\] \.content-chat-iphone \{[^}]*env\(safe-area-inset-bottom\)/);
+  assert.match(css, /\.iphone-chat-section \{[^}]*min-height: 0/);
+  assert.match(css, /\.iphone-chat-section \.core-chat \{[^}]*min-height: 0/);
+  assert.doesNotMatch(css, /min-height: 60dvh/);
+  assert.match(css, /\.app\[data-iphone\] \.core-chat-list \{[^}]*overflow-y: auto/);
+  assert.match(css, /\.app\[data-iphone\] \.core-chat-list \{[^}]*min-height: 0/);
+  assert.match(css, /\.app\[data-iphone\] \.core-chat-form \{[^}]*position: sticky/);
+  const app = src("App.tsx");
+  assert.match(app, /content-chat-iphone/);
+  const chat = src("CoreChat.tsx");
+  assert.match(chat, /stickToBottom/);
+  assert.match(chat, /onScroll=/);
+});
+test("panneau: aucun wording template/shadow/navigateur, refus accentue, reglages locaux conserves", () => {
+  const panelSection = src("sections/PanelSection.tsx");
+  assert.doesNotMatch(panelSection, /template|shadow|navigateur/i);
+  assert.match(panelSection, /Panneau Eve refus\u00e9 sur iPhone/);
+  assert.match(panelSection, /lecture seule/);
+  assert.match(panelSection, /r\u00e9glages ci-dessous restent locaux \u00e0 cet appareil/);
+  assert.match(panelSection, /R\u00e9glages interface/);
+  assert.match(panelSection, /<Toggle/);
+  const corePanel = src("CorePanel.tsx");
+  assert.doesNotMatch(corePanel, /shadow/i);
 });

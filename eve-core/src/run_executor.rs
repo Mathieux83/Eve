@@ -231,6 +231,10 @@ fn redact_key_values(text: &str) -> String {
             i += 1;
         }
         if i == word_start {
+            if i >= chars.len() {
+                out.extend(&chars[start..i]);
+                break;
+            }
             out.push(chars[i]);
             i += 1;
             continue;
@@ -688,6 +692,118 @@ fn cpu_times() -> Option<(u64, u64)> {
     None
 }
 
+/// Ligne commands.jsonl v5 -> record miroir. Id borne (aucun acces
+/// fichier hors results/), commande exposee redigee uniquement,
+/// voie = label agent (send-command --lane), tags conserves.
+fn parse_v5_command_line(line: &str) -> Option<RunRecord> {
+    let raw: Value = serde_json::from_str(line.trim()).ok()?;
+    let id = raw.get("id")?.as_str()?.trim().to_string();
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
+    let cmd = raw.get("cmd")?.as_str()?.trim().to_string();
+    if cmd.is_empty() {
+        return None;
+    }
+    let lane = raw
+        .get("lane")
+        .and_then(|v| v.as_str())
+        .map(|v| v.trim().chars().take(64).collect::<String>())
+        .filter(|v| !v.is_empty());
+    let tags = raw
+        .get("tags")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| t.as_str())
+                .map(|t| t.chars().take(64).collect::<String>())
+                .take(8)
+                .collect()
+        })
+        .unwrap_or_default();
+    let redacted = redact(&cmd);
+    Some(RunRecord {
+        id,
+        cmd: redacted.clone(),
+        cmd_redacted: redacted,
+        cwd: raw.get("cwd").and_then(|v| v.as_str()).map(str::to_string),
+        lane,
+        tags,
+        heavy: raw.get("heavy").and_then(|v| v.as_bool()).unwrap_or(false),
+        gh: false,
+        git_keys: Vec::new(),
+        status: "queued".into(),
+        exit_code: None,
+        submitted_by: "eve-run-v5".into(),
+        submitted_at: raw
+            .get("ts")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(now_iso),
+        started_at: None,
+        finished_at: None,
+        started_epoch: 0,
+        timeout_s: 0,
+        output: String::new(),
+        output_offset: 0,
+        output_truncated: false,
+        deferred_reason: None,
+        dispatched: false,
+        cancel_requested: false,
+    })
+}
+
+/// Statut miroir depuis results/ : .exit = termine, .claim = en cours,
+/// sinon en file. Sortie relue bornee et redigee, meta pour les heures.
+fn refresh_v5_record(record: &mut RunRecord, results: &Path) {
+    if let Ok(text) = std::fs::read(results.join(format!("{}.txt", record.id))) {
+        let start = text.len().saturating_sub(64 * 1024);
+        record.output_truncated = start > 0;
+        record.output = redact(&String::from_utf8_lossy(&text[start..]));
+    }
+    if let Ok(meta) = std::fs::read_to_string(results.join(format!("{}.meta", record.id))) {
+        if let Ok(meta) = serde_json::from_str::<Value>(&meta) {
+            if record.started_at.is_none() {
+                record.started_at = meta
+                    .get("start_ts")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+            }
+            if record.finished_at.is_none() {
+                record.finished_at = meta
+                    .get("end_ts")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+            }
+        }
+    }
+    if let Ok(exit) = std::fs::read_to_string(results.join(format!("{}.exit", record.id))) {
+        if let Ok(code) = exit.trim().parse::<i32>() {
+            record.exit_code = Some(code);
+            record.status = if code == 0 { "finished" } else { "failed" }.into();
+            if record.finished_at.is_none() {
+                record.finished_at = Some(now_iso());
+            }
+            if record.started_at.is_none() {
+                record.started_at = record.finished_at.clone();
+            }
+            return;
+        }
+    }
+    if results.join(format!("{}.claim", record.id)).exists() {
+        record.status = "running".into();
+        record.dispatched = true;
+        if record.started_at.is_none() {
+            record.started_at = Some(now_iso());
+        }
+    }
+}
+
 pub struct RunExecutor {
     dir: PathBuf,
     lanes: usize,
@@ -695,6 +811,12 @@ pub struct RunExecutor {
     store: Arc<dyn Store>,
     cpu: CpuSampler,
     bridge_offline_since: Option<Instant>,
+    /// Pont lecture seule vers la file Eve Run v5 (commands.jsonl +
+    /// results/) : commandes agents deposees par send-command,
+    /// republiees en push sur le canal run. Jamais d'ecriture v5 ici.
+    v5_commands: Option<PathBuf>,
+    v5_offset: u64,
+    v5_records: Vec<RunRecord>,
 }
 
 impl RunExecutor {
@@ -736,6 +858,9 @@ impl RunExecutor {
             store,
             cpu: CpuSampler::default(),
             bridge_offline_since: None,
+            v5_commands: None,
+            v5_offset: 0,
+            v5_records: Vec::new(),
         }
     }
 
@@ -765,7 +890,117 @@ impl RunExecutor {
     }
 
     fn find(&self, id: &str) -> Option<&RunRecord> {
-        self.records.iter().find(|r| r.id == id)
+        self.records
+            .iter()
+            .chain(self.v5_records.iter())
+            .find(|r| r.id == id)
+    }
+
+    /// Branche le pont v5 : amorce depuis la queue de commands.jsonl
+    /// (50 dernieres, lecture bornee), puis le tick suit les ajouts et
+    /// les transitions claim/exit, publiees en push run.*.
+    pub fn set_v5_commands_path(&mut self, path: PathBuf) {
+        self.v5_commands = Some(path.clone());
+        let Ok(mut file) = std::fs::File::open(&path) else {
+            self.v5_offset = 0;
+            return;
+        };
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let start = len.saturating_sub(512 * 1024);
+        if file.seek(SeekFrom::Start(start)).is_err() {
+            return;
+        }
+        let mut buf = Vec::new();
+        if file.read_to_end(&mut buf).is_err() {
+            return;
+        }
+        self.v5_offset = len;
+        let text = String::from_utf8_lossy(&buf);
+        let mut seeded: Vec<RunRecord> = text.lines().filter_map(parse_v5_command_line).collect();
+        let excess = seeded.len().saturating_sub(50);
+        seeded.drain(..excess);
+        if let Some(results) = path.parent().map(|d| d.join("results")) {
+            for record in seeded.iter_mut() {
+                refresh_v5_record(record, &results);
+            }
+        }
+        self.v5_records = seeded;
+    }
+
+    fn poll_v5(&mut self) -> Vec<RunEvent> {
+        let mut events = Vec::new();
+        let Some(path) = self.v5_commands.clone() else {
+            return events;
+        };
+        let results = path.parent().map(|d| d.join("results")).unwrap_or_default();
+        if let Ok(mut file) = std::fs::File::open(&path) {
+            let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+            if len < self.v5_offset {
+                self.v5_offset = 0;
+            }
+            if len > self.v5_offset && file.seek(SeekFrom::Start(self.v5_offset)).is_ok() {
+                let mut buf = Vec::new();
+                if file.read_to_end(&mut buf).is_ok() {
+                    // Lignes completes seulement : une ligne en cours
+                    // d'ecriture est relue au tick suivant.
+                    let consumed = buf
+                        .iter()
+                        .rposition(|b| *b == b'\n')
+                        .map(|i| i + 1)
+                        .unwrap_or(0);
+                    self.v5_offset += consumed as u64;
+                    let text = String::from_utf8_lossy(&buf[..consumed]).to_string();
+                    for line in text.lines() {
+                        let Some(mut record) = parse_v5_command_line(line) else {
+                            continue;
+                        };
+                        if self.find(&record.id).is_some() {
+                            continue;
+                        }
+                        refresh_v5_record(&mut record, &results);
+                        let typ = if record.is_final() {
+                            "run.finished"
+                        } else if record.status == "running" {
+                            "run.started"
+                        } else {
+                            "run.queued"
+                        };
+                        events.push((
+                            typ.to_string(),
+                            json!({ "run": record.view(false), "shadow": true }),
+                        ));
+                        self.v5_records.push(record);
+                    }
+                }
+            }
+        }
+        for index in 0..self.v5_records.len() {
+            if self.v5_records[index].is_final() {
+                continue;
+            }
+            let before = self.v5_records[index].status.clone();
+            refresh_v5_record(&mut self.v5_records[index], &results);
+            if self.v5_records[index].status != before {
+                let typ = if self.v5_records[index].is_final() {
+                    "run.finished"
+                } else {
+                    "run.started"
+                };
+                events.push((
+                    typ.to_string(),
+                    json!({ "run": self.v5_records[index].view(false), "shadow": true }),
+                ));
+            }
+        }
+        while self.v5_records.len() > MAX_HISTORY {
+            match self.v5_records.iter().position(|r| r.is_final()) {
+                Some(index) => {
+                    self.v5_records.remove(index);
+                }
+                None => break,
+            }
+        }
+        events
     }
 
     /// Soumission idempotente : même id + même commande = replay du
@@ -923,6 +1158,12 @@ impl RunExecutor {
             .unwrap_or("")
             .trim()
             .to_string();
+        if self.v5_records.iter().any(|r| r.id == id) {
+            return Err(ApiError::new(
+                "validation_failed",
+                "Commande Eve Run v5 en lecture seule (miroir Core) : annulation via l'executor v5",
+            ));
+        }
         let Some(index) = self.records.iter().position(|r| r.id == id) else {
             return Err(ApiError::new("not_found", "Run inconnu").with_details(json!({ "id": id })));
         };
@@ -968,10 +1209,10 @@ impl RunExecutor {
         limit: usize,
     ) -> Result<Value, ApiError> {
         read_gate(principal)?;
-        let runs: Vec<Value> = self
-            .records
+        let mut all: Vec<&RunRecord> = self.records.iter().chain(self.v5_records.iter()).collect();
+        all.sort_by(|a, b| b.submitted_at.cmp(&a.submitted_at));
+        let runs: Vec<Value> = all
             .iter()
-            .rev()
             .filter(|r| status.is_empty() || r.status == status)
             .take(limit.clamp(1, 200))
             .map(|r| r.view(false))
@@ -1008,8 +1249,11 @@ impl RunExecutor {
     }
 
     pub fn snapshot(&self) -> Value {
+        let mut all: Vec<&RunRecord> = self.records.iter().chain(self.v5_records.iter()).collect();
+        all.sort_by(|a, b| b.submitted_at.cmp(&a.submitted_at));
         json!({
-            "runs": self.records.iter().rev().take(50).map(|r| r.view(false)).collect::<Vec<_>>(),
+            "runs": all.iter().take(50).map(|r| r.view(false)).collect::<Vec<_>>(),
+            "v5_bridge": self.v5_commands.is_some(),
             "lanes": self.lanes,
             "bridge_online": self.bridge_online(),
             "bridge_pid": self.bridge_pid(),
@@ -1020,14 +1264,21 @@ impl RunExecutor {
     }
 
     pub fn health(&self) -> Value {
-        let count = |status: &str| self.records.iter().filter(|r| r.status == status).count();
+        let count = |status: &str| {
+            self.records
+                .iter()
+                .chain(self.v5_records.iter())
+                .filter(|r| r.status == status)
+                .count()
+        };
         json!({
             "bridge_online": self.bridge_online(),
             "bridge_pid": self.bridge_pid(),
             "lanes": self.lanes,
             "queued": count("queued"),
             "running": count("running"),
-            "history_total": self.records.len(),
+            "history_total": self.records.len() + self.v5_records.len(),
+            "v5_bridge": self.v5_commands.is_some(),
             "executor": "core-shadow",
             "v5_executor": "prod-intacte",
             "bascule": "preparee_non_appliquee",
@@ -1065,7 +1316,8 @@ impl RunExecutor {
 
     /// Variante CPU injecté (tests déterministes de la porte 85 %).
     pub fn tick_with_cpu(&mut self, cpu_pct: Option<f64>) -> Vec<RunEvent> {
-        let mut events = Vec::new();
+        // 0. Pont v5 : commandes agents en direct, push run.*.
+        let mut events = self.poll_v5();
         let mut changed = false;
         let bridge_online = self.bridge_online();
         if bridge_online {
@@ -1582,6 +1834,94 @@ mod tests {
             .unwrap();
         assert_eq!(body["run"]["status"], "cancelled");
         assert_eq!(events[0].0, "run.cancelled");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redaction_tiret_final_sans_panique() {
+        assert_eq!(redact("git diff --"), "git diff --");
+        assert_eq!(redact("echo token=abc -"), "echo token=<redacted> -");
+    }
+
+    #[test]
+    fn pont_v5_commandes_agents_en_direct() {
+        let (mut exec, dir) = executor();
+        let v5 = dir.join("v5");
+        std::fs::create_dir_all(v5.join("results")).unwrap();
+        let commands = v5.join("commands.jsonl");
+        std::fs::write(&commands, "").unwrap();
+        exec.set_v5_commands_path(commands.clone());
+        // Commande agent deposee dans la file Eve Run v5 (send-command).
+        std::fs::write(
+            &commands,
+            json!({
+                "id": "cmd-jade-1", "ts": "2026-12-26T10:40:00.000Z",
+                "cmd": "Write-Output token=secret-jade-123", "lane": "Jade",
+                "tags": ["agent:19"], "cwd": "C:/repo"
+            })
+            .to_string()
+                + "
+",
+        )
+        .unwrap();
+        let events = exec.tick_with_cpu(Some(10.0));
+        assert!(events.iter().any(|(t, _)| t == "run.queued"), "{events:?}");
+        let snap = exec.snapshot();
+        let run = snap["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == "cmd-jade-1")
+            .expect("run v5 au snapshot");
+        assert_eq!(run["submitted_by"], "eve-run-v5");
+        assert_eq!(run["lane"], "Jade");
+        assert_eq!(run["status"], "queued");
+        assert!(!run["cmd_redacted"]
+            .as_str()
+            .unwrap()
+            .contains("secret-jade-123"));
+        // Executor v5 claim + sortie partielle.
+        std::fs::write(v5.join("results/cmd-jade-1.claim"), "x").unwrap();
+        std::fs::write(
+            v5.join("results/cmd-jade-1.txt"),
+            "en cours
+",
+        )
+        .unwrap();
+        let events = exec.tick_with_cpu(Some(10.0));
+        assert!(events.iter().any(|(t, _)| t == "run.started"), "{events:?}");
+        // Fin : exit + meta.
+        std::fs::write(
+            v5.join("results/cmd-jade-1.txt"),
+            "en cours
+ok-live
+",
+        )
+        .unwrap();
+        std::fs::write(
+            v5.join("results/cmd-jade-1.exit"),
+            "0
+",
+        )
+        .unwrap();
+        std::fs::write(
+            v5.join("results/cmd-jade-1.meta"),
+            json!({ "enqueue_ts": "2026-12-26T10:40:00.000Z",
+                    "start_ts": "2026-12-26T10:40:01.000Z",
+                    "end_ts": "2026-12-26T10:40:02.000Z" })
+            .to_string(),
+        )
+        .unwrap();
+        let events = exec.tick_with_cpu(Some(10.0));
+        assert!(
+            events.iter().any(|(t, _)| t == "run.finished"),
+            "{events:?}"
+        );
+        let dash = principal("dashboard-pc", &["run:read"]);
+        let got = exec.get(&dash, "cmd-jade-1").unwrap();
+        assert_eq!(got["run"]["status"], "finished");
+        assert_eq!(got["run"]["exit_code"], 0);
+        assert!(got["run"]["output"].as_str().unwrap().contains("ok-live"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
