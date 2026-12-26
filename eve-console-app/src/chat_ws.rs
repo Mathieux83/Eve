@@ -54,7 +54,8 @@ fn ws_host_from(raw: Option<&str>) -> String {
 }
 
 fn ws_host() -> String {
-    ws_host_from(std::env::var("EVE_CONSOLE_WS_HOST").ok().as_deref())
+    // Processus, sinon HKCU\Environment (Explorer anterieur aux variables User).
+    ws_host_from(crate::user_env::user_env_var("EVE_CONSOLE_WS_HOST").as_deref())
 }
 
 /// Requete de handshake : token en header Authorization Bearer,
