@@ -1914,12 +1914,14 @@ html[data-keyboard], html[data-keyboard] body { overflow: hidden; overscroll-beh
 .app[data-iphone] .main-col { min-width: 0; min-height: 0; }
 .app[data-iphone] .content-chat-iphone { overflow: hidden; display: flex; flex-direction: column; min-height: 0; padding: 12px 12px calc(76px + env(safe-area-inset-bottom)); }
 /* Clavier ouvert : nav bas masquee (elle flottait au milieu de l'ecran),
-   reserve d'onglets liberee, recherche topbar masquee : toute la hauteur
-   visible va aux messages + composer. */
+   reserve d'onglets liberee, recherche topbar masquee sauf si elle a le
+   focus (:not(:focus-within) : masquer l'input de recherche focalise en
+   display:none lui ferait perdre le focus et refermerait le clavier) :
+   toute la hauteur visible va aux messages + composer. */
 html[data-keyboard="open"] .app[data-iphone] .mobile-tabs { display: none; }
 html[data-keyboard="open"] .app[data-iphone] .content-chat-iphone { padding-bottom: 0; }
 html[data-keyboard="open"] .app[data-iphone] .content { padding-bottom: 12px; }
-html[data-keyboard="open"] .app[data-iphone] .search-wrap { display: none; }
+html[data-keyboard="open"] .app[data-iphone] .search-wrap:not(:focus-within) { display: none; }
 /* Statut compact mobile : banniere une ligne ellipsee, pied verbeux masque. */
 .app[data-iphone] .core-chat-banner { flex-direction: row; align-items: baseline; gap: 8px; padding: 8px 12px; white-space: nowrap; overflow: hidden; }
 .app[data-iphone] .core-chat-banner strong { flex: none; }

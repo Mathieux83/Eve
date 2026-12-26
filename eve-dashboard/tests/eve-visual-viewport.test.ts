@@ -78,3 +78,65 @@ test("cablage: App installe la synchro iPhone seul, CoreChat recolle en bas au r
   assert.match(chat, /stickToBottom\.current/);
   assert.match(chat, /iphone \? `\$\{statusLabel\} · Eve \$\{eveOnline/);
 });
+test("clavier ouvert: aucun conteneur d'input focalisable masque sans garde focus-within (Must Vera)", () => {
+  const css = src("styles.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  // Conteneurs connus d'un input/textarea focalisable, verifies dans le JSX :
+  // masquer l'un d'eux en display:none pendant que son champ a le focus
+  // (clavier ouvert) fait perdre le focus et referme le clavier iOS.
+  assert.match(src("App.tsx"), /search-wrap[\s\S]{0,800}type='search'/);
+  assert.match(src("CoreChat.tsx"), /core-chat-form[\s\S]{0,200}<textarea/);
+  const inputContainers = ["search-wrap", "core-chat-form"];
+  const hiding = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, sel, body]) => sel.includes('data-keyboard="open"') && /display:\s*none/.test(body));
+  assert.ok(hiding.length > 0, "regles de masquage clavier ouvert presentes");
+  for (const [, sel] of hiding) {
+    for (const cls of inputContainers) {
+      if (new RegExp("\\." + cls + "(?![\\w-])").test(sel)) {
+        assert.ok(
+          sel.includes(":not(:focus-within)"),
+          sel.trim() + " masque ." + cls + " sans :not(:focus-within)",
+        );
+      }
+    }
+  }
+  // Intention conservee : recherche masquee quand le composer chat a le focus.
+  assert.match(css, /html\[data-keyboard="open"\] \.app\[data-iphone\] \.search-wrap:not\(:focus-within\) \{ display: none; \}/);
+});
+test("pinch-zoom: geometrie non publiee, vars precedentes gardees (scale > 1.01)", () => {
+  assert.equal(computeVisualViewportLayout({ layoutHeight: 844, visualHeight: 422, visualOffsetTop: 100, scale: 2 }).zoomed, true);
+  assert.equal(computeVisualViewportLayout({ layoutHeight: 844, visualHeight: 844, visualOffsetTop: 0, scale: 1.01 }).zoomed, false);
+  const listeners = new Map<string, Set<() => void>>();
+  const on = (t: string, cb: () => void) => { if (!listeners.has(t)) listeners.set(t, new Set()); listeners.get(t)!.add(cb); };
+  const off = (t: string, cb: () => void) => { listeners.get(t)?.delete(cb); };
+  const fire = (t: string) => { for (const cb of [...(listeners.get(t) ?? [])]) cb(); };
+  const vv = { height: 844, offsetTop: 0, scale: 1, addEventListener: on, removeEventListener: off };
+  const win = { innerHeight: 844, visualViewport: vv, addEventListener: on, removeEventListener: off };
+  const props = new Map<string, string>();
+  const root = {
+    style: {
+      setProperty: (n: string, v: string) => { props.set(n, v); },
+      removeProperty: (n: string) => { props.delete(n); },
+    },
+    dataset: {} as Record<string, string | undefined>,
+  };
+  const cleanup = installVisualViewportSync(win, root);
+  assert.equal(props.get("--vv-height"), "844px");
+  // Pinch-zoom clavier ferme : la geometrie zoomee ne doit pas etre publiee.
+  vv.scale = 2; vv.height = 422; vv.offsetTop = 100; fire("resize"); fire("scroll");
+  assert.equal(props.get("--vv-height"), "844px", "vars gardees pendant le pinch-zoom");
+  assert.equal(props.get("--vv-offset-top"), "0px");
+  assert.equal(root.dataset.keyboard, "closed");
+  // Clavier ouvert, puis zoom : geometrie clavier gardee telle quelle.
+  vv.scale = 1; vv.height = 460; vv.offsetTop = 384; fire("resize");
+  assert.equal(props.get("--vv-height"), "460px");
+  assert.equal(root.dataset.keyboard, "open");
+  vv.scale = 1.5; vv.height = 307; vv.offsetTop = 200; fire("resize"); fire("scroll");
+  assert.equal(props.get("--vv-height"), "460px", "vars clavier gardees pendant le pinch-zoom");
+  assert.equal(props.get("--vv-offset-top"), "384px");
+  assert.equal(root.dataset.keyboard, "open");
+  // Retour scale 1 : publication reprise.
+  vv.scale = 1; vv.height = 844; vv.offsetTop = 0; fire("resize");
+  assert.equal(props.get("--vv-height"), "844px");
+  assert.equal(root.dataset.keyboard, "closed");
+  cleanup();
+});

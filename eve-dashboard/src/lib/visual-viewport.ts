@@ -29,6 +29,8 @@ export interface VisualViewportLayout {
   offsetTop: number;
   keyboardOpen: boolean;
   keyboardHeight: number;
+  /** Pinch-zoom (scale > 1.01) : geometrie a ne pas publier. */
+  zoomed: boolean;
 }
 
 export function computeVisualViewportLayout(metrics: VisualViewportMetrics): VisualViewportLayout {
@@ -38,7 +40,7 @@ export function computeVisualViewportLayout(metrics: VisualViewportMetrics): Vis
   // Pinch-zoom : le visual viewport retrecit aussi, ce n'est pas un clavier.
   const zoomed = (metrics.scale ?? 1) > 1.01;
   const keyboardOpen = !zoomed && hidden > KEYBOARD_MIN_HEIGHT;
-  return { appHeight, offsetTop, keyboardOpen, keyboardHeight: keyboardOpen ? hidden : 0 };
+  return { appHeight, offsetTop, keyboardOpen, keyboardHeight: keyboardOpen ? hidden : 0, zoomed };
 }
 
 export interface VisualViewportLike {
@@ -79,6 +81,10 @@ export function installVisualViewportSync(win: ViewportWindowLike, root: Viewpor
       visualOffsetTop: vv ? vv.offsetTop : 0,
       scale: vv?.scale,
     });
+    // Pinch-zoom : ne pas publier la geometrie zoomee (borner l'app a la
+    // hauteur zoomee la casserait), garder vars + data-keyboard precedents.
+    // Zoom des l'installation : rien publie, repli CSS 100dvh/0px.
+    if (layout.zoomed) return;
     root.style.setProperty("--vv-height", `${layout.appHeight}px`);
     root.style.setProperty("--vv-offset-top", `${layout.offsetTop}px`);
     root.dataset.keyboard = layout.keyboardOpen ? "open" : "closed";
